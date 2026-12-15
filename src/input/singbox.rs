@@ -239,7 +239,7 @@ pub fn from_json(j: &J, d: &mut Diagnostics) -> Config {
         }
     }
     if let Some(dns) = j.get("dns") {
-        cfg.dns = Some(parse_dns(dns));
+        cfg.dns = Some(parse_dns(dns, d));
     }
     for ib in j
         .get("inbounds")
@@ -806,7 +806,7 @@ fn wrap_invert(r: &J, m: Matcher) -> Matcher {
     }
 }
 
-fn parse_dns(j: &J) -> Dns {
+fn parse_dns(j: &J, d: &mut Diagnostics) -> Dns {
     let mut dns = Dns {
         enable: true,
         ..Default::default()
@@ -868,7 +868,30 @@ fn parse_dns(j: &J) -> Dns {
                 None => continue,
             },
         };
+        // A detour to a proxy is carried as mihomo's `#proxy` suffix.
+        let url = match st(s, "detour") {
+            Some(det) if !det.eq_ignore_ascii_case("direct") && !url.contains('#') => {
+                format!("{url}#{det}")
+            }
+            _ => url,
+        };
         ordered.push((tag, url));
+    }
+    match st(j, "strategy").as_deref() {
+        Some("ipv4_only") => dns.ipv6 = Some(false),
+        Some("prefer_ipv4" | "prefer_ipv6" | "ipv6_only") => {
+            dns.ipv6 = Some(true);
+            d.info(
+                Kind::Approximated,
+                "dns",
+                Some("strategy"),
+                format!(
+                    "strategy {:?} has no exact Clash equivalent; IPv6 answers are enabled",
+                    st(j, "strategy").unwrap_or_default()
+                ),
+            );
+        }
+        _ => {}
     }
     if let Some(f) = &final_tag
         && let Some(i) = ordered.iter().position(|(t, _)| t == f)
@@ -883,18 +906,47 @@ fn parse_dns(j: &J) -> Dns {
         .map(|(_, u)| u.clone())
         .collect();
     // DNS rules that route domains/rule sets to a server become nameserver-policy
-    for r in j
+    for (i, r) in j
         .get("rules")
         .and_then(J::as_array)
         .cloned()
         .unwrap_or_default()
+        .into_iter()
+        .enumerate()
     {
+        let loc = format!("dns.rules[{i}]");
         let Some(server) = st(&r, "server") else {
             continue;
         };
         let Some((_, url)) = ordered.iter().find(|(t, _)| *t == server) else {
+            // fakeip / rcode servers are handled by enhanced-mode and rules
             continue;
         };
+        let known = [
+            "server",
+            "action",
+            "domain",
+            "domain_suffix",
+            "rule_set",
+            "geosite",
+            "disable_cache",
+            "rewrite_ttl",
+            "strategy",
+        ];
+        if let Some(o) = r.as_object() {
+            for k in o.keys().filter(|k| !known.contains(&k.as_str())) {
+                d.warn(
+                    Kind::FieldDropped,
+                    loc.clone(),
+                    Some(k),
+                    "this DNS rule condition has no nameserver-policy equivalent; the rule is kept without it",
+                );
+            }
+        }
+        for g in strs(&r, "geosite") {
+            dns.nameserver_policy
+                .push((format!("geosite:{g}"), vec![url.clone()]));
+        }
         for d in strs(&r, "domain_suffix") {
             dns.nameserver_policy.push((
                 format!("+.{}", d.trim_start_matches('.')),

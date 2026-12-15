@@ -258,3 +258,22 @@ fn singbox_rules_that_cannot_convert_are_reported() {
     assert!(msgs.iter().any(|s| s.contains("stun")), "{msgs:?}");
     assert!(m.output.contains("DOMAIN,x.com"));
 }
+
+#[test]
+fn legacy_singbox_dns_keeps_rules_detour_and_strategy() {
+    let j = r#"{"dns":{"servers":[{"tag":"cn","address":"223.5.5.5","detour":"direct"},
+      {"tag":"remote","address":"https://8.8.8.8/dns-query","detour":"Home"}],
+      "rules":[{"geosite":"cn","server":"cn"}],"final":"remote","strategy":"ipv4_only"},
+      "outbounds":[{"type":"direct","tag":"direct"},
+      {"type":"shadowsocks","tag":"Home","server":"203.0.113.1","server_port":8388,"method":"aes-256-gcm","password":"p"}],
+      "route":{"rules":[{"geoip":"cn","outbound":"direct"}]}}"#;
+    let m = conv(j, "mihomo");
+    assert!(m.output.contains("ipv6: false"), "{}", m.output);
+    assert!(m.output.contains("https://8.8.8.8/dns-query#Home"));
+    assert!(m.output.contains("geosite:cn"));
+    let (s, _) = sb(j);
+    let servers = s["dns"]["servers"].as_array().unwrap();
+    assert!(servers.iter().any(|x| x["detour"] == "Home"));
+    assert_eq!(s["dns"]["strategy"], "ipv4_only");
+    assert!(!s["dns"]["rules"].as_array().unwrap().is_empty());
+}
