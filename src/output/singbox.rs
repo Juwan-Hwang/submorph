@@ -428,8 +428,11 @@ fn reject(drop: bool, base: Option<J>) -> J {
 
 fn needs_ip(m: &Matcher) -> bool {
     match m {
-        Matcher::Geoip(c) => !c.eq_ignore_ascii_case("LAN") || true,
-        Matcher::IpCidr(_) | Matcher::IpAsn(_) | Matcher::IpSuffix(_) => true,
+        // `GEOIP,LAN` becomes `ip_is_private`, which still matches on the
+        // destination IP, so a domain request must be resolved first exactly
+        // as for any other GEOIP code (mihomo resolves it too unless
+        // `no-resolve` is set).
+        Matcher::Geoip(_) | Matcher::IpCidr(_) | Matcher::IpAsn(_) | Matcher::IpSuffix(_) => true,
         Matcher::And(v) | Matcher::Or(v) => v.iter().any(needs_ip),
         Matcher::Not(x) => needs_ip(x),
         _ => false,
@@ -1237,6 +1240,7 @@ fn proxy_json(p: &Proxy, resolver: &str, d: &mut Diagnostics) -> Option<Out> {
         Protocol::Ssh { .. } => "ssh",
         Protocol::Socks5 { .. } => "socks",
         Protocol::Http { .. } => "http",
+        Protocol::Direct => "direct",
         Protocol::ShadowsocksR { .. } => {
             unsupported(d, "ShadowsocksR was removed from sing-box");
             return None;
@@ -1256,7 +1260,7 @@ fn proxy_json(p: &Proxy, resolver: &str, d: &mut Diagnostics) -> Option<Out> {
     };
     o.insert("type".into(), json!(ty));
     o.insert("tag".into(), json!(p.name));
-    if !matches!(p.protocol, Protocol::WireGuard(_)) {
+    if !matches!(p.protocol, Protocol::WireGuard(_) | Protocol::Direct) {
         o.insert("server".into(), json!(p.server));
         o.insert("server_port".into(), json!(p.port));
     }
@@ -1632,6 +1636,7 @@ fn proxy_json(p: &Proxy, resolver: &str, d: &mut Diagnostics) -> Option<Out> {
                 put!("headers", J::Object(h));
             }
         }
+        Protocol::Direct => {}
         _ => unreachable!(),
     }
     if let Some(t) = &p.tls
@@ -1657,13 +1662,35 @@ fn proxy_json(p: &Proxy, resolver: &str, d: &mut Diagnostics) -> Option<Out> {
             }
         }
     }
+    // Only these outbound types accept `network` in sing-box.
     if p.udp == Some(false)
-        && !matches!(
+        && matches!(
             p.protocol,
-            Protocol::Hysteria { .. } | Protocol::Hysteria2 { .. } | Protocol::Tuic { .. }
+            Protocol::Shadowsocks { .. }
+                | Protocol::Vmess { .. }
+                | Protocol::Vless { .. }
+                | Protocol::Trojan { .. }
+                | Protocol::Socks5 { .. }
         )
     {
         put!("network", json!("tcp"));
+    } else if p.udp == Some(false)
+        && !matches!(
+            p.protocol,
+            Protocol::Hysteria { .. }
+                | Protocol::Hysteria2 { .. }
+                | Protocol::Tuic { .. }
+                | Protocol::Direct
+        )
+    {
+        d.info(
+            Kind::FieldDropped,
+            &loc,
+            Some("udp"),
+            format!(
+                "sing-box {ty} outbounds cannot disable UDP; `udp: false` was not carried over"
+            ),
+        );
     }
     // smux (mihomo) -> multiplex
     if let Some(Value::Map(sm)) = p

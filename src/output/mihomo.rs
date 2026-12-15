@@ -8,7 +8,114 @@ use crate::yaml;
 
 /// Renders a config as mihomo YAML.
 pub fn render(cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
-    yaml::to_string(&Value::Map(to_map(cfg, opts, d)))
+    let mut cfg = cfg.clone();
+    fix_binary_rule_sets(&mut cfg, d);
+    yaml::to_string(&Value::Map(to_map(&cfg, opts, d)))
+}
+
+/// mihomo cannot read sing-box `.srs` files. Each one is pointed at the
+/// mihomo build of the same public list; a list named `geosite-x`/`geoip-x`
+/// is assumed to be that public list; anything else is dropped together with
+/// the rules that use it, so the config still loads.
+fn fix_binary_rule_sets(cfg: &mut Config, d: &mut Diagnostics) {
+    use crate::diag::Kind;
+    let mut dropped = Vec::new();
+    for r in &mut cfg.rule_providers {
+        let is_srs = r.format.as_deref() == Some("srs")
+            || r.url.as_deref().is_some_and(|u| u.ends_with(".srs"));
+        if !is_srs || r.kind == "inline" {
+            continue;
+        }
+        let loc = format!("rule-provider {:?}", r.name);
+        if let Some(mu) = r
+            .url
+            .as_deref()
+            .and_then(crate::output::rulesets::srs_to_mrs)
+        {
+            r.kind = "http".into();
+            r.format = Some("mrs".into());
+            r.url = Some(mu);
+            r.path = None;
+            continue;
+        }
+        let stem = r
+            .url
+            .as_deref()
+            .and_then(|u| u.rsplit('/').next())
+            .and_then(|f| f.strip_suffix(".srs"))
+            .unwrap_or(&r.name)
+            .to_ascii_lowercase();
+        let guess = [&r.name.to_ascii_lowercase(), &stem]
+            .into_iter()
+            .find_map(|n| {
+                n.strip_prefix("geosite-")
+                    .map(|x| ("geosite", "domain", x.to_string()))
+                    .or_else(|| {
+                        n.strip_prefix("geoip-")
+                            .map(|x| ("geoip", "ipcidr", x.to_string()))
+                    })
+            });
+        match guess {
+            Some((kind, behavior, name)) if !name.is_empty() => {
+                let url = format!(
+                    "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/{kind}/{name}.mrs"
+                );
+                d.warn(
+                    Kind::Approximated,
+                    &loc,
+                    Some("url"),
+                    format!("mihomo cannot read .srs; assumed this is the public {kind} list {name:?} and used {url}"),
+                );
+                r.kind = "http".into();
+                r.format = Some("mrs".into());
+                r.behavior = behavior.into();
+                r.url = Some(url);
+                r.path = None;
+            }
+            _ => {
+                d.error(
+                    Kind::Unsupported,
+                    &loc,
+                    None,
+                    "dropped with the rules that use it: mihomo cannot read sing-box binary (.srs) rule sets and no mihomo build of this list is known; supply its source list with --provider",
+                );
+                dropped.push(r.name.clone());
+            }
+        }
+    }
+    if dropped.is_empty() {
+        return;
+    }
+    cfg.rule_providers.retain(|r| !dropped.contains(&r.name));
+    fn uses(m: &Matcher, names: &[String]) -> bool {
+        match m {
+            Matcher::RuleSet(n) => names.contains(n),
+            Matcher::And(v) | Matcher::Or(v) => v.iter().any(|x| uses(x, names)),
+            Matcher::Not(x) | Matcher::SubRule(x, _) => uses(x, names),
+            _ => false,
+        }
+    }
+    let mut i = 0;
+    cfg.rules.retain(|r| {
+        i += 1;
+        if uses(&r.matcher, &dropped) {
+            d.error(
+                Kind::Unsupported,
+                crate::diag::rule_loc(i - 1, &r.raw),
+                None,
+                "rule dropped: its rule set was dropped",
+            );
+            false
+        } else {
+            true
+        }
+    });
+    if let Some(dns) = &mut cfg.dns {
+        dns.nameserver_policy.retain(|(k, _)| {
+            !k.strip_prefix("rule-set:")
+                .is_some_and(|x| x.split(',').any(|n| dropped.iter().any(|dn| dn == n)))
+        });
+    }
 }
 
 fn put_s(m: &mut Map, k: &str, v: &Option<String>) {
@@ -127,7 +234,7 @@ fn to_map(cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> Map {
             Value::Map(
                 cfg.rule_providers
                     .iter()
-                    .map(|r| (r.name.clone(), Value::Map(provider_map(r, d))))
+                    .map(|r| (r.name.clone(), Value::Map(provider_map(r))))
                     .collect(),
             ),
         ));
@@ -215,9 +322,11 @@ pub fn proxy_map(p: &Proxy) -> Map {
     let mut m: Map = vec![
         ("name".into(), Value::str(p.name.clone())),
         ("type".into(), Value::str(p.protocol.clash_type())),
-        ("server".into(), Value::str(p.server.clone())),
-        ("port".into(), Value::int(p.port as i64)),
     ];
+    if !p.server.is_empty() || p.port != 0 {
+        m.push(("server".into(), Value::str(p.server.clone())));
+        m.push(("port".into(), Value::int(p.port as i64)));
+    }
     match &p.protocol {
         Protocol::Shadowsocks {
             cipher,
@@ -464,7 +573,7 @@ pub fn proxy_map(p: &Proxy) -> Map {
             put_s(&mut m, "port-range", port_range);
             put_s(&mut m, "multiplexing", multiplexing);
         }
-        Protocol::Other { .. } => {}
+        Protocol::Direct | Protocol::Other { .. } => {}
     }
     put_b(&mut m, "udp", p.udp);
     if let Some(t) = &p.tls {
@@ -662,22 +771,10 @@ fn group_map(g: &Group) -> Map {
     m
 }
 
-fn provider_map(r: &RuleProvider, d: &mut Diagnostics) -> Map {
+fn provider_map(r: &RuleProvider) -> Map {
     let mut m: Map = Vec::new();
     // sing-box binary rule sets: point at the mihomo build of the same list when known
     let (kind, format, url) = match (r.format.as_deref(), &r.url) {
-        (Some("srs"), Some(u)) => match crate::output::rulesets::srs_to_mrs(u) {
-            Some(mu) => ("http".to_string(), Some("mrs".to_string()), Some(mu)),
-            None => {
-                d.warn(
-                    crate::diag::Kind::Approximated,
-                    format!("rule-provider {:?}", r.name),
-                    Some("url"),
-                    "sing-box binary rule set has no known mihomo equivalent; kept the URL, mihomo cannot read .srs",
-                );
-                (r.kind.clone(), r.format.clone(), r.url.clone())
-            }
-        },
         _ if !r.payload.is_empty() && r.kind == "inline" => ("inline".into(), None, None),
         _ => (r.kind.clone(), r.format.clone(), r.url.clone()),
     };

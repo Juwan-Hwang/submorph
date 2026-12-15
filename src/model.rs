@@ -234,6 +234,9 @@ pub enum Protocol {
         port_range: Option<String>,
         multiplexing: Option<String>,
     },
+    /// A named direct outbound (mihomo `type: direct`), optionally bound to
+    /// an interface or routing mark through `Dial`.
+    Direct,
     /// A type the IR does not model; kept verbatim for same-format output.
     Other {
         kind: String,
@@ -259,6 +262,7 @@ impl Protocol {
             Protocol::Http { .. } => "http",
             Protocol::Snell { .. } => "snell",
             Protocol::Mieru { .. } => "mieru",
+            Protocol::Direct => "direct",
             Protocol::Other { kind } => kind,
         }
     }

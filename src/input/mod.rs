@@ -117,7 +117,9 @@ pub fn parse(input: &str, opts: &ParseOptions) -> Result<(Config, Diagnostics), 
         )));
     }
     let mut d = Diagnostics::default();
-    let cfg = parse_inner(input, opts, &mut d, 0)?;
+    let mut cfg = parse_inner(input, opts, &mut d, 0)?;
+    validate_proxies(&mut cfg, &mut d);
+    fix_references(&mut cfg, &mut d);
     if cfg.proxies.is_empty() && cfg.groups.is_empty() && cfg.proxy_providers.is_empty() {
         let mut e = err("no proxies were found in the input");
         e.details = d.items.iter().map(ToString::to_string).collect();
@@ -156,6 +158,7 @@ fn parse_inner(
     }
 
     // JSON
+    let mut json_err: Option<String> = None;
     if trimmed.starts_with('{') || trimmed.starts_with('[') {
         match serde_json::from_str::<serde_json::Value>(trimmed) {
             Ok(j) => {
@@ -164,6 +167,7 @@ fn parse_inner(
                 }
             }
             Err(e) if looks_like_json(trimmed) => {
+                json_err = Some(e.to_string());
                 // Might still be YAML flow syntax; fall through, but remember the error.
                 d.info(
                     Kind::Repaired,
@@ -204,6 +208,22 @@ fn parse_inner(
                 }
                 return Ok(clash::from_value(v, SourceFormat::ClashYaml, d));
             }
+            if [
+                "rules",
+                "mode",
+                "port",
+                "mixed-port",
+                "dns",
+                "socks-port",
+                "tun",
+            ]
+            .iter()
+            .any(|k| v.get(k).is_some())
+            {
+                return Err(err(
+                    "this is a Clash/Mihomo config with no proxies (no `proxies:` or `proxy-providers:`); the subscription may be empty, expired or out of traffic",
+                ));
+            }
             None
         }
         Err(e) => Some(e),
@@ -226,6 +246,11 @@ fn parse_inner(
         }
     }
 
+    if let Some(e) = json_err {
+        return Err(err(format!(
+            "the input looks like JSON but is not valid JSON: {e} (fix the syntax at that line and column)"
+        )));
+    }
     if let Some(e) = yaml_err
         && (text.contains("proxies") || text.contains(": "))
     {
@@ -323,6 +348,145 @@ fn parse_link_lines(lines: &[&str], d: &mut Diagnostics) -> Config {
         }
     }
     cfg
+}
+
+/// Policies every client knows without a definition.
+pub const BUILTIN_POLICIES: &[&str] = &[
+    "DIRECT",
+    "REJECT",
+    "REJECT-DROP",
+    "PASS",
+    "COMPATIBLE",
+    "GLOBAL",
+];
+
+/// Removes references to proxies or groups that do not exist (for example a
+/// node that was skipped as invalid), so the output still loads. Every
+/// removal is reported.
+pub fn fix_references(cfg: &mut Config, d: &mut Diagnostics) {
+    use crate::diag::{group_loc, proxy_loc, rule_loc};
+    use std::collections::HashSet;
+    let mut known: HashSet<String> = cfg.proxies.iter().map(|p| p.name.clone()).collect();
+    known.extend(cfg.groups.iter().map(|g| g.name.clone()));
+    let exists = |n: &str| known.contains(n) || BUILTIN_POLICIES.contains(&n);
+    for g in &mut cfg.groups {
+        let before = g.members.len();
+        let mut removed = Vec::new();
+        g.members.retain(|m| {
+            let ok = exists(m);
+            if !ok {
+                removed.push(m.clone());
+            }
+            ok
+        });
+        for m in &removed {
+            d.warn(
+                Kind::Invalid,
+                group_loc(&g.name),
+                Some("proxies"),
+                format!("member {m:?} removed: no proxy or group has that name (it may have been skipped above)"),
+            );
+        }
+        let dynamic = !g.use_providers.is_empty()
+            || g.include_all
+            || g.include_all_proxies
+            || g.include_all_providers;
+        if before > 0 && g.members.is_empty() && !dynamic {
+            g.members.push("DIRECT".into());
+            d.warn(
+                Kind::Repaired,
+                group_loc(&g.name),
+                Some("proxies"),
+                "no members left; added DIRECT so the group still loads",
+            );
+        }
+    }
+    let mut idx = 0usize;
+    cfg.rules.retain(|r| {
+        let n = idx;
+        idx += 1;
+        if r.target.is_empty() || matches!(r.matcher, crate::model::Matcher::SubRule(..)) {
+            return true;
+        }
+        if exists(&r.target) {
+            return true;
+        }
+        d.error(
+            Kind::Invalid,
+            rule_loc(n, &r.raw),
+            None,
+            format!(
+                "rule dropped: its policy {:?} is not a proxy, group or built-in policy",
+                r.target
+            ),
+        );
+        false
+    });
+    for p in &mut cfg.proxies {
+        if let Some(det) = &p.dial.detour
+            && !exists(det)
+        {
+            d.warn(
+                Kind::FieldDropped,
+                proxy_loc(&p.name),
+                Some("dialer-proxy"),
+                format!("{det:?} does not exist; the node now connects directly"),
+            );
+            p.dial.detour = None;
+        }
+    }
+}
+
+/// True for a canonical UUID (`8-4-4-4-12` hex digits, braces and case ignored).
+pub fn is_uuid(s: &str) -> bool {
+    let s = s.trim_start_matches('{').trim_end_matches('}');
+    let b = s.as_bytes();
+    b.len() == 36
+        && b.iter().enumerate().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => *c == b'-',
+            _ => c.is_ascii_hexdigit(),
+        })
+}
+
+/// Drops nodes whose credentials no client would accept. VMess and VLESS
+/// take a UUID or, as in Xray, mihomo and sing-box, any 1 to 30 byte string
+/// that is mapped to a UUIDv5; TUIC v5 needs a real UUID.
+pub fn validate_proxies(cfg: &mut Config, d: &mut Diagnostics) {
+    use crate::model::Protocol;
+    cfg.proxies.retain(|p| {
+        let problem = match &p.protocol {
+            Protocol::Vmess { uuid, .. } | Protocol::Vless { uuid, .. }
+                if !is_uuid(uuid) && !(1..=30).contains(&uuid.len()) =>
+            {
+                Some(format!(
+                    "`uuid` {uuid:?} is neither a UUID nor a 1 to 30 byte string that clients map to one"
+                ))
+            }
+            Protocol::Tuic {
+                uuid: Some(u),
+                token: None,
+                ..
+            } if !is_uuid(u) => Some(format!("TUIC v5 `uuid` {u:?} is not a valid UUID")),
+            Protocol::Tuic {
+                uuid: None,
+                token: None,
+                ..
+            } => Some("TUIC needs a `uuid` (v5) or a `token` (v4)".into()),
+            _ => None,
+        };
+        match problem {
+            Some(why) => {
+                d.error(
+                    Kind::Invalid,
+                    crate::diag::proxy_loc(&p.name),
+                    Some("uuid"),
+                    format!("node skipped: {why}"),
+                );
+                false
+            }
+            None => true,
+        }
+    });
 }
 
 #[cfg(test)]

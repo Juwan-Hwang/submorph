@@ -178,11 +178,18 @@ pub fn parse_proxy(mut m: Map, d: &mut Diagnostics) -> Result<Proxy, String> {
     let kind = s(&mut m, "type")
         .ok_or("missing `type`")?
         .to_ascii_lowercase();
-    let server = s(&mut m, "server").ok_or("missing `server`")?;
+    // Outbounds with no remote endpoint.
+    let serverless = matches!(kind.as_str(), "direct" | "dns");
+    let server = match s(&mut m, "server") {
+        Some(v) => v,
+        None if serverless => String::new(),
+        None => return Err("missing `server`".into()),
+    };
     let port_v = take(&mut m, "port");
     let port = match port_v.as_ref().and_then(Value::as_u64) {
         Some(p) if (1..=65535).contains(&p) => p as u16,
         Some(p) => return Err(format!("port {p} is out of range")),
+        None if serverless => 0,
         None if kind == "hysteria2" || kind == "hysteria" || kind == "mieru" => 443,
         None => return Err("missing or invalid `port`".into()),
     };
@@ -436,10 +443,19 @@ pub fn parse_proxy(mut m: Map, d: &mut Diagnostics) -> Result<Proxy, String> {
                 obfs_host,
             }
         }
+        "direct" => Protocol::Direct,
         "mieru" => Protocol::Mieru {
             user: s(&mut m, "username").unwrap_or_default(),
             password: s(&mut m, "password").unwrap_or_default(),
-            transport: s(&mut m, "transport"),
+            transport: Some(s(&mut m, "transport").unwrap_or_else(|| {
+                d.info(
+                    Kind::Repaired,
+                    &loc,
+                    Some("transport"),
+                    "missing; set to TCP (mihomo requires it and TCP is the mieru default)",
+                );
+                "TCP".into()
+            })),
             port_range: s(&mut m, "port-range"),
             multiplexing: s(&mut m, "multiplexing"),
         },

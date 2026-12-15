@@ -567,6 +567,16 @@ fn outbound(o: &J, ty: &str, tag: &str, shadowtls: &[&J]) -> Result<Proxy, Strin
         },
         other => return Err(format!("outbound type `{other}` is not supported")),
     };
+    // Port hopping: only `server_ports` may be given; the first port of the
+    // first range stands in for the single port.
+    let port = match (&protocol, port) {
+        (Protocol::Hysteria2 { ports: Some(r), .. }, 0) => r
+            .split([',', '-'])
+            .next()
+            .and_then(|x| x.trim().parse::<u16>().ok())
+            .unwrap_or(0),
+        _ => port,
+    };
     if server.is_empty() || port == 0 {
         return Err("missing `server` or `server_port`".into());
     }

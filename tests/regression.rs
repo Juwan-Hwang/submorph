@@ -1,0 +1,219 @@
+//! Regression tests: the sample truth files and every bug fixed so far.
+
+use serde_json::Value as J;
+use submorph::{ConvertOptions, Severity, convert};
+
+fn conv(input: &str, target: &str) -> submorph::Converted {
+    convert(input, target, &ConvertOptions::default()).expect("conversion failed")
+}
+
+fn sb(input: &str) -> (J, submorph::Diagnostics) {
+    let out = conv(input, "sing-box");
+    (serde_json::from_str(&out.output).unwrap(), out.diagnostics)
+}
+
+fn outbound<'a>(j: &'a J, tag: &str) -> Option<&'a J> {
+    j["outbounds"].as_array()?.iter().find(|o| o["tag"] == tag)
+}
+
+fn sample(name: &str) -> String {
+    std::fs::read_to_string(format!(
+        "{}/bench/samples/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap()
+}
+
+#[test]
+fn links_truth_every_link_parses_with_its_fields() {
+    let truth: Vec<J> = serde_json::from_str(&sample("links.truth.json")).unwrap();
+    let out = conv(&sample("links.txt"), "mihomo");
+    for t in &truth {
+        let name = t["name"].as_str().unwrap();
+        assert!(out.output.contains(name), "missing node {name}");
+        for key in ["server", "cipher", "password", "uuid"] {
+            if let Some(v) = t.get(key).and_then(J::as_str) {
+                assert!(out.output.contains(v), "{name}: {key} {v} not carried over");
+            }
+        }
+    }
+    assert_eq!(out.nodes_in, truth.len());
+}
+
+#[test]
+fn base64_subscription_equals_plain_links() {
+    let a = conv(&sample("links.txt"), "sing-box");
+    let b = conv(&sample("links.b64"), "sing-box");
+    assert_eq!(a.nodes_in, b.nodes_in);
+}
+
+#[test]
+fn messy_truth_valid_kept_invalid_reported() {
+    let truth: J = serde_json::from_str(&sample("messy.truth.json")).unwrap();
+    let out = conv(&sample("messy.yaml"), "mihomo");
+    for n in truth["valid"].as_array().unwrap() {
+        let n = n.as_str().unwrap();
+        let shown = n.replace('\t', "\\t");
+        assert!(
+            out.output.contains(n) || out.output.contains(&shown),
+            "valid node {n:?} missing"
+        );
+    }
+    for n in truth["invalid"].as_array().unwrap() {
+        let n = n.as_str().unwrap();
+        assert!(
+            out.diagnostics.items.iter().any(|d| d.location.contains(n)),
+            "invalid node {n:?} not reported"
+        );
+    }
+    // the rule pointing at a group that does not exist is dropped and reported
+    assert!(!out.output.contains("NoSuchGroup"));
+}
+
+#[test]
+fn error_inputs_explain_themselves() {
+    let kw: J = serde_json::from_str(&sample("errors.keywords.json")).unwrap();
+    for (file, words) in kw.as_object().unwrap() {
+        let text = sample(&format!("errors/{file}"));
+        let msg = match convert(&text, "sing-box", &ConvertOptions::default()) {
+            Err(e) => e.to_string(),
+            Ok(o) => o
+                .diagnostics
+                .items
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        }
+        .to_lowercase();
+        assert!(
+            words
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|w| msg.contains(w.as_str().unwrap())),
+            "{file}: message {msg:?} has none of {words}"
+        );
+    }
+}
+
+#[test]
+fn direct_outbound_named_proxy_is_kept() {
+    let y = "proxies:\n  - {name: Home, type: direct}\n  - {name: A, type: ss, server: 203.0.113.1, port: 8388, cipher: aes-256-gcm, password: p}\nproxy-groups:\n  - {name: P, type: select, proxies: [Home, A]}\nrules:\n  - MATCH,P\n";
+    let m = conv(y, "mihomo");
+    assert!(
+        m.diagnostics
+            .items
+            .iter()
+            .all(|d| d.severity != Severity::Error)
+    );
+    assert!(m.output.contains("type: direct"));
+    assert!(!m.output.contains("server: \"\""));
+    let (j, _) = sb(y);
+    assert_eq!(outbound(&j, "Home").unwrap()["type"], "direct");
+    assert!(outbound(&j, "Home").unwrap().get("server").is_none());
+}
+
+#[test]
+fn network_only_on_outbounds_that_accept_it() {
+    let y = "proxies:\n  - {name: A, type: anytls, server: 203.0.113.1, port: 443, password: p, udp: false}\n  - {name: B, type: trojan, server: 203.0.113.2, port: 443, password: p, udp: false}\n  - {name: C, type: http, server: 203.0.113.3, port: 80, udp: false}\n";
+    let (j, d) = sb(y);
+    assert!(outbound(&j, "A").unwrap().get("network").is_none());
+    assert!(outbound(&j, "C").unwrap().get("network").is_none());
+    assert_eq!(outbound(&j, "B").unwrap()["network"], "tcp");
+    assert!(d.items.iter().any(|x| x.field.as_deref() == Some("udp")));
+}
+
+#[test]
+fn hysteria2_with_only_server_ports() {
+    let j = r#"{"outbounds":[{"type":"hysteria2","tag":"H","server":"203.0.113.9","server_ports":["20000:30000"],"password":"p","tls":{"enabled":true,"server_name":"example.com"}},{"type":"selector","tag":"S","outbounds":["H"]}],"route":{"final":"S"}}"#;
+    let m = conv(j, "mihomo");
+    assert!(m.output.contains("20000-30000"), "{}", m.output);
+    assert!(m.output.contains("port: 20000"));
+    let (o, _) = sb(j);
+    assert_eq!(outbound(&o, "H").unwrap()["server_ports"][0], "20000:30000");
+}
+
+#[test]
+fn mieru_without_transport_gets_tcp() {
+    let y = "proxies:\n  - {name: M, type: mieru, server: 203.0.113.7, port: 443, username: u, password: p}\n";
+    let m = conv(y, "mihomo");
+    assert!(m.output.contains("transport: TCP"));
+    assert!(
+        m.diagnostics
+            .items
+            .iter()
+            .any(|d| d.field.as_deref() == Some("transport"))
+    );
+}
+
+#[test]
+fn uuid_rules_match_the_kernels() {
+    let long = "x".repeat(31);
+    let y = format!(
+        "proxies:\n  - {{name: ok-map, type: vless, server: 203.0.113.1, port: 443, uuid: short-id}}\n  - {{name: bad-long, type: vmess, server: 203.0.113.2, port: 443, uuid: {long}, alterId: 0, cipher: auto}}\n  - {{name: bad-tuic, type: tuic, server: 203.0.113.3, port: 443, uuid: not-a-uuid, password: p}}\n  - {{name: ok-tuic, type: tuic, server: 203.0.113.4, port: 443, uuid: 2b1d2e64-0c3e-4a8f-9a4e-6d8f1f0b7c11, password: p}}\n"
+    );
+    let m = conv(&y, "mihomo");
+    assert!(m.output.contains("ok-map") && m.output.contains("ok-tuic"));
+    assert!(!m.output.contains("bad-long") && !m.output.contains("bad-tuic"));
+    let errs: Vec<_> = m
+        .diagnostics
+        .items
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .collect();
+    assert_eq!(errs.len(), 2);
+}
+
+#[test]
+fn dangling_members_and_rules_are_removed() {
+    let y = "proxies:\n  - {name: X, type: vless, server: 203.0.113.1, port: 443}\n  - {name: A, type: ss, server: 203.0.113.1, port: 8388, cipher: aes-256-gcm, password: p}\nproxy-groups:\n  - {name: P, type: select, proxies: [X, A, Ghost]}\n  - {name: Q, type: select, proxies: [X]}\nrules:\n  - DOMAIN,a.example.com,Nobody\n  - MATCH,P\n";
+    let m = conv(y, "mihomo");
+    assert!(!m.output.contains("Ghost") && !m.output.contains("Nobody"));
+    assert!(m.output.contains("name: Q"));
+    for t in ["mihomo", "sing-box"] {
+        let o = conv(y, t);
+        assert!(
+            o.diagnostics
+                .items
+                .iter()
+                .any(|d| d.message.contains("Ghost"))
+        );
+    }
+}
+
+#[test]
+fn srs_rule_sets_become_mrs_for_mihomo() {
+    let m = conv(&sample("singbox.json"), "mihomo");
+    assert!(!m.output.contains(".srs"), "{}", m.output);
+    assert!(m.output.contains("format: mrs"));
+    let j = r#"{"outbounds":[{"type":"direct","tag":"d"},{"type":"socks","tag":"S","server":"203.0.113.1","server_port":1080}],"route":{"rule_set":[{"type":"remote","tag":"mine","format":"binary","url":"https://example.com/private.srs"}],"rules":[{"rule_set":"mine","outbound":"S"}],"final":"S"}}"#;
+    let m = conv(j, "mihomo");
+    assert!(!m.output.contains("private.srs"));
+    assert!(!m.output.contains("RULE-SET,mine"));
+    assert!(
+        m.diagnostics
+            .items
+            .iter()
+            .any(|d| d.location.contains("mine"))
+    );
+}
+
+#[test]
+fn full_config_keeps_groups_and_rules() {
+    let src = sample("full.yaml");
+    let m = conv(&src, "mihomo");
+    let groups_in = src.matches("type: select").count() + src.matches("type: url-test").count();
+    let groups_out =
+        m.output.matches("type: select").count() + m.output.matches("type: url-test").count();
+    assert_eq!(groups_in, groups_out);
+    let (j, _) = sb(&src);
+    assert!(j["route"]["rules"].as_array().unwrap().len() >= 10);
+    assert!(
+        j["dns"]["servers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s.get("address").is_none())
+    );
+}

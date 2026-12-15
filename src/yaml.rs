@@ -465,13 +465,10 @@ fn resolves_as_string(s: &str) -> bool {
     }
     // YAML 1.1 octal / sexagesimal / leading-zero numbers and timestamps
     let b = s.strip_prefix(['-', '+']).unwrap_or(s);
-    if !b.is_empty()
-        && b.bytes()
+    b.is_empty()
+        || !b
+            .bytes()
             .all(|c| c.is_ascii_digit() || c == b':' || c == b'.' || c == b'_' || c == b'-')
-    {
-        return false;
-    }
-    true
 }
 
 fn quote(out: &mut String, s: &str) {
