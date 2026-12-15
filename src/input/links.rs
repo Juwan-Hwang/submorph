@@ -56,7 +56,9 @@ pub fn b64_decode(s: &str) -> Option<Vec<u8>> {
     };
     eng.decode(trimmed).ok().or_else(|| {
         // tolerate one stray trailing character
-        eng.decode(&trimmed[..trimmed.len() - 1]).ok()
+        let mut cut = trimmed.chars();
+        cut.next_back();
+        eng.decode(cut.as_str()).ok()
     })
 }
 
