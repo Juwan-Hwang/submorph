@@ -306,7 +306,7 @@ fn to_json(cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> J {
 
     // ---- route
     let mut route = Map::new();
-    route.insert("rules".into(), J::Array(route_rules));
+    route.insert("rules".into(), J::Array(compact_rules(route_rules)));
     if !ctx.rule_sets.is_empty() {
         route.insert(
             "rule_set".into(),
@@ -2285,4 +2285,75 @@ fn inbounds_json(cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> Ve
         );
     }
     v
+}
+
+/// Fields that sing-box ORs together inside one rule.
+const OR_FIELDS: &[&str] = &[
+    "domain",
+    "domain_suffix",
+    "domain_keyword",
+    "domain_regex",
+    "ip_cidr",
+];
+/// Fields that decide what a rule does rather than what it matches.
+const ACTION_FIELDS: &[&str] = &["outbound", "action", "method", "server"];
+
+/// Joins consecutive rules that send traffic to the same place and match on
+/// fields sing-box ORs together, so a Clash list of one-item rules becomes a
+/// few array rules again. Order is kept, so first-match semantics do not change.
+pub(crate) fn compact_rules(rules: Vec<J>) -> Vec<J> {
+    type Parts<'a> = (Vec<(&'a String, &'a J)>, Vec<&'a String>);
+    fn split(r: &J) -> Option<Parts<'_>> {
+        let o = r.as_object()?;
+        let mut act = Vec::new();
+        let mut keys = Vec::new();
+        for (k, v) in o {
+            if ACTION_FIELDS.contains(&k.as_str()) {
+                act.push((k, v));
+            } else if v.is_array() {
+                keys.push(k);
+            } else {
+                return None;
+            }
+        }
+        if keys.is_empty() {
+            return None;
+        }
+        Some((act, keys))
+    }
+    let mut out: Vec<J> = Vec::with_capacity(rules.len());
+    for r in rules {
+        let merge = match (out.last().and_then(split), split(&r)) {
+            (Some((pa, pk)), Some((ca, ck))) => {
+                pa == ca
+                    && ((pk.len() == 1 && ck.len() == 1 && pk[0] == ck[0])
+                        || pk
+                            .iter()
+                            .chain(ck.iter())
+                            .all(|k| OR_FIELDS.contains(&k.as_str())))
+            }
+            _ => false,
+        };
+        if !merge {
+            out.push(r);
+            continue;
+        }
+        let prev = out.last_mut().unwrap().as_object_mut().unwrap();
+        for (k, v) in r.as_object().unwrap() {
+            if ACTION_FIELDS.contains(&k.as_str()) {
+                continue;
+            }
+            let dst = prev
+                .entry(k.clone())
+                .or_insert_with(|| J::Array(Vec::new()));
+            if let (Some(d), Some(src)) = (dst.as_array_mut(), v.as_array()) {
+                for x in src {
+                    if !d.contains(x) {
+                        d.push(x.clone());
+                    }
+                }
+            }
+        }
+    }
+    out
 }
