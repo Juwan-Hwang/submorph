@@ -4,6 +4,7 @@
 //! Quantumult X, Shadowrocket, Surfboard, Egern, V2Ray...) means adding one
 //! module that renders a [`Config`] and reports what it cannot express.
 
+pub mod links;
 pub mod mihomo;
 pub mod rulesets;
 pub mod singbox;
@@ -51,9 +52,43 @@ impl Target for SingBox {
     }
 }
 
+/// Base64 share-link subscription (v2rayN, Xray clients, Shadowrocket...).
+pub struct V2ray;
+/// Plain share links, one per line.
+pub struct Uri;
+
+impl Target for V2ray {
+    fn id(&self) -> &'static str {
+        "v2ray"
+    }
+    fn extension(&self) -> &'static str {
+        "txt"
+    }
+    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+        links::render_base64(cfg, opts, d)
+    }
+}
+
+impl Target for Uri {
+    fn id(&self) -> &'static str {
+        "uri"
+    }
+    fn extension(&self) -> &'static str {
+        "txt"
+    }
+    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+        links::render_uri(cfg, opts, d)
+    }
+}
+
 /// All built-in targets.
 pub fn targets() -> Vec<Box<dyn Target>> {
-    vec![Box::new(Mihomo), Box::new(SingBox)]
+    vec![
+        Box::new(Mihomo),
+        Box::new(SingBox),
+        Box::new(V2ray),
+        Box::new(Uri),
+    ]
 }
 
 /// Looks a target up by id (accepts common aliases).
@@ -61,6 +96,8 @@ pub fn target_by_id(id: &str) -> Option<Box<dyn Target>> {
     match id.to_ascii_lowercase().as_str() {
         "mihomo" | "clash" | "clash-meta" | "clashmeta" | "meta" => Some(Box::new(Mihomo)),
         "sing-box" | "singbox" | "sb" => Some(Box::new(SingBox)),
+        "v2ray" | "v2rayn" | "xray" | "base64" => Some(Box::new(V2ray)),
+        "uri" | "links" => Some(Box::new(Uri)),
         _ => None,
     }
 }

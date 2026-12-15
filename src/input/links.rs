@@ -239,10 +239,17 @@ fn transport_from(u: &Url, net: &str, d: &mut Diagnostics, name: &str) -> Option
     match net {
         "" | "tcp" | "raw" => {
             if u.q(&["headerType"]).as_deref() == Some("http") {
+                // Xray URI standard: comma-separated lists for HTTP obfuscation
+                let list = |s: String| -> Vec<String> {
+                    s.split(',')
+                        .map(|x| x.trim().to_string())
+                        .filter(|x| !x.is_empty())
+                        .collect()
+                };
                 Some(Transport::Http {
                     method: None,
-                    paths: vec![path],
-                    hosts: host.map(|h| vec![h]).unwrap_or_default(),
+                    paths: list(path),
+                    hosts: host.map(list).unwrap_or_default(),
                     headers: Vec::new(),
                 })
             } else {
@@ -480,12 +487,21 @@ fn parse_wg(u: &Url) -> Result<Proxy, String> {
     Ok(p)
 }
 
-fn split_userpass(user: Option<&str>) -> (Option<String>, Option<String>) {
+/// Splits `user:pass` userinfo. Each half is percent-decoded after the split,
+/// so an encoded `%3A` inside the username survives. SOCKS links from
+/// v2rayN Base64-encode the whole userinfo; that form is accepted when
+/// `allow_b64` is set and the raw text has no `:`.
+fn split_userpass(user: Option<&str>, allow_b64: bool) -> (Option<String>, Option<String>) {
     let Some(raw) = user else { return (None, None) };
-    let decoded = if raw.contains(':') {
-        dec(raw)
+    if let Some((a, b)) = raw.split_once(':') {
+        return (Some(dec(a)), Some(dec(b)));
+    }
+    let decoded = if allow_b64 {
+        b64_str(raw)
+            .filter(|s| !s.chars().any(char::is_control))
+            .unwrap_or_else(|| dec(raw))
     } else {
-        b64_str(raw).unwrap_or_else(|| dec(raw))
+        dec(raw)
     };
     match decoded.split_once(':') {
         Some((a, b)) => (Some(a.to_string()), Some(b.to_string())),
@@ -495,7 +511,7 @@ fn split_userpass(user: Option<&str>) -> (Option<String>, Option<String>) {
 
 fn parse_socks(u: &Url) -> Result<Proxy, String> {
     let port = u.port_u16()?;
-    let (user, password) = split_userpass(u.user.as_deref());
+    let (user, password) = split_userpass(u.user.as_deref(), true);
     let mut p = proxy(
         u.name(port),
         u.host.clone(),
@@ -523,7 +539,7 @@ fn parse_http(u: &Url) -> Result<Proxy, String> {
         }
         Err(e) => return Err(e),
     };
-    let (user, password) = split_userpass(u.user.as_deref());
+    let (user, password) = split_userpass(u.user.as_deref(), false);
     let mut p = proxy(
         u.name(port),
         u.host.clone(),
@@ -593,15 +609,42 @@ fn parse_ss(line: &str) -> Result<Proxy, String> {
 
 /// Parses a SIP003 plugin string: `obfs-local;obfs=http;obfs-host=a.com`.
 fn parse_sip003(s: &str) -> SsPlugin {
-    let mut parts = s.split(';');
-    let name = parts.next().unwrap_or("").trim().to_string();
-    let mut kv: Vec<(String, String)> = Vec::new();
-    for p in parts {
-        match p.split_once('=') {
-            Some((k, v)) => kv.push((k.trim().to_string(), v.trim().to_string())),
-            None => kv.push((p.trim().to_string(), "true".into())),
+    // SIP003: `;` separates options, the first `=` splits key from value,
+    // and `\` escapes either (and itself).
+    let mut segs: Vec<(String, Option<String>)> = vec![(String::new(), None)];
+    let mut esc = false;
+    for c in s.chars() {
+        let (k, v) = segs.last_mut().unwrap();
+        if esc {
+            v.as_mut().unwrap_or(k).push(c);
+            esc = false;
+        } else if c == '\\' {
+            esc = true;
+        } else if c == ';' {
+            segs.push((String::new(), None));
+        } else if c == '=' && v.is_none() {
+            *v = Some(String::new());
+        } else {
+            v.as_mut().unwrap_or(k).push(c);
         }
     }
+    let mut segs = segs.into_iter();
+    let name = segs
+        .next()
+        .map(|(k, _)| k)
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let kv: Vec<(String, String)> = segs
+        .filter(|(k, _)| !k.trim().is_empty())
+        .map(|(k, v)| {
+            (
+                k.trim().to_string(),
+                v.map(|v| v.trim().to_string())
+                    .unwrap_or_else(|| "true".into()),
+            )
+        })
+        .collect();
     let g = |k: &str| kv.iter().find(|(kk, _)| kk == k).map(|(_, v)| v.clone());
     match name.as_str() {
         "obfs-local" | "simple-obfs" | "obfs" => SsPlugin::Obfs {
@@ -781,9 +824,11 @@ fn parse_vmess(line: &str) -> Result<Proxy, String> {
         "xhttp" | "splithttp" => Some(Transport::Xhttp {
             path: path.unwrap_or_else(|| "/".into()),
             host: hhost,
-            mode: g("mode"),
+            // v2rayN keeps the XHTTP mode in `type`
+            mode: g("mode").or_else(|| Some(ty.clone()).filter(|t| !t.is_empty() && t != "none")),
             raw: Value::Map(Vec::new()),
         }),
+        "quic" => Some(Transport::Quic),
         _ => None,
     };
     let tls_on = matches!(g("tls").as_deref(), Some("tls") | Some("true") | Some("1"));
@@ -806,6 +851,7 @@ fn parse_vmess(line: &str) -> Result<Proxy, String> {
             enabled: true,
             sni: g("sni"),
             insecure: g("allowInsecure")
+                .or_else(|| g("insecure"))
                 .or_else(|| g("skip-cert-verify"))
                 .map(|v| v == "1" || v == "true"),
             alpn: g("alpn")
@@ -878,5 +924,58 @@ mod tests {
         ));
         assert_eq!(p.name, "V");
         assert!(matches!(p.transport, Some(Transport::Ws { .. })));
+    }
+
+    #[test]
+    fn userinfo_is_split_before_decoding() {
+        let p = one("http://a%3Ab:p%3Aw@h.example:8080#H");
+        assert!(
+            matches!(p.protocol, Protocol::Http { ref user, ref password, .. } if user.as_deref() == Some("a:b") && password.as_deref() == Some("p:w"))
+        );
+        // `YWJj` is valid Base64 ("abc"), but HTTP links never Base64 the user
+        let p = one("http://YWJj@h.example:8080");
+        assert!(
+            matches!(p.protocol, Protocol::Http { ref user, ref password, .. } if user.as_deref() == Some("YWJj") && password.is_none())
+        );
+        // v2rayN SOCKS links do
+        let p = one("socks://dTpw@h.example:1080");
+        assert!(
+            matches!(p.protocol, Protocol::Socks5 { ref user, ref password } if user.as_deref() == Some("u") && password.as_deref() == Some("p"))
+        );
+    }
+
+    #[test]
+    fn sip003_escapes() {
+        let p = one(
+            "ss://YWVzLTEyOC1nY206cHc@h.example:1/?plugin=obfs-local%3Bobfs%3Dhttp%3Bobfs-host%3Da%5C%3Bb%5C%3Dc#S",
+        );
+        assert!(
+            matches!(p.protocol, Protocol::Shadowsocks { plugin: Some(SsPlugin::Obfs { ref host, .. }), .. } if host.as_deref() == Some("a;b=c"))
+        );
+    }
+
+    #[test]
+    fn http_obfuscation_lists_and_vmess_extras() {
+        let p = one(
+            "vless://11111111-2222-3333-4444-555555555555@h.example:80?type=tcp&headerType=http&host=a.com%2Cb.com&path=%2Fx%2C%2Fy",
+        );
+        assert!(
+            matches!(p.transport, Some(Transport::Http { ref hosts, ref paths, .. }) if hosts.len() == 2 && paths.len() == 2)
+        );
+        let j = r#"{"v":"2","ps":"Q","add":"a.com","port":"443","id":"u","net":"quic","tls":"tls","insecure":"1"}"#;
+        let p = one(&format!(
+            "vmess://{}",
+            base64::engine::general_purpose::STANDARD.encode(j)
+        ));
+        assert_eq!(p.transport, Some(Transport::Quic));
+        assert_eq!(p.tls.unwrap().insecure, Some(true));
+        let j = r#"{"v":"2","ps":"X","add":"a.com","port":"443","id":"u","net":"xhttp","type":"stream-one","path":"/x"}"#;
+        let p = one(&format!(
+            "vmess://{}",
+            base64::engine::general_purpose::STANDARD.encode(j)
+        ));
+        assert!(
+            matches!(p.transport, Some(Transport::Xhttp { ref mode, .. }) if mode.as_deref() == Some("stream-one"))
+        );
     }
 }
