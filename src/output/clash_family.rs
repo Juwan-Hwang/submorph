@@ -1855,7 +1855,12 @@ fn clash_matchers(m: &Matcher, src: bool, ctx: &mut RuleCtx) -> Result<Vec<Match
                 script_ok(p, ctx)?;
                 vec![m.clone()]
             }
-            "IPSET" => vec![m.clone()],
+            "IPSET" => {
+                // Clash looks the set up while loading and refuses the whole
+                // config when it cannot (non-Linux, no ipset, missing set).
+                ctx.notes.push(format!("kept, but Clash only loads it on Linux with an existing ipset named {p:?}; anywhere else the whole config fails to load (\"protocol not supported\"). Remove the rule if that is not the case"));
+                vec![m.clone()]
+            }
             _ => return Err(format!("Clash has no {t} rule")),
         },
         And(_) | Not(_) => {
