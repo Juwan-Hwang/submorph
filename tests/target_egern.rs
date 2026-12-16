@@ -376,7 +376,7 @@ fn links_every_protocol() {
     }
     for (name, why) in [
         ("SS v2ray-plugin", "no v2ray-plugin"),
-        ("SSR 节点", "does not support ssr"),
+        ("SSR 节点", "Profile.yaml keys for it are not documented"),
         ("VLESS HTTPUpgrade", "no httpupgrade transport"),
         ("Trojan gRPC", "only the WebSocket transport"),
         ("Hysteria", "not Hysteria v1"),
@@ -493,7 +493,7 @@ fn proxy_fields_and_drop_paths() {
         ("WGNOIP", "no local address"),
         ("SN9", "Snell v9"),
         ("SSHK", "file path and there is no password"),
-        ("SSR", "does not support ssr"),
+        ("SSR", "Profile.yaml keys for it are not documented"),
     ] {
         assert!(proxy(&d, name).is_none(), "{name} should be dropped");
         assert!(

@@ -743,11 +743,24 @@ impl<'a> Renderer<'a> {
                 );
                 return None;
             }
+            // Shadowrocket's manual lists SSR, SSH and Mieru as supported
+            // protocols, but its "local node" syntax for config files covers
+            // only ss, vmess, vless, http(s), socks5(-tls), trojan, hysteria,
+            // hysteria2, tuic, juicity, wireguard and snell
+            // (https://github.com/LOWERTOP/Shadowrocket#编写本地节点), and no
+            // other public source documents the rest; a guessed line could
+            // make the whole profile fail to load. Point at the import paths
+            // the manual does document instead.
             Protocol::ShadowsocksR { .. } | Protocol::Ssh { .. } | Protocol::Mieru { .. } => {
+                let how = if matches!(p.protocol, Protocol::ShadowsocksR { .. }) {
+                    "import its ssr:// share link (`submorph -t uri`) or a subscription in the app instead"
+                } else {
+                    "add it in the app (+ > Type), or import a Clash YAML config of it (`submorph -t mihomo`), which Shadowrocket also opens"
+                };
                 return drop(
                     self.d,
                     format!(
-                        "Shadowrocket supports {} nodes, but its config-file syntax for them is undocumented; add the node from its share link or a subscription in the app",
+                        "Shadowrocket supports {} nodes, but its config-file ([Proxy]) syntax for them is undocumented; {how}",
                         p.protocol.clash_type()
                     ),
                 );

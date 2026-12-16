@@ -178,6 +178,11 @@ fn full_yaml_sections_and_nodes() {
     // SSH has no documented config line
     assert!(proxy(o, "SSH").is_none());
     assert_diag(&c, Kind::Unsupported, "SSH");
+    assert_diag(
+        &c,
+        Kind::Unsupported,
+        "Clash YAML config of it (`submorph -t mihomo`)",
+    );
     assert_diag(&c, Kind::Approximated, "AnyTLS");
     assert_diag(&c, Kind::FieldDropped, "IPv6 address");
 
@@ -269,6 +274,11 @@ fn links_every_protocol() {
     assert!(hy.contains("upmbps=50") && hy.contains("downmbps=200") && hy.contains("protocol=udp"));
     // SSR config syntax is undocumented
     assert_diag(&c, Kind::Unsupported, "ssr nodes");
+    assert_diag(
+        &c,
+        Kind::Unsupported,
+        "ssr:// share link (`submorph -t uri`)",
+    );
     assert!(proxy(o, "VMess WS").unwrap().contains("alpn=h2"));
     assert_diag(&c, Kind::FieldDropped, "only the first ALPN");
     // bare list: the built-in PROXY policy, no generated group

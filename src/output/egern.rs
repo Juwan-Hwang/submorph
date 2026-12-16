@@ -809,11 +809,18 @@ impl<'a> Renderer<'a> {
                     "Egern supports Hysteria2 but not Hysteria v1".into(),
                 );
             }
-            Protocol::ShadowsocksR { .. } | Protocol::Mieru { .. } => {
+            // Egern 2.21.0 added ShadowsocksR (App Store release notes), but
+            // https://egernapp.com/docs/configuration/proxies does not
+            // document its Profile.yaml keys yet; a guessed key set could make
+            // the profile fail to load
+            Protocol::ShadowsocksR { .. } => {
                 return drop(
                     self.d,
-                    format!("Egern does not support {}", p.protocol.clash_type()),
+                    "Egern supports ssr since 2.21.0, but its Profile.yaml keys for it are not documented yet; add the node in the app from its ssr:// share link (`submorph -t uri`) instead".into(),
                 );
+            }
+            Protocol::Mieru { .. } => {
+                return drop(self.d, "Egern does not support mieru".into());
             }
             Protocol::Other { kind } => {
                 return drop(self.d, format!("type {kind:?} is not supported by Egern"));
