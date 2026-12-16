@@ -1276,6 +1276,10 @@ fn rule_providers(cfg: &mut Config, f: Flavor, d: &mut Diagnostics) {
             drop_field(d, &loc, "proxy", format!("{client} downloads rule sets directly"));
         }
         let is_mrs = r.format.as_deref() == Some("mrs");
+        if !matches!(r.behavior.as_str(), "domain" | "ipcidr" | "classical") {
+            d.error(Kind::Unsupported, &loc, None, format!("dropped with the rules that use it: {client} has no {:?} behavior (domain, ipcidr and classical only)", r.behavior));
+            return false;
+        }
         match f {
             Flavor::Stash => {
                 if is_mrs && r.behavior == "classical" {
@@ -1314,10 +1318,6 @@ fn rule_providers(cfg: &mut Config, f: Flavor, d: &mut Diagnostics) {
                             return false;
                         }
                     }
-                }
-                if !matches!(r.behavior.as_str(), "domain" | "ipcidr" | "classical") {
-                    d.error(Kind::Unsupported, &loc, None, format!("dropped with the rules that use it: Clash has no {:?} behavior", r.behavior));
-                    return false;
                 }
                 if r.kind == "http" && r.path.is_none() {
                     let ext = if r.format.as_deref() == Some("text") { "txt" } else { "yaml" };
