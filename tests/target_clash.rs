@@ -1473,6 +1473,13 @@ fn rules_split_and_drop() {
         None,
         "\"geosite-cn_\"",
     );
+    o.expect(
+        Warning,
+        Approximated,
+        "rule #21 (IPSET,lan,DIRECT)",
+        None,
+        "only loads it on Linux with an existing ipset named \"lan\"",
+    );
     // the two GEOSITE,cn rules share one provider; the user's is untouched
     let gs = o.provider("rule-providers", "geosite-cn_").unwrap();
     assert!(s(gs, "url").unwrap().ends_with("/geosite/cn.yaml"));
