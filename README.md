@@ -33,11 +33,15 @@ Output:
   official sample.conf
 - V2Ray / Xray Base64 subscription (`-t v2ray`) and plain share links (`-t uri`)
 
+- Stash YAML (`-t stash`), keys in Stash's own spelling
+- original Clash / Clash Premium YAML (`-t clash`, aliases `clash-premium`,
+  `clashpremium`); GEOSITE, OR and multi-port rules are split and
+  Premium-only features are flagged. `clash-meta` still means mihomo.
 - Loon `.conf` (`-t loon`)
 - Shadowrocket `.conf` (`-t shadowrocket`, alias `sr`) and Egern profile YAML
   (`-t egern`)
 
-Surge, Surfboard, Stash and original Clash targets are in progress behind the same `Target` interface.
+Surge and Surfboard targets are in progress behind the same `Target` interface.
 
 ## Usage
 
@@ -50,7 +54,8 @@ cargo build --release
 ```
 usage: submorph -t <TARGET> [options] [INPUT]
 
-  -t, --target ID          mihomo, sing-box, quantumultx (quanx, qx),
+  -t, --target ID          mihomo (clash-meta), sing-box, stash,
+                           clash (original Clash / Premium), quantumultx (quanx, qx),
                            loon, shadowrocket (sr), egern, v2ray (base64 links),
                            uri (plain links)
   -o, --output FILE        write the config to FILE instead of stdout

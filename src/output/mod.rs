@@ -4,6 +4,7 @@
 //! Quantumult X, Shadowrocket, Surfboard, Egern, V2Ray...) means adding one
 //! module that renders a [`Config`] and reports what it cannot express.
 
+pub mod clash_family;
 pub mod egern;
 pub mod iosutil;
 pub mod links;
@@ -145,6 +146,36 @@ impl Target for Loon {
     }
 }
 
+/// Stash YAML.
+pub struct Stash;
+
+impl Target for Stash {
+    fn id(&self) -> &'static str {
+        "stash"
+    }
+    fn extension(&self) -> &'static str {
+        "yaml"
+    }
+    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+        clash_family::render_stash(cfg, opts, d)
+    }
+}
+
+/// Original Clash / Clash Premium YAML.
+pub struct Clash;
+
+impl Target for Clash {
+    fn id(&self) -> &'static str {
+        "clash"
+    }
+    fn extension(&self) -> &'static str {
+        "yaml"
+    }
+    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+        clash_family::render_clash(cfg, opts, d)
+    }
+}
+
 /// All built-in targets.
 pub fn targets() -> Vec<Box<dyn Target>> {
     vec![
@@ -156,13 +187,15 @@ pub fn targets() -> Vec<Box<dyn Target>> {
         Box::new(Shadowrocket),
         Box::new(Egern),
         Box::new(Loon),
+        Box::new(Stash),
+        Box::new(Clash),
     ]
 }
 
 /// Looks a target up by id (accepts common aliases).
 pub fn target_by_id(id: &str) -> Option<Box<dyn Target>> {
     match id.to_ascii_lowercase().as_str() {
-        "mihomo" | "clash" | "clash-meta" | "clashmeta" | "meta" => Some(Box::new(Mihomo)),
+        "mihomo" | "clash-meta" | "clashmeta" | "meta" => Some(Box::new(Mihomo)),
         "sing-box" | "singbox" | "sb" => Some(Box::new(SingBox)),
         "v2ray" | "v2rayn" | "xray" | "base64" => Some(Box::new(V2ray)),
         "uri" | "links" => Some(Box::new(Uri)),
@@ -170,6 +203,8 @@ pub fn target_by_id(id: &str) -> Option<Box<dyn Target>> {
         "shadowrocket" | "sr" => Some(Box::new(Shadowrocket)),
         "egern" => Some(Box::new(Egern)),
         "loon" => Some(Box::new(Loon)),
+        "clash" | "clash-premium" | "clashpremium" => Some(Box::new(Clash)),
+        "stash" => Some(Box::new(Stash)),
         _ => None,
     }
 }

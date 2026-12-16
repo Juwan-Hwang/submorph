@@ -287,3 +287,16 @@ fn singbox_hosts_drop_domain_aliases() {
     assert!(txt.contains("192.0.2.1"));
     assert!(c.items.iter().any(|d| d.message.contains("alias")));
 }
+
+#[test]
+fn panel_error_json_is_explained() {
+    let e = submorph::convert(
+        r#"{"ret":0,"msg":"\u8ba2\u9605\u94fe\u63a5\u65e0\u6548"}"#,
+        "mihomo",
+        &submorph::ConvertOptions::default(),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(e.contains("error message instead of a subscription"), "{e}");
+    assert!(e.contains("订阅链接无效"), "{e}");
+}

@@ -10,7 +10,8 @@ Reads a subscription (Clash/Mihomo YAML or JSON, sing-box JSON, Quantumult X, Lo
 share links or Base64) from INPUT or stdin and writes the converted config to stdout.
 
 options:
-  -t, --target ID          mihomo, sing-box, quantumultx (quanx, qx),
+  -t, --target ID          mihomo (clash-meta), sing-box, stash,
+                           clash (original Clash / Premium), quantumultx (quanx, qx),
                            loon, shadowrocket (sr), egern, v2ray (base64 links),
                            uri (plain links)
   -o, --output FILE        write the config to FILE instead of stdout
