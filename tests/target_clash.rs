@@ -863,7 +863,7 @@ fn proxies_capabilities_and_diagnostics() {
         o.group("sel").get("proxies").unwrap().as_str_list(),
         ["direct-if", "ss-ok", "chained"]
     );
-    assert_eq!(s(&o.list("proxy-groups")[0], "name"), Some("direct-if"));
+    assert_eq!(s(o.list("proxy-groups")[0], "name"), Some("direct-if"));
 
     // no dialer-proxy in Clash
     assert!(o.proxy("chained").get("dialer-proxy").is_none());
@@ -1016,10 +1016,14 @@ fn general_settings_tun_hosts() {
         Some("log-level"),
         "unknown log level",
     );
-    for k in ["geodata-mode"] {
-        assert!(o.doc.get(k).is_none());
-        o.expect(Warning, FieldDropped, "general", Some(k), "mihomo-only");
-    }
+    assert!(o.doc.get("geodata-mode").is_none());
+    o.expect(
+        Warning,
+        FieldDropped,
+        "general",
+        Some("geodata-mode"),
+        "mihomo-only",
+    );
     assert!(o.doc.get("profile").is_some(), "Clash has `profile`");
     assert_eq!(o.doc.get("mixed-port").and_then(Value::as_u64), Some(7890));
 
