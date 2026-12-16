@@ -174,6 +174,8 @@ def canon_clash(p):
             c['path'] = po['path']
     # transport
     net = lower(p.get('network')) or 'tcp'
+    if net == 'ws' and (p.get('ws-opts') or {}).get('v2ray-http-upgrade'):
+        net = 'httpupgrade'  # mihomo spells HTTPUpgrade as ws + v2ray-http-upgrade
     if net == 'h2':
         net = 'http'
     if net not in ('tcp', 'none'):
@@ -211,6 +213,8 @@ def canon_clash(p):
                 c['host'] = host_of(h)
     elif net == 'httpupgrade':
         o = p.get('http-upgrade-opts') or p.get('ws-opts') or {}
+        if o.get('headers', {}).get('Host') and not o.get('host'):
+            o = dict(o, host=o['headers']['Host'])
         if o.get('path'):
             c['path'] = o['path']
         h = o.get('host') or (o.get('headers') or {}).get('Host')
@@ -265,9 +269,9 @@ def canon_singbox(o):
         c['ports'] = ports_norm(o['server_ports'])
     if t in ('hysteria', 'hysteria2'):
         if o.get('up_mbps'):
-            c['up'] = float(o['up_mbps'])
+            c['up'] = mbps(o['up_mbps'])
         if o.get('down_mbps'):
-            c['down'] = float(o['down_mbps'])
+            c['down'] = mbps(o['down_mbps'])
         ob = o.get('obfs')
         if isinstance(ob, dict):
             if ob.get('type'):
@@ -460,6 +464,8 @@ def clash_cond(typ, val):
         return ('ip_private', 'true')
     if k == 'ip_cidr' and v:
         v = v.split(',')[0]
+    if k == 'rule_set':
+        return rs_tag(v)  # RULE-SET,geosite-cn == sing-box rule_set geosite-cn
     return (k, v)
 
 
@@ -645,11 +651,18 @@ def match_nodes(truth, got):
     return res
 
 
+DEFAULTS = {'udp_relay': 'native', 'congestion': 'cubic'}
+
+
 def field_score(tc, gc):
-    keys = [k for k in tc if k not in ('type',)]
+    # A truth field that is None (e.g. no server_port when sing-box hops
+    # over server_ports) cannot be lost.
+    keys = [k for k in tc if k not in ('type',) and tc[k] is not None]
     lost = [k for k in keys if gc.get(k) != tc[k]]
     # A field that is only a default on one side is not a loss.
     lost = [k for k in lost if not (k == 'insecure' and not tc[k]) and not (k == 'tls' and not tc[k] and not gc.get(k))]
+    # Leaving out a value that is the client's default is not a loss.
+    lost = [k for k in lost if not (gc.get(k) is None and DEFAULTS.get(k) == tc[k])]
     return len(keys) - len(lost), len(keys), lost
 
 
@@ -833,6 +846,47 @@ def errors_dimension(mode):
     return rows
 
 
+def dns_key_of(sample):
+    """host -> the Clash dns keys that hold it, for full.* samples."""
+    if not sample.startswith('full'):
+        return {}
+    dns = yaml.safe_load(open(os.path.join(SAMPLES, 'full.yaml'))).get('dns') or {}
+    m = {}
+    for k, v in dns.items():
+        for s in (v if isinstance(v, list) else []):
+            h = dns_host(s)
+            if h:
+                m.setdefault(h, set()).add(k)
+    return m
+
+
+def diag_dimension(content, nd, sd):
+    """For every item a tool lost (node, node with changed fields, group, rule,
+    DNS server), does its stderr name it? Heuristic: the node/group name, the
+    rule value or the DNS host appears in the tool's messages."""
+    rows = {}
+    for (tool, sample, target), (rec, ex, run) in content.items():
+        n, s = nd.get((tool, sample, target)), sd.get((tool, sample, target))
+        if n is None and s is None:
+            continue
+        err = run['err'].lower()
+        lost = []
+        if n:
+            lost += [('node', x) for x in n['missing']]
+            lost += [('field', x) for x in n['field_losses']]
+        if s and rec['produced'] and tool not in NODE_ONLY:
+            src = source_structure(sample)
+            lost += [('group', g) for g in src['groups'] if g not in ex['groups']]
+            lost += [('rule', m.split(':', 2)[1] or m) for m in s['rules_missing']]
+            lost += [('dns', h) for h in sorted(src['dns'] - ex['dns'])]
+        dns_keys = dns_key_of(sample)
+        named = [x for x in lost if str(x[1]).lower() in err
+                 or (x[0] == 'dns' and any(f'dns `{k}`' in err for k in dns_keys.get(x[1], ())))]
+        rows[(tool, sample, target)] = {'lost': len(lost), 'named': len(named),
+                                        'unnamed': [f'{k}:{v}' for k, v in lost if (k, v) not in named]}
+    return rows
+
+
 def count_nodes_file(path):
     if not os.path.exists(path):
         return None
@@ -910,7 +964,7 @@ def main():
     ensure_geo()
     report, data = [], {'kernels': versions()}
     mode = 'online' if os.path.isdir(os.path.join(OUT, 'online')) else 'offline'
-    with cf.ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:
+    with cf.ThreadPoolExecutor(max_workers=1) as pool:  # 2-core box: kernels run one at a time
         content = score_content(mode, pool)
     report.append(f'# Benchmark scores\n\nContent dimensions from the `{mode}` run; speed and offline from the `offline` run.\n'
                   f'Kernels: {", ".join(data["kernels"].values())}.\n')
@@ -990,6 +1044,21 @@ def main():
                   'template, i.e. the source ones were replaced or padded.\n\n' +
                   md_table(['tool', 'sample', 'target', 'groups', 'rules', 'DNS servers', 'fake-ip kept', 'note'], rows))
 
+    # diagnostics
+    dd = diag_dimension(content, nd, sd)
+    rows, agg = [], {}
+    for (tool, sample, target), r in dd.items():
+        a = agg.setdefault((tool, target), [0, 0, []])
+        a[0] += r['lost']
+        a[1] += r['named']
+        a[2] += [f'{sample}:{u}' for u in r['unnamed']]
+    for (tool, target), (l, n, u) in agg.items():
+        rows.append([tool, target, l, n, ', '.join(u[:8]) + (' …' if len(u) > 8 else '') or '-'])
+    data['diagnostics'] = {f'{t}|{s}|{g}': r for (t, s, g), r in dd.items()}
+    report.append('## Diagnostics for lost items\n\nItems lost (nodes, nodes with changed fields, groups, rules, DNS servers; '
+                  'not counted for node-only tools) and how many of them the tool names in its messages.\n\n' +
+                  md_table(['tool', 'target', 'lost', 'named in messages', 'unnamed (first 8)'], rows))
+
     # errors
     ed = errors_dimension(mode)
     kwnames = list(json.load(open(os.path.join(SAMPLES, 'errors.keywords.json'))))
@@ -1018,11 +1087,14 @@ def main():
                   md_table(['tool', 'sample', 'target', 'seconds', 'peak MB', 'nodes out', 'how / error'], rows))
 
     # offline
-    od = offline_dimension()
-    rows = [[t, r['online_ok'], r['offline_ok'], ', '.join(r['broke_offline'][:6]) + (' …' if len(r['broke_offline']) > 6 else '') or '-']
+    od = offline_dimension() if os.path.isdir(os.path.join(OUT, 'online')) else {}
+    if not od:
+        report.append('## Fully local\n\nOnly the offline (loopback-only namespace) run was made; every result above comes from it.\n')
+    rows = [] if not od else [[t, r['online_ok'], r['offline_ok'], ', '.join(r['broke_offline'][:6]) + (' …' if len(r['broke_offline']) > 6 else '') or '-']
             for t, r in od.items()]
     data['offline'] = od
-    report.append('## Fully local\n\nContent runs that succeeded online, and how many of them also succeeded in the loopback-only namespace.\n\n' +
+    if od:
+        report.append('## Fully local\n\nContent runs that succeeded online, and how many of them also succeeded in the loopback-only namespace.\n\n' +
                   md_table(['tool', 'ok online', 'ok offline', 'broke offline'], rows))
 
     open(os.path.join(OUT, 'score.md'), 'w').write('\n'.join(report))
