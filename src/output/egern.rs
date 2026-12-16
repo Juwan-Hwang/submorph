@@ -1546,9 +1546,9 @@ impl<'a> Renderer<'a> {
                             }
                         },
                         "ipcidr" => Matcher::IpCidr(line.to_string()),
-                        _ => match crate::input::clash::parse_rule(&format!("{line},X")) {
-                            Ok(r) => r.matcher,
-                            Err(_) => {
+                        _ => match iosutil::payload_matcher(line) {
+                            Some(m) => m,
+                            None => {
                                 dropped += 1;
                                 continue;
                             }

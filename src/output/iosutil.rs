@@ -406,6 +406,24 @@ pub fn report_dial(p: &Proxy, client: &str, keep_ip_version: bool, d: &mut Diagn
     }
 }
 
+/// Parses one line of a classical rule-set payload (`TYPE,value[,no-resolve]`,
+/// no policy) into a matcher. Trailing `no-resolve` / `src` flags are dropped:
+/// the referencing rule decides about resolution.
+pub fn payload_matcher(line: &str) -> Option<Matcher> {
+    let mut s = line.trim();
+    while let Some((head, tail)) = s.rsplit_once(',') {
+        let t = tail.trim();
+        if t.eq_ignore_ascii_case("no-resolve") || t.eq_ignore_ascii_case("src") {
+            s = head.trim_end();
+        } else {
+            break;
+        }
+    }
+    crate::input::clash::parse_rule(&format!("{s},X"))
+        .ok()
+        .map(|r| r.matcher)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

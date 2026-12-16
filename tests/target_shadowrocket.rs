@@ -67,7 +67,8 @@ fn assert_diag(c: &Converted, kind: Kind, needle: &str) {
     );
 }
 
-const SS: &str = "{name: A, type: ss, server: 203.0.113.1, port: 8388, cipher: aes-256-gcm, password: p}";
+const SS: &str =
+    "{name: A, type: ss, server: 203.0.113.1, port: 8388, cipher: aes-256-gcm, password: p}";
 
 fn with_proxies(list: &[&str]) -> String {
     let mut s = String::from("proxies:\n");
@@ -112,9 +113,21 @@ fn full_yaml_sections_and_nodes() {
     ] {
         assert!(vm.contains(k), "{vm} lacks {k}");
     }
-    assert!(proxy(o, "VMess gRPC").unwrap().contains("obfs=grpc,path=gunservice"));
-    assert!(proxy(o, "VMess H2").unwrap().contains("obfs=h2,path=/h2,obfsParam=vm3.example.com"));
-    assert!(proxy(o, "VMess HTTP obfs").unwrap().contains("obfs=http,path=/,obfsParam=www.bing.com"));
+    assert!(
+        proxy(o, "VMess gRPC")
+            .unwrap()
+            .contains("obfs=grpc,path=gunservice")
+    );
+    assert!(
+        proxy(o, "VMess H2")
+            .unwrap()
+            .contains("obfs=h2,path=/h2,obfsParam=vm3.example.com")
+    );
+    assert!(
+        proxy(o, "VMess HTTP obfs")
+            .unwrap()
+            .contains("obfs=http,path=/,obfsParam=www.bing.com")
+    );
     let re = proxy(o, "VLESS Reality Vision").unwrap();
     for k in [
         "tls=true",
@@ -126,7 +139,11 @@ fn full_yaml_sections_and_nodes() {
     ] {
         assert!(re.contains(k), "{re} lacks {k}");
     }
-    assert!(proxy(o, "Trojan gRPC").unwrap().contains("obfs=grpc,path=tjgrpc"));
+    assert!(
+        proxy(o, "Trojan gRPC")
+            .unwrap()
+            .contains("obfs=grpc,path=tjgrpc")
+    );
     let hy2 = proxy(o, "Hysteria2 hop").unwrap();
     for k in [
         "auth=fakepass",
@@ -141,11 +158,23 @@ fn full_yaml_sections_and_nodes() {
     }
     let tuic = proxy(o, "TUIC v5").unwrap();
     assert!(tuic.contains("user=33333333-4444-5555-6666-777777777777") && tuic.contains("alpn=h3"));
-    assert!(proxy(o, "AnyTLS").unwrap().starts_with("AnyTLS = anytls,any.example.com,443,password=fakepass"));
+    assert!(
+        proxy(o, "AnyTLS")
+            .unwrap()
+            .starts_with("AnyTLS = anytls,any.example.com,443,password=fakepass")
+    );
     let wg = proxy(o, "WireGuard").unwrap();
-    assert!(wg.contains("privateKey=") && wg.contains("publicKey=") && wg.contains("ip=172.16.0.2"));
-    assert_eq!(proxy(o, "SOCKS5").unwrap(), "SOCKS5 = socks5,203.0.113.50,1080,u,p");
-    assert_eq!(proxy(o, "HTTP TLS").unwrap(), "HTTP TLS = https,203.0.113.51,443,u,p");
+    assert!(
+        wg.contains("privateKey=") && wg.contains("publicKey=") && wg.contains("ip=172.16.0.2")
+    );
+    assert_eq!(
+        proxy(o, "SOCKS5").unwrap(),
+        "SOCKS5 = socks5,203.0.113.50,1080,u,p"
+    );
+    assert_eq!(
+        proxy(o, "HTTP TLS").unwrap(),
+        "HTTP TLS = https,203.0.113.51,443,u,p"
+    );
     // SSH has no documented config line
     assert!(proxy(o, "SSH").is_none());
     assert_diag(&c, Kind::Unsupported, "SSH");
@@ -160,8 +189,16 @@ fn full_yaml_sections_and_nodes() {
     let ut = group(o, "自动选择").unwrap();
     assert!(ut.starts_with("自动选择 = url-test,SS-2022 HK,VMess WS TLS,"));
     assert!(ut.contains("url=https://www.gstatic.com/generate_204,interval=300,tolerance=50"));
-    assert!(group(o, "故障转移").unwrap().starts_with("故障转移 = fallback,"));
-    assert!(group(o, "负载均衡").unwrap().starts_with("负载均衡 = load-balance,Trojan gRPC,VMess gRPC"));
+    assert!(
+        group(o, "故障转移")
+            .unwrap()
+            .starts_with("故障转移 = fallback,")
+    );
+    assert!(
+        group(o, "负载均衡")
+            .unwrap()
+            .starts_with("负载均衡 = load-balance,Trojan gRPC,VMess gRPC")
+    );
     assert_diag(&c, Kind::FieldDropped, "load-balance has no strategy");
     // include-all + filter expanded offline
     assert_eq!(group(o, "香港").unwrap(), "香港 = select,SS-2022 HK");
@@ -242,13 +279,23 @@ fn links_every_protocol() {
 
 #[test]
 fn base64_equals_links() {
-    assert_eq!(conv(&sample("links.txt")).output, conv(&sample("links.b64")).output);
+    assert_eq!(
+        conv(&sample("links.txt")).output,
+        conv(&sample("links.b64")).output
+    );
 }
 
 #[test]
 fn singbox_and_json_inputs() {
     let c = conv(&sample("singbox.json"));
-    for n in ["SB SS", "SB VMess WS", "SB VLESS Reality", "SB Hysteria2", "SB TUIC", "SB WireGuard"] {
+    for n in [
+        "SB SS",
+        "SB VMess WS",
+        "SB VLESS Reality",
+        "SB Hysteria2",
+        "SB TUIC",
+        "SB WireGuard",
+    ] {
         assert!(proxy(&c.output, n).is_some(), "{n} missing");
     }
     assert_diag(&c, Kind::Unsupported, ".srs");
@@ -382,7 +429,11 @@ rules:
     assert!(proxy(o, "PROXY-1").is_some());
     assert_eq!(group(o, "P").unwrap(), "P = select,A,PROXY-1");
     assert_diag(&c, Kind::FieldDropped, "use=true");
-    assert_diag(&c, Kind::Unsupported, "add each provider URL as a subscription");
+    assert_diag(
+        &c,
+        Kind::Unsupported,
+        "add each provider URL as a subscription",
+    );
     assert_eq!(group(o, "F").unwrap(), "F = select,A,PROXY-1");
 }
 
@@ -390,7 +441,8 @@ rules:
 
 #[test]
 fn rules_mapping_and_drops() {
-    let y = with_proxies(&[SS]) + r#"proxy-groups:
+    let y = with_proxies(&[SS])
+        + r#"proxy-groups:
   - {name: G, type: select, proxies: [A]}
 sub-rules:
   sub1:
@@ -405,7 +457,8 @@ rules:
   - NOT,((NETWORK,TCP)),REJECT-DROP
   - OR,((DST-PORT,22/23),(DOMAIN,x.example)),DIRECT
   - USER-AGENT,MicroMessenger*,DIRECT
-  - URL-REGEX,^https?://ad\.example/,REJECT-TINYGIF
+  - URL-REGEX,^https?://ad\.example/,REJECT
+  - URL-REGEX,^https?://gif\.example/,REJECT-TINYGIF
   - SRC-IP-CIDR,10.0.0.0/8,DIRECT
   - IN-PORT,7890,DIRECT
   - UID,1000,DIRECT
@@ -426,7 +479,7 @@ rules:
         "NOT,((PROTOCOL,TCP)),REJECT-DROP",
         "OR,((OR,((DST-PORT,22),(DST-PORT,23))),(DOMAIN,x.example)),DIRECT",
         "USER-AGENT,MicroMessenger*,DIRECT",
-        "URL-REGEX,^https?://ad\\.example/,REJECT-TINYGIF",
+        "URL-REGEX,^https?://ad\\.example/,REJECT",
         "AND,((PROTOCOL,TCP),(DOMAIN-SUFFIX,a.example)),G",
         "IP-CIDR,192.168.0.0/16,DIRECT",
         "FINAL,DIRECT",
@@ -440,16 +493,33 @@ rules:
     assert_diag(&c, Kind::Approximated, "SUB-RULE expanded");
     assert_diag(&c, Kind::Invalid, "sub-rule \"missing\"");
     assert_diag(&c, Kind::Repaired, "FINAL,DIRECT");
+    // REJECT-TINYGIF is not a mihomo policy: the input layer drops the rule
+    // with a diagnostic instead of passing an unknown policy through
+    assert!(!r.iter().any(|l| l.contains("gif.example")));
+    assert_diag(&c, Kind::Invalid, "REJECT-TINYGIF");
 }
 
 #[test]
-fn rules_after_match_and_bad_final() {
+fn rules_after_match_are_unreachable() {
     let y = with_proxies(&[SS])
-        + "rules:\n  - DOMAIN,a.example,A\n  - MATCH,Missing\n  - DOMAIN,b.example,A\n";
+        + "rules:\n  - DOMAIN,a.example,A\n  - MATCH,A\n  - DOMAIN,b.example,A\n";
+    let c = conv(&y);
+    let r = section(&c.output, "[Rule]");
+    assert_eq!(r, vec!["DOMAIN,a.example,A", "FINAL,A"]);
+    assert_diag(&c, Kind::Unsupported, "unreachable");
+}
+
+#[test]
+fn match_to_dropped_target_falls_back_to_direct() {
+    // a relay group exists in the input but cannot be expressed in
+    // Shadowrocket, so a MATCH pointing at it falls back to DIRECT
+    let y = with_proxies(&[
+        SS,
+        "{name: B, type: ss, server: 203.0.113.2, port: 8388, cipher: aes-256-gcm, password: p}",
+    ]) + "proxy-groups:\n  - {name: R, type: relay, proxies: [A, B]}\nrules:\n  - DOMAIN,a.example,A\n  - MATCH,R\n";
     let c = conv(&y);
     let r = section(&c.output, "[Rule]");
     assert_eq!(r, vec!["DOMAIN,a.example,A", "FINAL,DIRECT"]);
-    assert_diag(&c, Kind::Unsupported, "unreachable");
     assert_diag(&c, Kind::Unsupported, "FINAL,DIRECT used instead");
 }
 
@@ -468,7 +538,8 @@ fn no_defaults_keeps_bare_list_bare() {
 
 #[test]
 fn rule_providers() {
-    let y = with_proxies(&[SS]) + r#"rule-providers:
+    let y = with_proxies(&[SS])
+        + r#"rule-providers:
   cls: {type: http, behavior: classical, format: text, url: "https://r.example.com/a.list", path: ./a.list}
   ip: {type: http, behavior: ipcidr, format: text, url: "https://r.example.com/ip.txt", path: ./ip.txt}
   dom: {type: http, behavior: domain, format: text, url: "https://r.example.com/d.txt", path: ./d.txt}
@@ -519,16 +590,21 @@ rules:
     assert_diag(&c, Kind::Unsupported, "`+.` suffix syntax");
     assert_diag(&c, Kind::Approximated, "plain-text (.list) build");
     assert_diag(&c, Kind::Approximated, "no format given");
-    assert_diag(&c, Kind::Unsupported, "local classical provider");
+    assert_diag(&c, Kind::Unsupported, "local file provider with no URL");
     assert_diag(&c, Kind::FieldDropped, "1 of 3 entries");
-    assert_diag(&c, Kind::Unsupported, "remote RULE-SET inside a logical rule");
+    assert_diag(
+        &c,
+        Kind::Unsupported,
+        "remote RULE-SET inside a logical rule",
+    );
     assert_diag(&c, Kind::Unsupported, "\"nothere\" does not exist");
     assert_diag(&c, Kind::Approximated, "Surge-format rule set");
 }
 
 #[test]
 fn provider_content_supplied_by_caller() {
-    let y = with_proxies(&[SS]) + "rule-providers:\n  ads: {type: http, behavior: domain, format: mrs, url: 'https://r.example.com/ads.mrs', path: ./ads.mrs}\nrules:\n  - RULE-SET,ads,REJECT\n  - MATCH,A\n";
+    let y = with_proxies(&[SS])
+        + "rule-providers:\n  ads: {type: http, behavior: domain, format: mrs, url: 'https://r.example.com/ads.mrs', path: ./ads.mrs}\nrules:\n  - RULE-SET,ads,REJECT\n  - MATCH,A\n";
     let opts = ConvertOptions {
         provider_contents: vec![("ads".into(), "payload:\n  - '+.ads.example'\n".into())],
         ..Default::default()
@@ -542,7 +618,8 @@ fn provider_content_supplied_by_caller() {
 
 #[test]
 fn dns_and_hosts() {
-    let y = with_proxies(&[SS]) + r#"proxy-groups:
+    let y = with_proxies(&[SS])
+        + r#"proxy-groups:
   - {name: G, type: select, proxies: [A]}
 hosts:
   'router.lan': 192.168.1.1
@@ -596,9 +673,15 @@ fn no_dns_uses_system_and_general_drops() {
 
 #[test]
 fn nothing_is_an_error_on_a_clean_config() {
-    let y = with_proxies(&[SS]) + "proxy-groups:\n  - {name: G, type: select, proxies: [A, DIRECT]}\nrules:\n  - DOMAIN-SUFFIX,a.example,G\n  - MATCH,DIRECT\n";
+    let y = with_proxies(&[SS])
+        + "proxy-groups:\n  - {name: G, type: select, proxies: [A, DIRECT]}\nrules:\n  - DOMAIN-SUFFIX,a.example,G\n  - MATCH,DIRECT\n";
     let c = conv(&y);
-    assert!(c.diagnostics.items.iter().all(|d| d.severity == Severity::Info));
+    assert!(
+        c.diagnostics
+            .items
+            .iter()
+            .all(|d| d.severity == Severity::Info)
+    );
     assert_eq!(
         section(&c.output, "[Rule]"),
         vec!["DOMAIN-SUFFIX,a.example,G", "FINAL,DIRECT"]
