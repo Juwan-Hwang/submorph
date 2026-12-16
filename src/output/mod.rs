@@ -4,8 +4,11 @@
 //! Quantumult X, Shadowrocket, Surfboard, Egern, V2Ray...) means adding one
 //! module that renders a [`Config`] and reports what it cannot express.
 
+pub mod egern;
+pub mod iosutil;
 pub mod mihomo;
 pub mod rulesets;
+pub mod shadowrocket;
 pub mod singbox;
 
 use crate::ConvertOptions;
@@ -51,9 +54,43 @@ impl Target for SingBox {
     }
 }
 
+/// Shadowrocket `.conf`.
+pub struct Shadowrocket;
+/// Egern YAML profile.
+pub struct Egern;
+
+impl Target for Shadowrocket {
+    fn id(&self) -> &'static str {
+        "shadowrocket"
+    }
+    fn extension(&self) -> &'static str {
+        "conf"
+    }
+    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+        shadowrocket::render(cfg, opts, d)
+    }
+}
+
+impl Target for Egern {
+    fn id(&self) -> &'static str {
+        "egern"
+    }
+    fn extension(&self) -> &'static str {
+        "yaml"
+    }
+    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+        egern::render(cfg, opts, d)
+    }
+}
+
 /// All built-in targets.
 pub fn targets() -> Vec<Box<dyn Target>> {
-    vec![Box::new(Mihomo), Box::new(SingBox)]
+    vec![
+        Box::new(Mihomo),
+        Box::new(SingBox),
+        Box::new(Shadowrocket),
+        Box::new(Egern),
+    ]
 }
 
 /// Looks a target up by id (accepts common aliases).
@@ -61,6 +98,8 @@ pub fn target_by_id(id: &str) -> Option<Box<dyn Target>> {
     match id.to_ascii_lowercase().as_str() {
         "mihomo" | "clash" | "clash-meta" | "clashmeta" | "meta" => Some(Box::new(Mihomo)),
         "sing-box" | "singbox" | "sb" => Some(Box::new(SingBox)),
+        "shadowrocket" | "sr" => Some(Box::new(Shadowrocket)),
+        "egern" => Some(Box::new(Egern)),
         _ => None,
     }
 }
