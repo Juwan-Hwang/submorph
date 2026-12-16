@@ -17,6 +17,7 @@ Input (detected automatically):
 
 - Clash / Mihomo YAML and JSON
 - sing-box JSON
+- Surge and Surfboard profiles
 - Quantumult X configs and `[server_local]` node lists
 - Loon configs and node lists
 - share links: `ss`, `ssr`, `vmess`, `vless`, `trojan`, `hysteria`,
@@ -33,6 +34,8 @@ Output:
   official sample.conf
 - V2Ray / Xray Base64 subscription (`-t v2ray`) and plain share links (`-t uri`)
 
+- Surge (`-t surge`, aliases `surge5`, `surge-mac`) and Surfboard
+  (`-t surfboard`) profiles
 - Stash YAML (`-t stash`), keys in Stash's own spelling
 - original Clash / Clash Premium YAML (`-t clash`, aliases `clash-premium`,
   `clashpremium`); GEOSITE, OR and multi-port rules are split and
@@ -41,7 +44,6 @@ Output:
 - Shadowrocket `.conf` (`-t shadowrocket`, alias `sr`) and Egern profile YAML
   (`-t egern`)
 
-Surge and Surfboard targets are in progress behind the same `Target` interface.
 
 ## Usage
 
@@ -55,9 +57,9 @@ cargo build --release
 usage: submorph -t <TARGET> [options] [INPUT]
 
   -t, --target ID          mihomo (clash-meta), sing-box, stash,
-                           clash (original Clash / Premium), quantumultx (quanx, qx),
-                           loon, shadowrocket (sr), egern, v2ray (base64 links),
-                           uri (plain links)
+                           clash (original Clash / Premium), surge, surfboard,
+                           quantumultx (quanx, qx), loon, shadowrocket (sr),
+                           egern, v2ray (base64 links), uri (plain links)
   -o, --output FILE        write the config to FILE instead of stdout
       --provider NAME=FILE inline a rule provider's list (repeatable)
       --no-defaults        do not add a group, final rule or port to bare node lists

@@ -37,6 +37,10 @@ pub fn render_with(
 ) -> String {
     let mut cfg = cfg.clone();
     fix_binary_rule_sets(&mut cfg, d);
+    if profile.prepare.is_none() {
+        // mihomo itself: Surge-only rule types and group types
+        drop_foreign_items(&mut cfg, d);
+    }
     if let Some(prepare) = profile.prepare {
         prepare(&mut cfg, opts, d);
     }
@@ -149,6 +153,68 @@ fn fix_binary_rule_sets(cfg: &mut Config, d: &mut Diagnostics) {
             !k.strip_prefix("rule-set:")
                 .is_some_and(|x| x.split(',').any(|n| dropped.iter().any(|dn| dn == n)))
         });
+    }
+}
+
+/// Rule types that exist in Surge-format profiles but not in mihomo.
+const FOREIGN_RULE_TYPES: &[&str] = &[
+    "USER-AGENT",
+    "URL-REGEX",
+    "PROTOCOL",
+    "HOSTNAME-TYPE",
+    "SUBNET",
+    "CELLULAR-RADIO",
+    "CELLULAR-CARRIER",
+    "DEVICE-NAME",
+    "MAC-ADDRESS",
+    "SCRIPT",
+];
+
+/// Drops rules mihomo cannot load (types read from other clients' profiles)
+/// and turns group types mihomo lacks into the closest one, so the config
+/// still loads. Everything is reported.
+fn drop_foreign_items(cfg: &mut Config, d: &mut Diagnostics) {
+    use crate::diag::{Kind, group_loc, rule_loc};
+    fn foreign(m: &Matcher) -> Option<String> {
+        match m {
+            Matcher::Other(t, _)
+                if FOREIGN_RULE_TYPES.contains(&t.to_ascii_uppercase().as_str()) =>
+            {
+                Some(t.clone())
+            }
+            Matcher::And(v) | Matcher::Or(v) => v.iter().find_map(foreign),
+            Matcher::Not(x) | Matcher::SubRule(x, _) => foreign(x),
+            _ => None,
+        }
+    }
+    let mut i = 0;
+    cfg.rules.retain(|r| {
+        i += 1;
+        match foreign(&r.matcher) {
+            Some(t) => {
+                d.error(
+                    Kind::Unsupported,
+                    rule_loc(i - 1, &r.raw),
+                    None,
+                    format!("rule dropped: mihomo has no `{t}` rule"),
+                );
+                false
+            }
+            None => true,
+        }
+    });
+    for g in &mut cfg.groups {
+        if let GroupKind::Other(t) = &g.kind
+            && t.eq_ignore_ascii_case("smart")
+        {
+            g.kind = GroupKind::UrlTest;
+            d.warn(
+                Kind::Approximated,
+                group_loc(&g.name),
+                Some("type"),
+                "Surge `smart` (learned per-site choice) has no mihomo equivalent; became url-test",
+            );
+        }
     }
 }
 

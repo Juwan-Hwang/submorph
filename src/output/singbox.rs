@@ -130,7 +130,8 @@ fn to_json(cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> J {
                 .and_then(J::as_str)
                 .unwrap_or_default()
                 .to_string();
-            if !tag.contains("/shadowtls") {
+            // a shadow-tls wrapper is emitted next to its node under `<node>/shadowtls`
+            if !tag.contains("/shadowtls") && !det.ends_with("/shadowtls") {
                 ctx.d.warn(
                     Kind::FieldDropped,
                     proxy_loc(&tag),
@@ -785,7 +786,16 @@ fn provider_json(p: &RuleProvider, cfg: &Config, ctx: &mut Ctx) {
             let mut dropped = 0usize;
             for line in &p.payload {
                 // classical lines have no target; add a dummy one for the parser
-                let parsed = crate::input::clash::parse_rule(&format!("{line},X"));
+                // (flags such as `no-resolve` must stay after the target)
+                let mut body = line.as_str();
+                let mut flags = String::new();
+                for f in [",no-resolve", ",src"] {
+                    if let Some(b) = body.strip_suffix(f) {
+                        body = b;
+                        flags.insert_str(0, f);
+                    }
+                }
+                let parsed = crate::input::clash::parse_rule(&format!("{body},X{flags}"));
                 let Ok(r) = parsed else {
                     dropped += 1;
                     continue;
@@ -996,6 +1006,15 @@ fn group_json(
             }
             ctx.tags.insert(last.clone());
             vec![json!({"type": "selector", "tag": g.name, "outbounds": [last]})]
+        }
+        GroupKind::Other(t) if t.eq_ignore_ascii_case("smart") => {
+            ctx.d.warn(
+                Kind::Approximated,
+                &loc,
+                Some("type"),
+                "sing-box has no smart group; converted to urltest (picks the lowest-latency member)",
+            );
+            vec![json!({"type": "urltest", "tag": g.name, "outbounds": out_members})]
         }
         GroupKind::Other(t) => {
             ctx.d.warn(

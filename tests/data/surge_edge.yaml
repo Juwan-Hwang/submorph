@@ -1,0 +1,98 @@
+mixed-port: 7890
+allow-lan: true
+log-level: info
+external-controller: 127.0.0.1:9090
+tun:
+  enable: true
+  stack: system
+  dns-hijack: [any:53]
+  route-exclude-address: [10.0.0.0/8]
+dns:
+  enable: true
+  enhanced-mode: fake-ip
+  default-nameserver: [223.5.5.5]
+  nameserver: [https://dns.alidns.com/dns-query, tls://dot.pub, quic://dns.adguard.com, dns.example.com]
+  fallback: [8.8.8.8]
+  nameserver-policy:
+    "+.corp.example": [10.0.0.53]
+    "geosite:cn": [223.5.5.5]
+    "geoip:cn": [1.1.1.1]
+    "rule-set:custom": [https://doh.example/dns-query, quic://doq.example]
+  respect-rules: true
+  prefer-h3: true
+hosts:
+  router.lan: 192.168.1.1
+  alias.example: target.example
+proxies:
+  - {name: "SSR", type: ssr, server: s.example, port: 1, cipher: aes-256-cfb, password: p, obfs: plain, protocol: origin}
+  - {name: "HY1", type: hysteria, server: h.example, port: 1, auth-str: x, up: 10, down: 20}
+  - {name: "Mieru", type: mieru, server: m.example, port: 1, username: u, password: p, transport: TCP}
+  - {name: "TUIC4", type: tuic, server: t.example, port: 1, token: tok}
+  - {name: "STLS", type: ss, server: st.example, port: 443, cipher: aes-128-gcm, password: p, plugin: shadow-tls, plugin-opts: {host: cdn.example, password: sp, version: 3}}
+  - {name: "STLS1", type: ss, server: st.example, port: 443, cipher: aes-128-gcm, password: p, plugin: shadow-tls, plugin-opts: {host: cdn.example, password: sp, version: 1}}
+  - {name: "Stream", type: ss, server: sc.example, port: 1, cipher: rc4-md5, password: p}
+  - {name: "BadCipher", type: ss, server: sc.example, port: 1, cipher: weird-cipher, password: p}
+  - {name: "UoT", type: ss, server: u.example, port: 1, cipher: aes-128-gcm, password: p, udp-over-tcp: true}
+  - {name: "Snell4", type: snell, server: sn.example, port: 1, psk: k, version: 4, obfs-opts: {mode: tls, host: b.example}}
+  - {name: "Snell3", type: snell, server: sn.example, port: 2, psk: k, version: 3, obfs-opts: {mode: http, host: b.example}}
+  - {name: "SSHKey", type: ssh, server: ssh.example, port: 22, username: u, private-key: "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----", private-key-passphrase: pp}
+  - {name: "SSHKeyOK", type: ssh, server: ssh.example, port: 22, username: u, private-key: "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----", host-key: ["ssh-ed25519 AAAA"]}
+  - {name: "SSHPath", type: ssh, server: ssh.example, port: 22, username: u, private-key: /home/u/.ssh/id}
+  - {name: "HTTPH", type: http, server: hh.example, port: 8080, headers: {X-A: b}, udp: true}
+  - {name: "WGR", type: wireguard, server: 203.0.113.9, port: 51820, ip: 172.16.0.2/32, private-key: a, public-key: b, reserved: [1,2,3], allowed-ips: [10.0.0.0/8], mtu: 1400}
+  - {name: "WG6", type: wireguard, server: 203.0.113.9, port: 51820, ipv6: "fd00::2/128", private-key: a, public-key: b}
+  - {name: "Hop", type: hysteria2, server: hy.example, port: 443, ports: "20000-30000,443", password: p, dialer-proxy: STLS, obfs: salamander, obfs-password: o}
+  - {name: "Chain", type: trojan, server: tr.example, port: 443, password: p, dialer-proxy: STLS, sni: tr.example, alpn: [h2], fingerprint: "AA:BB", client-fingerprint: random, ech-opts: {enable: true}}
+  - {name: "VM1", type: vmess, server: v.example, port: 443, uuid: 11111111-2222-3333-4444-555555555555, alterId: 64, cipher: none, network: ws, ws-opts: {path: "/p?ed=2048", headers: {Host: h.example}}, tls: true, servername: v.example, interface-name: en0, tfo: true, ip-version: ipv4-prefer, routing-mark: 1}
+  - {name: "VMNotUUID", type: vmess, server: v.example, port: 443, uuid: short-id, alterId: 0, cipher: auto}
+  - {name: "VLGrpcNoTLS", type: vless, server: vl.example, port: 80, uuid: 11111111-2222-3333-4444-555555555555, network: grpc, grpc-opts: {grpc-service-name: g}}
+  - {name: "VLGrpc", type: vless, server: vl.example, port: 443, uuid: 11111111-2222-3333-4444-555555555555, network: grpc, tls: true, grpc-opts: {grpc-service-name: g}}
+  - {name: "VLX", type: vless, server: vl.example, port: 443, uuid: 11111111-2222-3333-4444-555555555555, network: xhttp, tls: true, xhttp-opts: {path: /x, host: x.example, mode: auto}}
+  - {name: "VLFlow", type: vless, server: vl.example, port: 443, uuid: 11111111-2222-3333-4444-555555555555, flow: xtls-rprx-direct, tls: true}
+  - {name: "TrojanReality", type: trojan, server: tr.example, port: 443, password: p, reality-opts: {public-key: k, short-id: ab}}
+  - {name: "Direct1", type: direct, interface-name: en1}
+  - {name: "SmuxNode", type: trojan, server: tr.example, port: 443, password: p, smux: {enabled: true}}
+proxy-groups:
+  - {name: Relay, type: relay, proxies: [STLS, Chain]}
+  - {name: Smart, type: smart, proxies: [STLS]}
+  - {name: Odd, type: weird, proxies: [STLS, PASS]}
+  - {name: Auto, type: url-test, proxies: [STLS, Chain], url: "https://cp.cloudflare.com", interval: 300, timeout: 1500, lazy: false, hidden: true, icon: "https://i.example/x.png"}
+  - {name: LB, type: load-balance, proxies: [STLS, Chain], strategy: round-robin}
+  - {name: LB2, type: load-balance, proxies: [STLS, Chain], strategy: sticky-sessions}
+  - {name: Filtered, type: select, include-all: true, filter: "(?i)vm|vl", exclude-filter: "Grpc", exclude-type: "vless"}
+  - {name: BadRegex, type: select, include-all-proxies: true, filter: "(unclosed"}
+  - {name: Prov, type: select, use: [remote], proxies: [DIRECT]}
+proxy-providers:
+  remote: {type: http, url: "https://p.example/sub", interval: 3600}
+rule-providers:
+  custom: {type: http, behavior: classical, format: text, url: "https://r.example/custom.list", interval: 600}
+  inl: {type: inline, behavior: domain, payload: ["+.a.example", "b.example"]}
+  cls: {type: inline, behavior: classical, payload: ["DOMAIN-REGEX,^x$", "DOMAIN,c.example", "GEOSITE,google"]}
+  ipl: {type: inline, behavior: ipcidr, payload: ["1.1.1.0/24", "2606:4700::/32"]}
+rules:
+  - RULE-SET,custom,Auto
+  - RULE-SET,inl,DIRECT
+  - RULE-SET,cls,DIRECT
+  - RULE-SET,ipl,DIRECT,no-resolve
+  - AND,((RULE-SET,inl),(NETWORK,TCP)),REJECT
+  - SRC-GEOIP,cn,DIRECT
+  - IP-ASN,13335,DIRECT
+  - SRC-IP-CIDR,192.168.1.0/24,DIRECT
+  - DST-PORT,8000-9000,DIRECT
+  - SRC-PORT,1000/2000,DIRECT
+  - IN-PORT,7890,DIRECT
+  - IN-TYPE,SOCKS,DIRECT
+  - UID,1000,DIRECT
+  - DSCP,4,DIRECT
+  - PROCESS-PATH,/usr/bin/curl,DIRECT
+  - PROCESS-NAME-REGEX,.*chrome.*,DIRECT
+  - DOMAIN-REGEX,^(a|b)+\.example$,REJECT
+  - NOT,((DOMAIN,x.example)),DIRECT
+  - SUB-RULE,(NETWORK,tcp),sub1
+  - GEOSITE,nosuchcategory,DIRECT
+  - GEOIP,private,DIRECT
+  - RULE-SET,custom,PASS
+  - MATCH,Relay
+sub-rules:
+  sub1:
+    - DOMAIN,y.example,DIRECT

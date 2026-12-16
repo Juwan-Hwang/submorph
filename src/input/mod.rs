@@ -10,6 +10,7 @@ pub mod links;
 pub mod loon;
 pub mod quanx;
 pub mod singbox;
+pub mod surge;
 
 use crate::diag::{Diagnostics, Kind};
 use crate::model::{Config, SourceFormat};
@@ -180,6 +181,11 @@ fn parse_inner(
 
     // Text configs of iOS/macOS clients (detected by their section headers
     // or their node-line syntax).
+    if surge::detect(text)
+        && let Some(c) = surge::parse(text, d)
+    {
+        return Ok(c);
+    }
     if loon::detect(text)
         && let Some(c) = loon::parse(text, d)
     {
@@ -305,7 +311,7 @@ fn parse_inner(
         .take(60)
         .collect();
     Err(err(format!(
-        "unrecognised format: not a Clash/Mihomo, sing-box, Quantumult X or Loon config, a share-link list or a Base64 subscription (first line: {first:?})"
+        "unrecognised format: not a Clash/Mihomo, sing-box, Surge, Surfboard, Quantumult X or Loon config, a share-link list or a Base64 subscription (first line: {first:?})"
     )))
 }
 

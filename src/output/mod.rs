@@ -14,6 +14,7 @@ pub mod quanx;
 pub mod rulesets;
 pub mod shadowrocket;
 pub mod singbox;
+pub mod surge;
 
 use crate::ConvertOptions;
 use crate::diag::{Diagnostics, Kind};
@@ -176,6 +177,36 @@ impl Target for Clash {
     }
 }
 
+/// Surge (iOS and macOS) profile.
+pub struct Surge;
+
+impl Target for Surge {
+    fn id(&self) -> &'static str {
+        "surge"
+    }
+    fn extension(&self) -> &'static str {
+        "conf"
+    }
+    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+        surge::render(cfg, opts, d, surge::Flavor::Surge)
+    }
+}
+
+/// Surfboard (Android) profile, a subset of the Surge format.
+pub struct Surfboard;
+
+impl Target for Surfboard {
+    fn id(&self) -> &'static str {
+        "surfboard"
+    }
+    fn extension(&self) -> &'static str {
+        "conf"
+    }
+    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+        surge::render(cfg, opts, d, surge::Flavor::Surfboard)
+    }
+}
+
 /// All built-in targets.
 pub fn targets() -> Vec<Box<dyn Target>> {
     vec![
@@ -189,6 +220,8 @@ pub fn targets() -> Vec<Box<dyn Target>> {
         Box::new(Loon),
         Box::new(Stash),
         Box::new(Clash),
+        Box::new(Surge),
+        Box::new(Surfboard),
     ]
 }
 
@@ -205,6 +238,8 @@ pub fn target_by_id(id: &str) -> Option<Box<dyn Target>> {
         "loon" => Some(Box::new(Loon)),
         "clash" | "clash-premium" | "clashpremium" => Some(Box::new(Clash)),
         "stash" => Some(Box::new(Stash)),
+        "surge" | "surge5" | "surge-mac" => Some(Box::new(Surge)),
+        "surfboard" => Some(Box::new(Surfboard)),
         _ => None,
     }
 }
