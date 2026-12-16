@@ -281,7 +281,15 @@ pub fn from_json(j: &J, d: &mut Diagnostics) -> Config {
         cfg.general.mode = st(api, "default_mode").map(|m| m.to_ascii_lowercase());
     }
     if let Some(l) = j.get("log") {
-        cfg.general.log_level = st(l, "level");
+        cfg.general.log_level = st(l, "level").map(|v| {
+            match v.as_str() {
+                "warn" => "warning",
+                "trace" => "debug",
+                "fatal" | "panic" => "error",
+                other => other,
+            }
+            .to_string()
+        });
     }
     cfg
 }

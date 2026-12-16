@@ -22,7 +22,28 @@ pub fn from_value(root: Value, source: SourceFormat, d: &mut Diagnostics) -> Con
     if let Some(v) = take(&mut m, "proxies") {
         cfg.proxies = parse_proxies(&v, d);
     }
-    if let Some(Value::Map(pp)) = take(&mut m, "proxy-providers") {
+    if let Some(Value::Map(mut pp)) = take(&mut m, "proxy-providers") {
+        // Stash writes providers without `type`; mihomo requires it.
+        for (name, v) in pp.iter_mut() {
+            if let Value::Map(pm) = v
+                && !pm.iter().any(|(k, _)| k == "type")
+            {
+                let ty = if pm.iter().any(|(k, _)| k == "url") {
+                    "http"
+                } else if pm.iter().any(|(k, _)| k == "payload") {
+                    "inline"
+                } else {
+                    "file"
+                };
+                pm.insert(0, ("type".into(), Value::str(ty)));
+                d.info(
+                    Kind::Repaired,
+                    format!("proxy-providers.{name}"),
+                    Some("type"),
+                    format!("missing `type`; set to {ty}"),
+                );
+            }
+        }
         cfg.proxy_providers = pp;
     }
     if let Some(v) = take(&mut m, "proxy-groups") {

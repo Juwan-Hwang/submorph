@@ -300,3 +300,17 @@ fn panel_error_json_is_explained() {
     assert!(e.contains("error message instead of a subscription"), "{e}");
     assert!(e.contains("订阅链接无效"), "{e}");
 }
+
+#[test]
+fn singbox_log_level_maps_to_mihomo() {
+    let j = r#"{"log":{"level":"warn"},"outbounds":[{"type":"shadowsocks","tag":"A","server":"203.0.113.1","server_port":8388,"method":"aes-256-gcm","password":"p"}]}"#;
+    let m = conv(j, "mihomo");
+    assert!(m.output.contains("log-level: warning"), "{}", m.output);
+}
+
+#[test]
+fn stash_provider_without_type_gets_one() {
+    let y = "proxy-providers:\n  sub:\n    url: https://example.com/sub\n    interval: 3600\nproxy-groups:\n  - {name: G, type: select, use: [sub]}\nrules:\n  - MATCH,G\n";
+    let m = conv(y, "mihomo");
+    assert!(m.output.contains("type: http"), "{}", m.output);
+}
