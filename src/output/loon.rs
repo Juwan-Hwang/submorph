@@ -495,6 +495,9 @@ struct Renderer<'a> {
     providers: HashMap<String, &'a RuleProvider>,
     /// Plain nodes written (source name), for chains.
     nodes: HashMap<String, &'a Proxy>,
+    /// Source name -> Loon name of the bare node line, when a dialer-proxy
+    /// chain took the node's own name.
+    bare: HashMap<String, String>,
     server_dns: Option<String>,
 }
 
@@ -525,6 +528,7 @@ impl<'a> Renderer<'a> {
                 .map(|p| (p.name.clone(), p))
                 .collect(),
             nodes: HashMap::new(),
+            bare: HashMap::new(),
             server_dns: None,
         }
     }
@@ -1051,7 +1055,8 @@ impl<'a> Renderer<'a> {
             {
                 *line = format!("{inner}{}", &line[me.len()..]);
             }
-            let via = self.names[det].clone();
+            self.bare.insert(p.name.clone(), inner.clone());
+            let via = self.bare.get(det).unwrap_or(&self.names[det]).clone();
             let udp = p.udp == Some(true) && self.nodes[det].udp == Some(true);
             self.chains.push(format!(
                 "{me} = {via},{inner}{}",
@@ -1381,6 +1386,31 @@ impl<'a> Renderer<'a> {
                 if let Some(k) = wg.keepalive {
                     parts.push(format!("keepalive={k}"));
                 }
+                // tunnel DNS (mihomo `dns`): Loon takes one IPv4 and one IPv6
+                if let Some((_, v)) = p.extra.iter().find(|(k, _)| k == "dns") {
+                    let list = v.as_str_list();
+                    let v4 = list
+                        .iter()
+                        .find(|s| s.parse::<std::net::Ipv4Addr>().is_ok());
+                    let v6 = list
+                        .iter()
+                        .find(|s| s.parse::<std::net::Ipv6Addr>().is_ok());
+                    if let Some(a) = v4 {
+                        parts.push(format!("dns={a}"));
+                    }
+                    if let Some(a) = v6 {
+                        parts.push(format!("dnsv6={a}"));
+                    }
+                    let used = v4.is_some() as usize + v6.is_some() as usize;
+                    if list.len() > used {
+                        self.d.info(
+                            Kind::FieldDropped,
+                            &loc,
+                            Some("dns"),
+                            "Loon takes one IPv4 and one IPv6 tunnel DNS server; the others were not written",
+                        );
+                    }
+                }
                 let mut peers = vec![wg_peer(
                     &p.server,
                     p.port,
@@ -1598,12 +1628,10 @@ impl<'a> Renderer<'a> {
         if p.dial.mptcp.is_some() {
             dropped.push("mptcp".into());
         }
-        dropped.extend(
-            p.extra
-                .iter()
-                .map(|(k, _)| k.clone())
-                .filter(|k| !matches!(k.as_str(), "client-fingerprint")),
-        );
+        dropped.extend(p.extra.iter().map(|(k, _)| k.clone()).filter(|k| {
+            !(k == "client-fingerprint"
+                || k == "dns" && matches!(p.protocol, Protocol::WireGuard(_)))
+        }));
         if !dropped.is_empty() {
             self.d.info(
                 Kind::FieldDropped,
@@ -1895,6 +1923,25 @@ impl<'a> Renderer<'a> {
             if let Some(sd) = &self.server_dns {
                 line.push_str(&format!(",server-dns={sd}"));
             }
+            // provider `override` keys Loon has as subscription switches
+            let mut ignored: Vec<String> = Vec::new();
+            if let Some(ov) = v.get("override").and_then(Value::as_map) {
+                for (k, val) in ov {
+                    let key = match k.as_str() {
+                        "udp" => "udp",
+                        "tfo" => "fast-open",
+                        "skip-cert-verify" => "skip-cert-verify",
+                        _ => {
+                            ignored.push(format!("override.{k}"));
+                            continue;
+                        }
+                    };
+                    match val.as_bool() {
+                        Some(b) => line.push_str(&format!(",{key}={b}")),
+                        None => ignored.push(format!("override.{k}")),
+                    }
+                }
+            }
             line.push_str(",enabled=true");
             self.remote_proxy.push(line);
             self.d.info(
@@ -1903,15 +1950,29 @@ impl<'a> Renderer<'a> {
                 Some("url"),
                 "written as a Loon subscription; Loon downloads it itself, so the URL must serve Loon nodes, share links or Base64 (providers often choose the format by User-Agent)",
             );
-            let ignored: Vec<String> = v
-                .as_map()
-                .map(|m| {
-                    m.iter()
-                        .map(|(k, _)| k.clone())
-                        .filter(|k| !matches!(k.as_str(), "type" | "url" | "path"))
-                        .collect()
-                })
-                .unwrap_or_default();
+            if v.get("interval").is_some() {
+                self.d.info(
+                    Kind::FieldDropped,
+                    &loc,
+                    Some("interval"),
+                    "Loon refreshes subscriptions on its own schedule (set in the app)",
+                );
+            }
+            ignored.extend(
+                v.as_map()
+                    .map(|m| {
+                        m.iter()
+                            .map(|(k, _)| k.clone())
+                            .filter(|k| {
+                                !matches!(
+                                    k.as_str(),
+                                    "type" | "url" | "path" | "interval" | "override"
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default(),
+            );
             if !ignored.is_empty() {
                 self.d.warn(
                     Kind::FieldDropped,
@@ -1951,7 +2012,8 @@ impl<'a> Renderer<'a> {
         for m in &g.members {
             match self.nodes.get(m) {
                 Some(p) if !matches!(p.transport, Some(Transport::Grpc { .. })) => {
-                    members.push(self.names[m].clone());
+                    // a chain cannot contain a chain: use the bare node
+                    members.push(self.bare.get(m).unwrap_or(&self.names[m]).clone());
                     udp &= p.udp == Some(true);
                 }
                 _ => {
