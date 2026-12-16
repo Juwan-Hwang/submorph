@@ -7,6 +7,7 @@
 pub mod egern;
 pub mod iosutil;
 pub mod links;
+pub mod loon;
 pub mod mihomo;
 pub mod quanx;
 pub mod rulesets;
@@ -129,6 +130,21 @@ impl Target for Egern {
     }
 }
 
+/// Loon (iOS/tvOS/macOS) configuration.
+pub struct Loon;
+
+impl Target for Loon {
+    fn id(&self) -> &'static str {
+        "loon"
+    }
+    fn extension(&self) -> &'static str {
+        "conf"
+    }
+    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+        loon::render(cfg, opts, d)
+    }
+}
+
 /// All built-in targets.
 pub fn targets() -> Vec<Box<dyn Target>> {
     vec![
@@ -139,6 +155,7 @@ pub fn targets() -> Vec<Box<dyn Target>> {
         Box::new(QuantumultX),
         Box::new(Shadowrocket),
         Box::new(Egern),
+        Box::new(Loon),
     ]
 }
 
@@ -152,6 +169,7 @@ pub fn target_by_id(id: &str) -> Option<Box<dyn Target>> {
         "quantumultx" | "quanx" | "qx" => Some(Box::new(QuantumultX)),
         "shadowrocket" | "sr" => Some(Box::new(Shadowrocket)),
         "egern" => Some(Box::new(Egern)),
+        "loon" => Some(Box::new(Loon)),
         _ => None,
     }
 }

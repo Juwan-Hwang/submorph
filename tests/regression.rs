@@ -277,3 +277,13 @@ fn legacy_singbox_dns_keeps_rules_detour_and_strategy() {
     assert_eq!(s["dns"]["strategy"], "ipv4_only");
     assert!(!s["dns"]["rules"].as_array().unwrap().is_empty());
 }
+
+#[test]
+fn singbox_hosts_drop_domain_aliases() {
+    let y = "dns:\n  enable: true\n  nameserver: [223.5.5.5]\nhosts:\n  alias.example.com: origin.example.com\n  a.example.com: 192.0.2.1\nproxies:\n  - {name: A, type: ss, server: 203.0.113.1, port: 8388, cipher: aes-256-gcm, password: p}\n";
+    let (s, c) = sb(y);
+    let txt = s.to_string();
+    assert!(!txt.contains("origin.example.com"), "{txt}");
+    assert!(txt.contains("192.0.2.1"));
+    assert!(c.items.iter().any(|d| d.message.contains("alias")));
+}

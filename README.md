@@ -18,6 +18,7 @@ Input (detected automatically):
 - Clash / Mihomo YAML and JSON
 - sing-box JSON
 - Quantumult X configs and `[server_local]` node lists
+- Loon configs and node lists
 - share links: `ss`, `ssr`, `vmess`, `vless`, `trojan`, `hysteria`,
   `hysteria2`/`hy2`, `tuic`, `anytls`, `wireguard`, `socks`, `http(s)`
 - Base64 subscriptions (nested up to three levels)
@@ -32,10 +33,11 @@ Output:
   official sample.conf
 - V2Ray / Xray Base64 subscription (`-t v2ray`) and plain share links (`-t uri`)
 
+- Loon `.conf` (`-t loon`)
 - Shadowrocket `.conf` (`-t shadowrocket`, alias `sr`) and Egern profile YAML
   (`-t egern`)
 
-Surge, Surfboard, Stash, original Clash and Loon targets are in progress behind the same `Target` interface.
+Surge, Surfboard, Stash and original Clash targets are in progress behind the same `Target` interface.
 
 ## Usage
 
@@ -49,7 +51,7 @@ cargo build --release
 usage: submorph -t <TARGET> [options] [INPUT]
 
   -t, --target ID          mihomo, sing-box, quantumultx (quanx, qx),
-                           shadowrocket (sr), egern, v2ray (base64 links),
+                           loon, shadowrocket (sr), egern, v2ray (base64 links),
                            uri (plain links)
   -o, --output FILE        write the config to FILE instead of stdout
       --provider NAME=FILE inline a rule provider's list (repeatable)

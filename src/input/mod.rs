@@ -7,6 +7,7 @@
 
 pub mod clash;
 pub mod links;
+pub mod loon;
 pub mod quanx;
 pub mod singbox;
 
@@ -160,6 +161,11 @@ fn parse_inner(
 
     // Text configs of iOS/macOS clients (detected by their section headers
     // or their node-line syntax).
+    if loon::detect(text)
+        && let Some(c) = loon::parse(text, d)
+    {
+        return Ok(c);
+    }
     if quanx::detect(text)
         && let Some(c) = quanx::parse(text, d)
     {

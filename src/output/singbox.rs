@@ -2022,7 +2022,28 @@ fn dns_json(cfg: &Config, fakeip: bool, ctx: &mut Ctx) -> (J, String) {
             );
             continue;
         }
-        predefined.insert(h.clone(), json!(ips));
+        let (addrs, names): (Vec<&String>, Vec<&String>) = ips
+            .iter()
+            .partition(|v| v.parse::<std::net::IpAddr>().is_ok());
+        if !names.is_empty() {
+            d.warn(
+                Kind::FieldDropped,
+                "hosts",
+                Some(h),
+                format!(
+                    "sing-box hosts map names to IP addresses only; the alias to {} is dropped",
+                    names
+                        .iter()
+                        .map(|n| n.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            );
+        }
+        if addrs.is_empty() {
+            continue;
+        }
+        predefined.insert(h.clone(), json!(addrs));
     }
     if !predefined.is_empty() && dns.use_hosts != Some(false) {
         let names: Vec<String> = predefined.keys().cloned().collect();

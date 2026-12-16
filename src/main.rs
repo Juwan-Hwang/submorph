@@ -6,12 +6,12 @@ use std::process::ExitCode;
 const USAGE: &str = "\
 usage: submorph -t <TARGET> [options] [INPUT]
 
-Reads a subscription (Clash/Mihomo YAML or JSON, sing-box JSON, Quantumult X,
+Reads a subscription (Clash/Mihomo YAML or JSON, sing-box JSON, Quantumult X, Loon,
 share links or Base64) from INPUT or stdin and writes the converted config to stdout.
 
 options:
   -t, --target ID          mihomo, sing-box, quantumultx (quanx, qx),
-                           shadowrocket (sr), egern, v2ray (base64 links),
+                           loon, shadowrocket (sr), egern, v2ray (base64 links),
                            uri (plain links)
   -o, --output FILE        write the config to FILE instead of stdout
       --provider NAME=FILE inline a rule provider's list (repeatable)
