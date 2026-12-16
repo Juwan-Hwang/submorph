@@ -355,3 +355,49 @@ fn geosite_maps_to_blackmatrix7_on_ios_targets() {
         );
     }
 }
+
+#[test]
+fn surge_with_bypass_tun_is_not_loon() {
+    let t = "[General]\nbypass-tun = 192.168.0.0/16\n\n[Proxy]\nA = ss, 203.0.113.1, 8388, encrypt-method=aes-256-gcm, password=fakepass\n\n[Proxy Group]\nP = select, A\n\n[Rule]\nFINAL,P\n";
+    let m = conv(t, "mihomo");
+    assert!(m.output.contains("cipher: aes-256-gcm"), "{}", m.output);
+    assert!(m.output.contains("password: fakepass"), "{}", m.output);
+}
+
+#[test]
+fn surge_keyed_ss_node_list_is_surge() {
+    let t = "[Proxy]\nA = ss, 203.0.113.1, 8388, encrypt-method=aes-256-gcm, password=fakepass\n";
+    let m = conv(t, "mihomo");
+    assert!(m.output.contains("cipher: aes-256-gcm"), "{}", m.output);
+}
+
+#[test]
+fn surge_direct_line_is_the_builtin_policy() {
+    let t = "[Proxy]\nDIRECT = direct\nA = ss, 203.0.113.1, 8388, encrypt-method=aes-256-gcm, password=fakepass\n\n[Proxy Group]\nP = select, A, DIRECT\n\n[Rule]\nFINAL,P\n";
+    let m = conv(t, "mihomo");
+    assert!(!m.output.contains("name: DIRECT"), "{}", m.output);
+    assert!(m.output.contains("DIRECT"));
+}
+
+#[test]
+fn stash_hysteria_speeds_are_read() {
+    let y = "proxies:\n  - {name: H, type: hysteria, server: 203.0.113.9, port: 443, auth-str: fakeauth, up-speed: 50, down-speed: 200, protocol: udp, sni: h.example.com}\n";
+    let m = conv(y, "mihomo");
+    assert!(!m.output.contains("up-speed"), "{}", m.output);
+    assert!(
+        m.output.contains("up: ") && m.output.contains("down: "),
+        "{}",
+        m.output
+    );
+}
+
+#[test]
+fn loon_vmess_ietf_chacha_is_normalised() {
+    let t = "[Proxy]\nV = vmess, 203.0.113.2, 443, chacha20-ietf-poly1305, \"11111111-2222-3333-4444-555555555555\", transport=tcp\n";
+    let m = conv(t, "mihomo");
+    assert!(
+        m.output.contains("cipher: chacha20-poly1305"),
+        "{}",
+        m.output
+    );
+}

@@ -221,6 +221,8 @@ links.txt：
 
 ## 本次发现的 submorph bug
 
+> 2026-12-16 更新：以下 4 个问题已在 main 上修复，各配一个回归测试（`tests/regression.rs`）。上面的跑分数据是修复前测的，没重跑。
+
 1. **带 `bypass-tun` 的 Surge 配置被认成 Loon，SS 节点被读坏且无诊断。** subconverter 的默认 Surge 模板就有这个键。最小复现：
 
    ```

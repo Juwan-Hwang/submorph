@@ -363,8 +363,9 @@ pub fn parse_proxy(mut m: Map, d: &mut Diagnostics) -> Result<Proxy, String> {
             auth: s(&mut m, "auth-str")
                 .or_else(|| s(&mut m, "auth_str"))
                 .or_else(|| s(&mut m, "auth")),
-            up: s(&mut m, "up"),
-            down: s(&mut m, "down"),
+            // Stash spells the speeds `up-speed` / `down-speed` (Mbps)
+            up: s(&mut m, "up").or_else(|| s(&mut m, "up-speed")),
+            down: s(&mut m, "down").or_else(|| s(&mut m, "down-speed")),
             obfs: s(&mut m, "obfs"),
             protocol: s(&mut m, "protocol"),
             ports: s(&mut m, "ports"),
@@ -380,8 +381,9 @@ pub fn parse_proxy(mut m: Map, d: &mut Diagnostics) -> Result<Proxy, String> {
             hop_interval: n(&mut m, "hop-interval"),
             obfs: s(&mut m, "obfs"),
             obfs_password: s(&mut m, "obfs-password"),
-            up: s(&mut m, "up"),
-            down: s(&mut m, "down"),
+            // Stash spells the speeds `up-speed` / `down-speed` (Mbps)
+            up: s(&mut m, "up").or_else(|| s(&mut m, "up-speed")),
+            down: s(&mut m, "down").or_else(|| s(&mut m, "down-speed")),
         },
         "tuic" => Protocol::Tuic {
             uuid: s(&mut m, "uuid"),

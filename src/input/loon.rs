@@ -159,7 +159,12 @@ fn kv_of(tok: &str) -> Option<(String, String)> {
 }
 
 fn is_known_param(tok: &str) -> bool {
-    kv_of(tok).is_some_and(|(k, _)| KNOWN_PARAMS.contains(&k.as_str()))
+    // Surge spells credentials as keys; they are never positional values.
+    const SURGE_KEYS: &[&str] = &["encrypt-method", "password", "username", "psk", "uuid"];
+    !tok.starts_with('"')
+        && kv_of(tok).is_some_and(|(k, _)| {
+            KNOWN_PARAMS.contains(&k.as_str()) || SURGE_KEYS.contains(&k.as_str())
+        })
 }
 
 fn parse_bool(v: &str) -> Option<bool> {
@@ -782,7 +787,12 @@ fn parse_node(
                 Protocol::Vmess {
                     uuid: pos[1].clone(),
                     alter_id: p.n("alterid").unwrap_or(0) as u32,
-                    security: pos[0].to_ascii_lowercase(),
+                    // VMess has one ChaCha20 method; some converters write
+                    // the Shadowsocks spelling
+                    security: match pos[0].to_ascii_lowercase().as_str() {
+                        "chacha20-ietf-poly1305" => "chacha20-poly1305".into(),
+                        other => other.to_string(),
+                    },
                     global_padding: None,
                     authenticated_length: None,
                     packet_encoding: None,

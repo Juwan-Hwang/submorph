@@ -30,7 +30,6 @@ const LOON_KEYS: &[&str] = &[
     "doq-server",
     "doh3-server",
     "real-ip",
-    "bypass-tun",
     "ip-mode",
     "interface-mode",
     "sni-sniffing",
@@ -137,6 +136,17 @@ pub fn detect(text: &str) -> bool {
                 }
                 if ty == "wireguard" && rest.contains("interface-ip") {
                     return false;
+                }
+                if ty == "direct" || ty == "reject" {
+                    signal = true;
+                }
+                if parts
+                    .iter()
+                    .skip(3)
+                    .any(|a| a.starts_with("encrypt-method=") || a.starts_with("psk="))
+                {
+                    // Surge's keyed Shadowsocks / Snell credentials
+                    signal = true;
                 }
                 if let Some(fourth) = parts.get(3)
                     && matches!(ty, "vmess" | "vless" | "trojan" | "hysteria2")
@@ -830,22 +840,18 @@ impl<'a> Parser<'a> {
             .map(|x| x.text.to_ascii_lowercase())
             .unwrap_or_default();
         if let Some(b) = match kind.as_str() {
-            "direct" if a.len() == 1 => None,
+            "direct" if a.len() == 1 => Some("DIRECT"),
             "reject" => Some("REJECT"),
-            "reject-tinygif" => Some("REJECT"),
+            "reject-tinygif" => Some("REJECT-TINYGIF"),
             "reject-drop" => Some("REJECT-DROP"),
-            "reject-no-drop" => Some("REJECT"),
+            "reject-no-drop" => Some("REJECT-NO-DROP"),
             _ => None,
         } {
-            if kind != "reject" && kind != "reject-drop" {
-                self.d.info(
-                    Kind::Approximated,
-                    proxy_loc(&name),
-                    None,
-                    format!("`{kind}` became REJECT"),
-                );
+            // `DIRECT = direct` (subconverter writes it) only restates the
+            // built-in policy; any other name becomes an alias of it.
+            if !name.eq_ignore_ascii_case(b) {
+                self.aliases.insert(name, b.to_string());
             }
-            self.aliases.insert(name, b.to_string());
             return;
         }
         match self.proxy(&name, &kind, &a) {

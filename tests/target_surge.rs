@@ -675,7 +675,6 @@ fn input_proxies() {
             "`vmess-aead=false` (legacy header) became alterId 0",
             "proxy \"AnyTLS Named\": parameters with no equivalent outside Surge were not carried over: reuse",
             "[WireGuard home] settings not carried over: prefer-ipv6",
-            "`reject-tinygif` became REJECT",
         ],
     );
 }
