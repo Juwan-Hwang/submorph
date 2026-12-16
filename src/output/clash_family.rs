@@ -1410,6 +1410,7 @@ fn groups(cfg: &mut Config, f: Flavor, d: &mut Diagnostics) {
                     None,
                     "group has no usable members left; DIRECT added so it still loads",
                 );
+                g.members.push("DIRECT".into());
             }
         }
         if drop_groups.is_empty() {
@@ -1580,6 +1581,7 @@ fn adapt_group(
                     Some("include-all"),
                     "include-all/filter matched no nodes at conversion time and there are no providers; DIRECT added so the group still loads. Check the filter, or add nodes or a proxy provider",
                 );
+                g.members.push("DIRECT".into());
             }
             if g.use_providers.is_empty() {
                 g.filter = None;
