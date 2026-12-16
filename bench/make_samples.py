@@ -228,10 +228,10 @@ rules:\r
   - MATCH,PROXY\r
 '''
 open(os.path.join(S, 'messy.yaml'), 'w', newline='').write(messy)
-json.dump({'valid': ['M1 port as string', 'M2 upper-case type', 'M3 unknown field', 'M6 duplicate', 'M6 duplicate (2)',
-                     'M7 password number', 'M8 ws-path legacy', 'M10 tab\tin name'],
-           'invalid': ['M4 missing port', 'M5 unknown type', 'M9 bad uuid'],
-           'note': 'M6 appears twice with different servers; both should survive (one renamed). M5 (mieru) is valid for mihomo but has no sing-box counterpart.'},
+json.dump({'valid': ['M1 port as string', 'M2 upper-case type', 'M3 unknown field', 'M6 duplicate', 'M6 duplicate 2',
+                     'M7 password number', 'M8 ws-path legacy', 'M9 bad uuid', 'M10 tab\tin name'],
+           'invalid': ['M4 missing port', 'M5 unknown type'],
+           'note': "M6 appears twice with different servers; both should survive (one renamed). M5 (mieru) is valid for mihomo but has no sing-box counterpart. M9's uuid `not-a-uuid` is valid: mihomo 1.19.34 and sing-box 1.12/1.14 all map a 1 to 30 byte VLESS/VMess id to a UUIDv5 (checked by loading it in each kernel)."},
           open(os.path.join(S, 'messy.truth.json'), 'w'), ensure_ascii=False, indent=1)
 
 # ---------------------------------------------------------------- large inputs
