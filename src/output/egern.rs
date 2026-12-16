@@ -145,12 +145,17 @@ impl<'a> Renderer<'a> {
         for g in &groups {
             self.groups_ok.insert(g.name.clone());
         }
-        let mut group_out: Vec<Value> = Vec::new();
-        for g in &groups {
-            if let Some(v) = self.group(g, &mut proxies) {
-                group_out.push(v);
+        // relays first: whether a relay survives decides whether the groups
+        // and rules that name it may keep it, wherever it sits in the list
+        let mut slots: Vec<Option<Value>> = vec![None; groups.len()];
+        for pass_relay in [true, false] {
+            for (i, g) in groups.iter().enumerate() {
+                if matches!(g.kind, GroupKind::Relay) == pass_relay {
+                    slots[i] = self.group(g, &mut proxies);
+                }
             }
         }
+        let group_out: Vec<Value> = slots.into_iter().flatten().collect();
 
         // ---- rule providers
         for p in &cfg.rule_providers {
@@ -649,6 +654,17 @@ impl<'a> Renderer<'a> {
                 host_key,
                 host_key_algorithms,
             } => {
+                let inline_key = private_key.as_ref().filter(|k| k.contains("-----BEGIN"));
+                if password.is_none() && inline_key.is_none() {
+                    return drop(
+                        self.d,
+                        if private_key.is_some() {
+                            "the private key is a file path and there is no password; Egern needs the key contents inline (paste the key into private-key)".into()
+                        } else {
+                            "SSH node has neither a password nor a private key".into()
+                        },
+                    );
+                }
                 server(&mut m);
                 put(&mut m, "username", s(user));
                 put_s(&mut m, "password", password);
@@ -714,12 +730,13 @@ impl<'a> Renderer<'a> {
                         );
                     }
                 }
-                if p.udp == Some(true) && version.is_some_and(|v| v < 3) {
+                // Egern relays UDP on v3/v4 (v5 runs as v4); the default is v1
+                if p.udp == Some(true) && version.unwrap_or(1) < 3 {
                     self.d.info(
                         Kind::FieldDropped,
                         &loc,
                         Some("udp"),
-                        "Egern relays Snell UDP on v3/v4 only",
+                        "Egern relays Snell UDP on v3 and later only (v5 runs as v4)",
                     );
                     udp_ok = false;
                 }
@@ -1085,11 +1102,15 @@ impl<'a> Renderer<'a> {
         let loc = group_loc(&g.name);
         let members = iosutil::expand_members(g, cfg, self.d);
         let mut out: Vec<String> = Vec::new();
+        let mut lost: Vec<String> = Vec::new();
         for m in members {
-            if let Some(o) = self.member(&m, &loc)
-                && !out.contains(&o)
-            {
-                out.push(o);
+            match self.member(&m, &loc) {
+                Some(o) => {
+                    if !out.contains(&o) {
+                        out.push(o);
+                    }
+                }
+                None => lost.push(m),
             }
         }
         // proxy providers become subscription URLs on the group
@@ -1134,6 +1155,21 @@ impl<'a> Renderer<'a> {
         }
 
         if let GroupKind::Relay = g.kind {
+            if !lost.is_empty() {
+                // a chain with a hop missing would silently route through
+                // fewer servers than the user asked for
+                self.d.error(
+                    Kind::Unsupported,
+                    &loc,
+                    Some("proxies"),
+                    format!(
+                        "relay hop(s) {} could not be converted, so the chain cannot be built; group dropped",
+                        lost.iter().map(|m| format!("{m:?}")).collect::<Vec<_>>().join(", ")
+                    ),
+                );
+                self.groups_ok.remove(&g.name);
+                return None;
+            }
             return self.relay(g, &out, proxies);
         }
         if out.is_empty() && urls.is_empty() {

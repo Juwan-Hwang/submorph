@@ -696,3 +696,14 @@ fn target_aliases() {
     assert!(submorph::target_by_id("shadowrocket").is_some());
     assert_eq!(submorph::target_by_id("SR").unwrap().extension(), "conf");
 }
+
+#[test]
+fn filter_applies_only_to_included_nodes() {
+    // mihomo: filter acts on providers and include-all, never on `proxies`
+    let y = with_proxies(&[
+        SS,
+        "{name: HK1, type: ss, server: 203.0.113.2, port: 8388, cipher: aes-256-gcm, password: p}",
+    ]) + "proxy-groups:\n  - {name: G, type: select, proxies: [A], include-all: true, filter: HK}\nrules:\n  - MATCH,G\n";
+    let c = conv(&y);
+    assert_eq!(group(&c.output, "G").unwrap(), "G = select,A,HK1");
+}

@@ -29,12 +29,15 @@ pub fn is_lan(code: &str) -> bool {
 /// Group members after mihomo's runtime expansion (`include-all`,
 /// `include-all-proxies`, `filter`, `exclude-filter`, `exclude-type`), done
 /// offline because neither client can evaluate them on a static node list.
+/// As in mihomo, the filters apply to the nodes pulled in by `include-all`
+/// (and to providers), never to the members listed under `proxies`.
 pub fn expand_members(g: &Group, cfg: &Config, d: &mut Diagnostics) -> Vec<String> {
     let mut members: Vec<String> = g.members.clone();
+    let mut added: Vec<String> = Vec::new();
     if g.include_all || g.include_all_proxies {
         for p in &cfg.proxies {
-            if !members.contains(&p.name) {
-                members.push(p.name.clone());
+            if !members.contains(&p.name) && !added.contains(&p.name) {
+                added.push(p.name.clone());
             }
         }
     }
@@ -68,7 +71,7 @@ pub fn expand_members(g: &Group, cfg: &Config, d: &mut Diagnostics) -> Vec<Strin
                 .collect()
         })
         .unwrap_or_default();
-    members.retain(|m| {
+    added.retain(|m| {
         let Some(p) = cfg.proxies.iter().find(|p| &p.name == m) else {
             return true;
         };
@@ -76,6 +79,7 @@ pub fn expand_members(g: &Group, cfg: &Config, d: &mut Diagnostics) -> Vec<Strin
             && !excl.iter().any(|r| r.is_match(&p.name))
             && !excl_types.iter().any(|t| t == p.protocol.clash_type())
     });
+    members.extend(added);
     members
 }
 
