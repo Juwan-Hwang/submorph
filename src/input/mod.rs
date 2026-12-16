@@ -7,7 +7,10 @@
 
 pub mod clash;
 pub mod links;
+pub mod loon;
+pub mod quanx;
 pub mod singbox;
+pub mod surge;
 
 use crate::diag::{Diagnostics, Kind};
 use crate::model::{Config, SourceFormat};
@@ -128,6 +131,25 @@ pub fn parse(input: &str, opts: &ParseOptions) -> Result<(Config, Diagnostics), 
     Ok((cfg, d))
 }
 
+/// A small JSON object such as `{"ret":0,"msg":"..."}` or `{"error":"..."}`
+/// that panels return instead of a subscription.
+fn api_error_message(j: &serde_json::Value) -> Option<String> {
+    let o = j.as_object()?;
+    if o.len() > 6 || o.contains_key("outbounds") || o.contains_key("proxies") {
+        return None;
+    }
+    ["msg", "message", "error", "err", "detail"]
+        .iter()
+        .find_map(|k| match o.get(*k)? {
+            serde_json::Value::String(s) if !s.is_empty() => Some(s.clone()),
+            serde_json::Value::Object(e) => e
+                .get("message")
+                .and_then(|m| m.as_str())
+                .map(str::to_string),
+            _ => None,
+        })
+}
+
 fn parse_inner(
     input: &str,
     opts: &ParseOptions,
@@ -157,11 +179,34 @@ fn parse_inner(
         ));
     }
 
+    // Text configs of iOS/macOS clients (detected by their section headers
+    // or their node-line syntax).
+    if surge::detect(text)
+        && let Some(c) = surge::parse(text, d)
+    {
+        return Ok(c);
+    }
+    if loon::detect(text)
+        && let Some(c) = loon::parse(text, d)
+    {
+        return Ok(c);
+    }
+    if quanx::detect(text)
+        && let Some(c) = quanx::parse(text, d)
+    {
+        return Ok(c);
+    }
+
     // JSON
     let mut json_err: Option<String> = None;
     if trimmed.starts_with('{') || trimmed.starts_with('[') {
         match serde_json::from_str::<serde_json::Value>(trimmed) {
             Ok(j) => {
+                if let Some(msg) = api_error_message(&j) {
+                    return Err(err(format!(
+                        "the server returned an error message instead of a subscription: {msg:?} (check that the link is valid, not expired, and that the client type it asks for is supported)"
+                    )));
+                }
                 if let Some(c) = from_json(j, d) {
                     return Ok(c);
                 }
@@ -266,7 +311,7 @@ fn parse_inner(
         .take(60)
         .collect();
     Err(err(format!(
-        "unrecognised format: not a Clash/Mihomo config, sing-box config, share-link list or Base64 subscription (first line: {first:?})"
+        "unrecognised format: not a Clash/Mihomo, sing-box, Surge, Surfboard, Quantumult X or Loon config, a share-link list or a Base64 subscription (first line: {first:?})"
     )))
 }
 

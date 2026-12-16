@@ -130,7 +130,8 @@ fn to_json(cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> J {
                 .and_then(J::as_str)
                 .unwrap_or_default()
                 .to_string();
-            if !tag.contains("/shadowtls") {
+            // a shadow-tls wrapper is emitted next to its node under `<node>/shadowtls`
+            if !tag.contains("/shadowtls") && !det.ends_with("/shadowtls") {
                 ctx.d.warn(
                     Kind::FieldDropped,
                     proxy_loc(&tag),
@@ -306,7 +307,7 @@ fn to_json(cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> J {
 
     // ---- route
     let mut route = Map::new();
-    route.insert("rules".into(), J::Array(route_rules));
+    route.insert("rules".into(), J::Array(compact_rules(route_rules)));
     if !ctx.rule_sets.is_empty() {
         route.insert(
             "rule_set".into(),
@@ -785,7 +786,16 @@ fn provider_json(p: &RuleProvider, cfg: &Config, ctx: &mut Ctx) {
             let mut dropped = 0usize;
             for line in &p.payload {
                 // classical lines have no target; add a dummy one for the parser
-                let parsed = crate::input::clash::parse_rule(&format!("{line},X"));
+                // (flags such as `no-resolve` must stay after the target)
+                let mut body = line.as_str();
+                let mut flags = String::new();
+                for f in [",no-resolve", ",src"] {
+                    if let Some(b) = body.strip_suffix(f) {
+                        body = b;
+                        flags.insert_str(0, f);
+                    }
+                }
+                let parsed = crate::input::clash::parse_rule(&format!("{body},X{flags}"));
                 let Ok(r) = parsed else {
                     dropped += 1;
                     continue;
@@ -996,6 +1006,15 @@ fn group_json(
             }
             ctx.tags.insert(last.clone());
             vec![json!({"type": "selector", "tag": g.name, "outbounds": [last]})]
+        }
+        GroupKind::Other(t) if t.eq_ignore_ascii_case("smart") => {
+            ctx.d.warn(
+                Kind::Approximated,
+                &loc,
+                Some("type"),
+                "sing-box has no smart group; converted to urltest (picks the lowest-latency member)",
+            );
+            vec![json!({"type": "urltest", "tag": g.name, "outbounds": out_members})]
         }
         GroupKind::Other(t) => {
             ctx.d.warn(
@@ -2022,7 +2041,28 @@ fn dns_json(cfg: &Config, fakeip: bool, ctx: &mut Ctx) -> (J, String) {
             );
             continue;
         }
-        predefined.insert(h.clone(), json!(ips));
+        let (addrs, names): (Vec<&String>, Vec<&String>) = ips
+            .iter()
+            .partition(|v| v.parse::<std::net::IpAddr>().is_ok());
+        if !names.is_empty() {
+            d.warn(
+                Kind::FieldDropped,
+                "hosts",
+                Some(h),
+                format!(
+                    "sing-box hosts map names to IP addresses only; the alias to {} is dropped",
+                    names
+                        .iter()
+                        .map(|n| n.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            );
+        }
+        if addrs.is_empty() {
+            continue;
+        }
+        predefined.insert(h.clone(), json!(addrs));
     }
     if !predefined.is_empty() && dns.use_hosts != Some(false) {
         let names: Vec<String> = predefined.keys().cloned().collect();
@@ -2285,4 +2325,75 @@ fn inbounds_json(cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> Ve
         );
     }
     v
+}
+
+/// Fields that sing-box ORs together inside one rule.
+const OR_FIELDS: &[&str] = &[
+    "domain",
+    "domain_suffix",
+    "domain_keyword",
+    "domain_regex",
+    "ip_cidr",
+];
+/// Fields that decide what a rule does rather than what it matches.
+const ACTION_FIELDS: &[&str] = &["outbound", "action", "method", "server"];
+
+/// Joins consecutive rules that send traffic to the same place and match on
+/// fields sing-box ORs together, so a Clash list of one-item rules becomes a
+/// few array rules again. Order is kept, so first-match semantics do not change.
+pub(crate) fn compact_rules(rules: Vec<J>) -> Vec<J> {
+    type Parts<'a> = (Vec<(&'a String, &'a J)>, Vec<&'a String>);
+    fn split(r: &J) -> Option<Parts<'_>> {
+        let o = r.as_object()?;
+        let mut act = Vec::new();
+        let mut keys = Vec::new();
+        for (k, v) in o {
+            if ACTION_FIELDS.contains(&k.as_str()) {
+                act.push((k, v));
+            } else if v.is_array() {
+                keys.push(k);
+            } else {
+                return None;
+            }
+        }
+        if keys.is_empty() {
+            return None;
+        }
+        Some((act, keys))
+    }
+    let mut out: Vec<J> = Vec::with_capacity(rules.len());
+    for r in rules {
+        let merge = match (out.last().and_then(split), split(&r)) {
+            (Some((pa, pk)), Some((ca, ck))) => {
+                pa == ca
+                    && ((pk.len() == 1 && ck.len() == 1 && pk[0] == ck[0])
+                        || pk
+                            .iter()
+                            .chain(ck.iter())
+                            .all(|k| OR_FIELDS.contains(&k.as_str())))
+            }
+            _ => false,
+        };
+        if !merge {
+            out.push(r);
+            continue;
+        }
+        let prev = out.last_mut().unwrap().as_object_mut().unwrap();
+        for (k, v) in r.as_object().unwrap() {
+            if ACTION_FIELDS.contains(&k.as_str()) {
+                continue;
+            }
+            let dst = prev
+                .entry(k.clone())
+                .or_insert_with(|| J::Array(Vec::new()));
+            if let (Some(d), Some(src)) = (dst.as_array_mut(), v.as_array()) {
+                for x in src {
+                    if !d.contains(x) {
+                        d.push(x.clone());
+                    }
+                }
+            }
+        }
+    }
+    out
 }

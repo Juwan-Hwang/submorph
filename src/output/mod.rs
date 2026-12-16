@@ -4,9 +4,17 @@
 //! Quantumult X, Shadowrocket, Surfboard, Egern, V2Ray...) means adding one
 //! module that renders a [`Config`] and reports what it cannot express.
 
+pub mod clash_family;
+pub mod egern;
+pub mod iosutil;
+pub mod links;
+pub mod loon;
 pub mod mihomo;
+pub mod quanx;
 pub mod rulesets;
+pub mod shadowrocket;
 pub mod singbox;
+pub mod surge;
 
 use crate::ConvertOptions;
 use crate::diag::{Diagnostics, Kind};
@@ -51,16 +59,187 @@ impl Target for SingBox {
     }
 }
 
+/// Base64 share-link subscription (v2rayN, Xray clients, Shadowrocket...).
+pub struct V2ray;
+/// Plain share links, one per line.
+pub struct Uri;
+
+impl Target for V2ray {
+    fn id(&self) -> &'static str {
+        "v2ray"
+    }
+    fn extension(&self) -> &'static str {
+        "txt"
+    }
+    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+        links::render_base64(cfg, opts, d)
+    }
+}
+
+impl Target for Uri {
+    fn id(&self) -> &'static str {
+        "uri"
+    }
+    fn extension(&self) -> &'static str {
+        "txt"
+    }
+    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+        links::render_uri(cfg, opts, d)
+    }
+}
+
+/// Quantumult X configuration.
+pub struct QuantumultX;
+
+impl Target for QuantumultX {
+    fn id(&self) -> &'static str {
+        "quantumultx"
+    }
+    fn extension(&self) -> &'static str {
+        "conf"
+    }
+    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+        quanx::render(cfg, opts, d)
+    }
+}
+
+/// Shadowrocket `.conf`.
+pub struct Shadowrocket;
+/// Egern YAML profile.
+pub struct Egern;
+
+impl Target for Shadowrocket {
+    fn id(&self) -> &'static str {
+        "shadowrocket"
+    }
+    fn extension(&self) -> &'static str {
+        "conf"
+    }
+    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+        shadowrocket::render(cfg, opts, d)
+    }
+}
+
+impl Target for Egern {
+    fn id(&self) -> &'static str {
+        "egern"
+    }
+    fn extension(&self) -> &'static str {
+        "yaml"
+    }
+    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+        egern::render(cfg, opts, d)
+    }
+}
+
+/// Loon (iOS/tvOS/macOS) configuration.
+pub struct Loon;
+
+impl Target for Loon {
+    fn id(&self) -> &'static str {
+        "loon"
+    }
+    fn extension(&self) -> &'static str {
+        "conf"
+    }
+    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+        loon::render(cfg, opts, d)
+    }
+}
+
+/// Stash YAML.
+pub struct Stash;
+
+impl Target for Stash {
+    fn id(&self) -> &'static str {
+        "stash"
+    }
+    fn extension(&self) -> &'static str {
+        "yaml"
+    }
+    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+        clash_family::render_stash(cfg, opts, d)
+    }
+}
+
+/// Original Clash / Clash Premium YAML.
+pub struct Clash;
+
+impl Target for Clash {
+    fn id(&self) -> &'static str {
+        "clash"
+    }
+    fn extension(&self) -> &'static str {
+        "yaml"
+    }
+    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+        clash_family::render_clash(cfg, opts, d)
+    }
+}
+
+/// Surge (iOS and macOS) profile.
+pub struct Surge;
+
+impl Target for Surge {
+    fn id(&self) -> &'static str {
+        "surge"
+    }
+    fn extension(&self) -> &'static str {
+        "conf"
+    }
+    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+        surge::render(cfg, opts, d, surge::Flavor::Surge)
+    }
+}
+
+/// Surfboard (Android) profile, a subset of the Surge format.
+pub struct Surfboard;
+
+impl Target for Surfboard {
+    fn id(&self) -> &'static str {
+        "surfboard"
+    }
+    fn extension(&self) -> &'static str {
+        "conf"
+    }
+    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+        surge::render(cfg, opts, d, surge::Flavor::Surfboard)
+    }
+}
+
 /// All built-in targets.
 pub fn targets() -> Vec<Box<dyn Target>> {
-    vec![Box::new(Mihomo), Box::new(SingBox)]
+    vec![
+        Box::new(Mihomo),
+        Box::new(SingBox),
+        Box::new(V2ray),
+        Box::new(Uri),
+        Box::new(QuantumultX),
+        Box::new(Shadowrocket),
+        Box::new(Egern),
+        Box::new(Loon),
+        Box::new(Stash),
+        Box::new(Clash),
+        Box::new(Surge),
+        Box::new(Surfboard),
+    ]
 }
 
 /// Looks a target up by id (accepts common aliases).
 pub fn target_by_id(id: &str) -> Option<Box<dyn Target>> {
     match id.to_ascii_lowercase().as_str() {
-        "mihomo" | "clash" | "clash-meta" | "clashmeta" | "meta" => Some(Box::new(Mihomo)),
+        "mihomo" | "clash-meta" | "clashmeta" | "meta" => Some(Box::new(Mihomo)),
         "sing-box" | "singbox" | "sb" => Some(Box::new(SingBox)),
+        "v2ray" | "v2rayn" | "xray" | "base64" => Some(Box::new(V2ray)),
+        "uri" | "links" => Some(Box::new(Uri)),
+        "quantumultx" | "quanx" | "qx" => Some(Box::new(QuantumultX)),
+        "shadowrocket" | "sr" => Some(Box::new(Shadowrocket)),
+        "egern" => Some(Box::new(Egern)),
+        "loon" => Some(Box::new(Loon)),
+        "clash" | "clash-premium" | "clashpremium" => Some(Box::new(Clash)),
+        "stash" => Some(Box::new(Stash)),
+        "surge" | "surge5" | "surge-mac" => Some(Box::new(Surge)),
+        "surfboard" => Some(Box::new(Surfboard)),
         _ => None,
     }
 }

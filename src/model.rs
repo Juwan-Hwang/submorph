@@ -15,6 +15,9 @@ pub enum SourceFormat {
     ClashJson,
     SingBox,
     Links,
+    QuantumultX,
+    Surge,
+    Loon,
 }
 
 /// A whole client configuration.

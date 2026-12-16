@@ -217,3 +217,100 @@ fn full_config_keeps_groups_and_rules() {
             .all(|s| s.get("address").is_none())
     );
 }
+
+#[test]
+fn singbox_rules_are_compacted_in_order() {
+    let y = "proxies:\n  - {name: A, type: ss, server: 203.0.113.1, port: 8388, cipher: aes-256-gcm, password: p}\nrules:\n  - DOMAIN-SUFFIX,a.com,A\n  - DOMAIN-SUFFIX,b.com,A\n  - DOMAIN,c.com,A\n  - IP-CIDR,10.0.0.0/8,A,no-resolve\n  - DOMAIN-SUFFIX,d.com,DIRECT\n  - DOMAIN-SUFFIX,e.com,A\n  - PROCESS-NAME,x,A\n  - PROCESS-NAME,y,A\n  - MATCH,DIRECT\n";
+    let (j, _) = sb(y);
+    let rules: Vec<&J> = j["route"]["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r.get("outbound").is_some())
+        .collect();
+    assert_eq!(rules.len(), 4, "{rules:#?}");
+    assert_eq!(
+        rules[0]["domain_suffix"],
+        serde_json::json!(["a.com", "b.com"])
+    );
+    assert_eq!(rules[0]["domain"], serde_json::json!(["c.com"]));
+    assert_eq!(rules[0]["ip_cidr"], serde_json::json!(["10.0.0.0/8"]));
+    assert_eq!(rules[1]["domain_suffix"], serde_json::json!(["d.com"]));
+    assert_eq!(rules[2]["domain_suffix"], serde_json::json!(["e.com"]));
+    assert_eq!(rules[3]["process_name"], serde_json::json!(["x", "y"]));
+}
+
+#[test]
+fn singbox_rules_that_cannot_convert_are_reported() {
+    let j = r#"{"outbounds":[{"type":"direct","tag":"D"},{"type":"shadowsocks","tag":"A","server":"203.0.113.1","server_port":8388,"method":"aes-256-gcm","password":"p"}],"route":{"rules":[
+      {"action":"sniff"},
+      {"clash_mode":"Direct","outbound":"D"},
+      {"protocol":"stun","action":"reject"},
+      {"domain":["x.com"],"outbound":"D"}]}}"#;
+    let m = conv(j, "mihomo");
+    let msgs: Vec<&str> = m
+        .diagnostics
+        .items
+        .iter()
+        .map(|d| d.message.as_str())
+        .collect();
+    assert!(msgs.iter().any(|s| s.contains("clash_mode")), "{msgs:?}");
+    assert!(msgs.iter().any(|s| s.contains("stun")), "{msgs:?}");
+    assert!(m.output.contains("DOMAIN,x.com"));
+}
+
+#[test]
+fn legacy_singbox_dns_keeps_rules_detour_and_strategy() {
+    let j = r#"{"dns":{"servers":[{"tag":"cn","address":"223.5.5.5","detour":"direct"},
+      {"tag":"remote","address":"https://8.8.8.8/dns-query","detour":"Home"}],
+      "rules":[{"geosite":"cn","server":"cn"}],"final":"remote","strategy":"ipv4_only"},
+      "outbounds":[{"type":"direct","tag":"direct"},
+      {"type":"shadowsocks","tag":"Home","server":"203.0.113.1","server_port":8388,"method":"aes-256-gcm","password":"p"}],
+      "route":{"rules":[{"geoip":"cn","outbound":"direct"}]}}"#;
+    let m = conv(j, "mihomo");
+    assert!(m.output.contains("ipv6: false"), "{}", m.output);
+    assert!(m.output.contains("https://8.8.8.8/dns-query#Home"));
+    assert!(m.output.contains("geosite:cn"));
+    let (s, _) = sb(j);
+    let servers = s["dns"]["servers"].as_array().unwrap();
+    assert!(servers.iter().any(|x| x["detour"] == "Home"));
+    assert_eq!(s["dns"]["strategy"], "ipv4_only");
+    assert!(!s["dns"]["rules"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn singbox_hosts_drop_domain_aliases() {
+    let y = "dns:\n  enable: true\n  nameserver: [223.5.5.5]\nhosts:\n  alias.example.com: origin.example.com\n  a.example.com: 192.0.2.1\nproxies:\n  - {name: A, type: ss, server: 203.0.113.1, port: 8388, cipher: aes-256-gcm, password: p}\n";
+    let (s, c) = sb(y);
+    let txt = s.to_string();
+    assert!(!txt.contains("origin.example.com"), "{txt}");
+    assert!(txt.contains("192.0.2.1"));
+    assert!(c.items.iter().any(|d| d.message.contains("alias")));
+}
+
+#[test]
+fn panel_error_json_is_explained() {
+    let e = submorph::convert(
+        r#"{"ret":0,"msg":"\u8ba2\u9605\u94fe\u63a5\u65e0\u6548"}"#,
+        "mihomo",
+        &submorph::ConvertOptions::default(),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(e.contains("error message instead of a subscription"), "{e}");
+    assert!(e.contains("订阅链接无效"), "{e}");
+}
+
+#[test]
+fn singbox_log_level_maps_to_mihomo() {
+    let j = r#"{"log":{"level":"warn"},"outbounds":[{"type":"shadowsocks","tag":"A","server":"203.0.113.1","server_port":8388,"method":"aes-256-gcm","password":"p"}]}"#;
+    let m = conv(j, "mihomo");
+    assert!(m.output.contains("log-level: warning"), "{}", m.output);
+}
+
+#[test]
+fn stash_provider_without_type_gets_one() {
+    let y = "proxy-providers:\n  sub:\n    url: https://example.com/sub\n    interval: 3600\nproxy-groups:\n  - {name: G, type: select, use: [sub]}\nrules:\n  - MATCH,G\n";
+    let m = conv(y, "mihomo");
+    assert!(m.output.contains("type: http"), "{}", m.output);
+}

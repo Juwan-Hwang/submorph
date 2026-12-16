@@ -4,13 +4,17 @@ use std::io::{Read, Write};
 use std::process::ExitCode;
 
 const USAGE: &str = "\
-usage: submorph -t <mihomo|sing-box> [options] [INPUT]
+usage: submorph -t <TARGET> [options] [INPUT]
 
-Reads a subscription (Clash/Mihomo YAML or JSON, sing-box JSON, share links,
-or Base64) from INPUT or stdin and writes the converted config to stdout.
+Reads a subscription (Clash/Mihomo YAML or JSON, sing-box JSON, Surge,
+Surfboard, Quantumult X, Loon, share links or Base64) from INPUT or stdin and
+writes the converted config to stdout.
 
 options:
-  -t, --target ID          mihomo or sing-box
+  -t, --target ID          mihomo (clash-meta), sing-box, stash,
+                           clash (original Clash / Premium), surge, surfboard,
+                           quantumultx (quanx, qx), loon, shadowrocket (sr),
+                           egern, v2ray (base64 links), uri (plain links)
   -o, --output FILE        write the config to FILE instead of stdout
       --provider NAME=FILE inline a rule provider's list (repeatable)
       --no-defaults        do not add a group, final rule or port to bare node lists
