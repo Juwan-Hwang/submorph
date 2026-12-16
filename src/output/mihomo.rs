@@ -6,11 +6,45 @@ use crate::model::*;
 use crate::value::{Map, Value, set};
 use crate::yaml;
 
+/// How a Clash-family client differs from mihomo. The shared renderer below
+/// writes mihomo YAML; a profile first adapts the IR to what its client can
+/// express (reporting what it drops) and then renames or reshapes keys in the
+/// finished document where the client spells them differently.
+pub struct Profile {
+    /// Adapts the config before rendering (runs after the `.srs` fix-up).
+    pub prepare: Option<fn(&mut Config, &ConvertOptions, &mut Diagnostics)>,
+    /// Rewrites the rendered document; gets the prepared config.
+    pub finish: Option<fn(&Config, &mut Map)>,
+}
+
+/// mihomo itself: no adaptation.
+pub const MIHOMO: Profile = Profile {
+    prepare: None,
+    finish: None,
+};
+
 /// Renders a config as mihomo YAML.
 pub fn render(cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+    render_with(cfg, opts, d, &MIHOMO)
+}
+
+/// Renders a config as Clash-family YAML for the given profile.
+pub fn render_with(
+    cfg: &Config,
+    opts: &ConvertOptions,
+    d: &mut Diagnostics,
+    profile: &Profile,
+) -> String {
     let mut cfg = cfg.clone();
     fix_binary_rule_sets(&mut cfg, d);
-    yaml::to_string(&Value::Map(to_map(&cfg, opts, d)))
+    if let Some(prepare) = profile.prepare {
+        prepare(&mut cfg, opts, d);
+    }
+    let mut m = to_map(&cfg, opts, d);
+    if let Some(finish) = profile.finish {
+        finish(&cfg, &mut m);
+    }
+    yaml::to_string(&Value::Map(m))
 }
 
 /// mihomo cannot read sing-box `.srs` files. Each one is pointed at the
