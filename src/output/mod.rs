@@ -6,6 +6,7 @@
 
 pub mod links;
 pub mod mihomo;
+pub mod quanx;
 pub mod rulesets;
 pub mod singbox;
 
@@ -81,6 +82,21 @@ impl Target for Uri {
     }
 }
 
+/// Quantumult X configuration.
+pub struct QuantumultX;
+
+impl Target for QuantumultX {
+    fn id(&self) -> &'static str {
+        "quantumultx"
+    }
+    fn extension(&self) -> &'static str {
+        "conf"
+    }
+    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+        quanx::render(cfg, opts, d)
+    }
+}
+
 /// All built-in targets.
 pub fn targets() -> Vec<Box<dyn Target>> {
     vec![
@@ -88,6 +104,7 @@ pub fn targets() -> Vec<Box<dyn Target>> {
         Box::new(SingBox),
         Box::new(V2ray),
         Box::new(Uri),
+        Box::new(QuantumultX),
     ]
 }
 
@@ -98,6 +115,7 @@ pub fn target_by_id(id: &str) -> Option<Box<dyn Target>> {
         "sing-box" | "singbox" | "sb" => Some(Box::new(SingBox)),
         "v2ray" | "v2rayn" | "xray" | "base64" => Some(Box::new(V2ray)),
         "uri" | "links" => Some(Box::new(Uri)),
+        "quantumultx" | "quanx" | "qx" => Some(Box::new(QuantumultX)),
         _ => None,
     }
 }

@@ -68,7 +68,12 @@ impl std::fmt::Display for ConvertError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ConvertError::UnknownTarget(t) => {
-                write!(f, "unknown target `{t}` (expected mihomo or sing-box)")
+                let ids: Vec<&str> = output::targets().iter().map(|t| t.id()).collect();
+                write!(
+                    f,
+                    "unknown target `{t}` (expected one of: {})",
+                    ids.join(", ")
+                )
             }
             ConvertError::Parse(e) => e.fmt(f),
         }

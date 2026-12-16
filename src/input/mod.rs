@@ -7,6 +7,7 @@
 
 pub mod clash;
 pub mod links;
+pub mod quanx;
 pub mod singbox;
 
 use crate::diag::{Diagnostics, Kind};
@@ -155,6 +156,14 @@ fn parse_inner(
         return Err(err(
             "the input is an HTML/XML page, not a subscription (the server may have returned a login, error or block page)",
         ));
+    }
+
+    // Text configs of iOS/macOS clients (detected by their section headers
+    // or their node-line syntax).
+    if quanx::detect(text)
+        && let Some(c) = quanx::parse(text, d)
+    {
+        return Ok(c);
     }
 
     // JSON

@@ -17,6 +17,7 @@ Input (detected automatically):
 
 - Clash / Mihomo YAML and JSON
 - sing-box JSON
+- Quantumult X configs and `[server_local]` node lists
 - share links: `ss`, `ssr`, `vmess`, `vless`, `trojan`, `hysteria`,
   `hysteria2`/`hy2`, `tuic`, `anytls`, `wireguard`, `socks`, `http(s)`
 - Base64 subscriptions (nested up to three levels)
@@ -27,8 +28,12 @@ Output:
 - sing-box JSON in the 1.12+ format: rules use `rule_set`, never the removed
   `geoip` / `geosite` fields, and DNS uses the new server format
 
-More targets (Surge, Stash, Loon, Quantumult X, Shadowrocket, then Surfboard,
-Egern, V2Ray) are planned behind the same `Target` interface.
+- Quantumult X (`-t quantumultx`, aliases `quanx`, `qx`), following the
+  official sample.conf
+- V2Ray / Xray Base64 subscription (`-t v2ray`) and plain share links (`-t uri`)
+
+Surge, Surfboard, Stash, original Clash, Loon, Shadowrocket and Egern targets
+are in progress behind the same `Target` interface.
 
 ## Usage
 
@@ -39,9 +44,10 @@ cargo build --release
 ```
 
 ```
-usage: submorph -t <mihomo|sing-box> [options] [INPUT]
+usage: submorph -t <TARGET> [options] [INPUT]
 
-  -t, --target ID          mihomo or sing-box
+  -t, --target ID          mihomo, sing-box, quantumultx (quanx, qx),
+                           v2ray (base64 links), uri (plain links)
   -o, --output FILE        write the config to FILE instead of stdout
       --provider NAME=FILE inline a rule provider's list (repeatable)
       --no-defaults        do not add a group, final rule or port to bare node lists
