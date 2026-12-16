@@ -7,6 +7,7 @@
 
 pub mod clash;
 pub mod links;
+pub mod quanx;
 pub mod singbox;
 
 use crate::diag::{Diagnostics, Kind};

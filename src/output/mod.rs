@@ -5,6 +5,7 @@
 //! module that renders a [`Config`] and reports what it cannot express.
 
 pub mod mihomo;
+pub mod quanx;
 pub mod rulesets;
 pub mod singbox;
 
@@ -51,9 +52,24 @@ impl Target for SingBox {
     }
 }
 
+/// Quantumult X configuration.
+pub struct QuantumultX;
+
+impl Target for QuantumultX {
+    fn id(&self) -> &'static str {
+        "quantumultx"
+    }
+    fn extension(&self) -> &'static str {
+        "conf"
+    }
+    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+        quanx::render(cfg, opts, d)
+    }
+}
+
 /// All built-in targets.
 pub fn targets() -> Vec<Box<dyn Target>> {
-    vec![Box::new(Mihomo), Box::new(SingBox)]
+    vec![Box::new(Mihomo), Box::new(SingBox), Box::new(QuantumultX)]
 }
 
 /// Looks a target up by id (accepts common aliases).
@@ -61,6 +77,7 @@ pub fn target_by_id(id: &str) -> Option<Box<dyn Target>> {
     match id.to_ascii_lowercase().as_str() {
         "mihomo" | "clash" | "clash-meta" | "clashmeta" | "meta" => Some(Box::new(Mihomo)),
         "sing-box" | "singbox" | "sb" => Some(Box::new(SingBox)),
+        "quantumultx" | "quanx" | "qx" => Some(Box::new(QuantumultX)),
         _ => None,
     }
 }
