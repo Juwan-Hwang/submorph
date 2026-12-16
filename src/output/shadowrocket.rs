@@ -1038,6 +1038,7 @@ impl<'a> Renderer<'a> {
             "REJECT" => return Some("REJECT".into()),
             "REJECT-DROP" => return Some("REJECT-DROP".into()),
             "REJECT-TINYGIF" => return Some("REJECT-TINYGIF".into()),
+            "REJECT-NO-DROP" => return Some("REJECT-NO-DROP".into()),
             "PASS" | "COMPATIBLE" => {
                 self.d.warn(
                     Kind::FieldDropped,
@@ -1177,6 +1178,7 @@ impl<'a> Renderer<'a> {
             "REJECT" => return Some("REJECT".into()),
             "REJECT-DROP" => return Some("REJECT-DROP".into()),
             "REJECT-TINYGIF" => return Some("REJECT-TINYGIF".into()),
+            "REJECT-NO-DROP" => return Some("REJECT-NO-DROP".into()),
             _ => {}
         }
         if t == "PROXY" && !self.names.contains_key(t) {

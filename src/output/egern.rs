@@ -1062,7 +1062,7 @@ impl<'a> Renderer<'a> {
         match m.to_ascii_uppercase().as_str() {
             "DIRECT" => return Some("DIRECT".into()),
             "REJECT" => return Some("REJECT".into()),
-            "REJECT-DROP" | "REJECT-TINYGIF" => {
+            "REJECT-DROP" | "REJECT-TINYGIF" | "REJECT-NO-DROP" => {
                 self.d.info(
                     Kind::Approximated,
                     loc,
@@ -1350,7 +1350,7 @@ impl<'a> Renderer<'a> {
         match t.to_ascii_uppercase().as_str() {
             "DIRECT" => return Some("DIRECT".into()),
             "REJECT" => return Some("REJECT".into()),
-            "REJECT-DROP" | "REJECT-TINYGIF" => {
+            "REJECT-DROP" | "REJECT-TINYGIF" | "REJECT-NO-DROP" => {
                 self.d.info(
                     Kind::Approximated,
                     loc,

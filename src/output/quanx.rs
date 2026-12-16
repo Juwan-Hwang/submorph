@@ -220,7 +220,7 @@ impl<'a> Ctx<'a> {
     fn policy(&mut self, name: &str, loc: &str) -> Result<String, String> {
         match name.to_ascii_uppercase().as_str() {
             "DIRECT" => return Ok("direct".into()),
-            "REJECT" => return Ok("reject".into()),
+            "REJECT" | "REJECT-NO-DROP" => return Ok("reject".into()),
             "REJECT-DROP" | "REJECT-TINYGIF" => {
                 if self.reported.insert(format!("{loc}/{name}")) {
                     self.d.info(

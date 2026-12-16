@@ -400,6 +400,8 @@ pub const BUILTIN_POLICIES: &[&str] = &[
     "DIRECT",
     "REJECT",
     "REJECT-DROP",
+    "REJECT-NO-DROP",
+    "REJECT-TINYGIF",
     "PASS",
     "COMPATIBLE",
     "GLOBAL",

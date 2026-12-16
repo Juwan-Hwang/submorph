@@ -493,10 +493,8 @@ rules:
     assert_diag(&c, Kind::Approximated, "SUB-RULE expanded");
     assert_diag(&c, Kind::Invalid, "sub-rule \"missing\"");
     assert_diag(&c, Kind::Repaired, "FINAL,DIRECT");
-    // REJECT-TINYGIF is not a mihomo policy: the input layer drops the rule
-    // with a diagnostic instead of passing an unknown policy through
-    assert!(!r.iter().any(|l| l.contains("gif.example")));
-    assert_diag(&c, Kind::Invalid, "REJECT-TINYGIF");
+    // REJECT-TINYGIF is a built-in Shadowrocket policy and is kept
+    assert!(r.iter().any(|l| l.ends_with("REJECT-TINYGIF")), "{r:?}");
 }
 
 #[test]

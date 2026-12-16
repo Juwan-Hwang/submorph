@@ -203,7 +203,32 @@ fn drop_foreign_items(cfg: &mut Config, d: &mut Diagnostics) {
             None => true,
         }
     });
+    // Surge/Stash reject variants mihomo does not have
+    for (i, r) in cfg.rules.iter_mut().enumerate() {
+        let up = r.target.to_ascii_uppercase();
+        if up.starts_with("REJECT-") && up != "REJECT-DROP" {
+            d.warn(
+                Kind::Approximated,
+                rule_loc(i, &r.raw),
+                None,
+                format!("mihomo has no {up} policy; became REJECT"),
+            );
+            r.target = "REJECT".into();
+        }
+    }
     for g in &mut cfg.groups {
+        for m in g.members.iter_mut() {
+            let up = m.to_ascii_uppercase();
+            if up.starts_with("REJECT-") && up != "REJECT-DROP" {
+                d.warn(
+                    Kind::Approximated,
+                    group_loc(&g.name),
+                    Some("proxies"),
+                    format!("mihomo has no {up} policy; became REJECT"),
+                );
+                *m = "REJECT".into();
+            }
+        }
         if let GroupKind::Other(t) = &g.kind
             && t.eq_ignore_ascii_case("smart")
         {

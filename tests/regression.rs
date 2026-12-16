@@ -314,3 +314,22 @@ fn stash_provider_without_type_gets_one() {
     let m = conv(y, "mihomo");
     assert!(m.output.contains("type: http"), "{}", m.output);
 }
+
+#[test]
+fn reject_variants_survive_every_target() {
+    let y = "proxies:\n  - {name: A, type: ss, server: 203.0.113.1, port: 8388, cipher: aes-256-gcm, password: p}\nproxy-groups:\n  - {name: G, type: select, proxies: [A, REJECT-TINYGIF]}\nrules:\n  - DOMAIN,a.example.com,REJECT-TINYGIF\n  - DOMAIN,b.example.com,REJECT-NO-DROP\n  - MATCH,G\n";
+    for t in submorph::targets() {
+        let c = conv(y, t.id());
+        assert!(
+            !c.diagnostics
+                .items
+                .iter()
+                .any(|d| d.message.contains("does not exist")),
+            "{}: {:?}",
+            t.id(),
+            c.diagnostics.items
+        );
+    }
+    let m = conv(y, "mihomo");
+    assert!(!m.output.contains("TINYGIF") && !m.output.contains("NO-DROP"));
+}

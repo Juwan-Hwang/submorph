@@ -410,7 +410,7 @@ enum Action {
 fn action_for(target: &str, ctx: &Ctx) -> Option<Action> {
     match target.to_ascii_uppercase().as_str() {
         "DIRECT" => Some(Action::Route(DIRECT.into())),
-        "REJECT" | "REJECT-TINYGIF" => Some(Action::Reject(false)),
+        "REJECT" | "REJECT-TINYGIF" | "REJECT-NO-DROP" => Some(Action::Reject(false)),
         "REJECT-DROP" => Some(Action::Reject(true)),
         _ if ctx.tags.contains(target) => Some(Action::Route(target.to_string())),
         _ => None,
@@ -921,7 +921,8 @@ fn group_json(
     for m in members {
         match m.to_ascii_uppercase().as_str() {
             "DIRECT" => out_members.push(DIRECT.into()),
-            "REJECT" | "REJECT-DROP" | "REJECT-TINYGIF" | "PASS" | "COMPATIBLE" => {
+            "REJECT" | "REJECT-DROP" | "REJECT-TINYGIF" | "REJECT-NO-DROP" | "PASS"
+            | "COMPATIBLE" => {
                 ctx.d.warn(
                     Kind::FieldDropped,
                     &loc,
