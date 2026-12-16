@@ -29,6 +29,10 @@ require('esbuild').build({entryPoints:['$HERE/runners/subboost-entry.ts'],bundle
  outfile:'$CACHE/subboost.cjs',alias:{'@subboost/core':'$CONV/SubBoost_subboost/packages/core/src'},
  nodePaths:['$CACHE/subboost-deps/node_modules'],logLevel:'error'}).then(()=>console.log('SubBoost bundled'))")
 
+# Sublink Worker (MIT): its runtime dependencies (js-yaml etc.).
+SL="$CONV/7Sageer_sublink-worker"
+(cd "$SL" && [ -d node_modules/js-yaml ] || npm install --omit=dev --ignore-scripts --no-audit --no-fund >/dev/null)
+
 # ConfigFlow (MIT, Python): a venv with its requirements.
 [ -x "$CACHE/cfvenv/bin/python" ] || { python3 -m venv "$CACHE/cfvenv"; "$CACHE/cfvenv/bin/pip" install -q -r "$CONV/thsrite_configflow/backend/requirements.txt"; }
 
@@ -45,4 +49,7 @@ for fork in sc-tindy sc-asd sc-mcx; do
   sed -i -E "s/^port = [0-9]+/port = $port/; s/^listen = .*/listen = \"127.0.0.1\"/" "$dst/pref.toml"
   port=$((port + 1))
 done
+# memtime: process time and peak RSS (stand-in for /usr/bin/time).
+"${CC:-cc}" -O2 -o "$CACHE/memtime" "$HERE/runners/memtime.c" 2>/dev/null || gcc -O2 -o "$CACHE/memtime" "$HERE/runners/memtime.c" \
+  || echo "warning: no C compiler; run.py measures RSS from Python (includes ~12 MB of Python)"
 echo "setup done"

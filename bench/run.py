@@ -1,20 +1,23 @@
 #!/usr/bin/env python3
 """Runs submorph and the competitors on every sample, for both targets.
 
-STATUS: work in progress. The runners and the run phase are written but have
-not completed a full pass yet; bench/score.py (scoring against the truth files
-and loading every output in sing-box 1.12 / 1.14 and mihomo) is not written.
-See docs/progress.md.
+Scoring (loading every output in sing-box 1.12 / 1.14 and mihomo, retention
+against the truth files, error keywords, speed) is in bench/score.py.
+
+Paths come from the environment:
+  CONVERTERS   competitors' sources and subconverter builds (default ../converters)
+  KERNELS      dir with sing-box-1.12.12, sing-box (1.14.x), mihomo (default $CONVERTERS/bin)
+  SUBMORPH     submorph binary (default $CARGO_TARGET_DIR/release/submorph, else target/release)
 
   python3 bench/run.py            build submorph, run offline and online, score
   python3 bench/run.py --phase run --mode offline   (used internally)
   python3 bench/run.py --phase score                score existing outputs
 
 The offline run happens in a network namespace with only loopback
-(`sudo unshare -n`), so a tool that needs the internet shows it in the results.
+(`unshare -rn`: a user namespace, no sudo needed), so a tool that needs the internet shows it in the results.
 Outputs: bench/out/<mode>/<tool>/<sample>.<target>.{out,err,meta.json}.
 """
-import argparse, json, os, shutil, signal, statistics, subprocess, sys, time, urllib.parse, urllib.request
+import argparse, json, os, shutil, signal, statistics, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -22,7 +25,8 @@ CONV = os.environ.get('CONVERTERS') or os.path.join(os.path.dirname(os.path.dirn
 CACHE = os.path.join(HERE, 'runners', '.cache')
 SAMPLES = os.path.join(HERE, 'samples')
 OUT = os.path.join(HERE, 'out')
-SUBMORPH = os.path.join(ROOT, 'target', 'release', 'submorph')
+KERNELS = os.environ.get('KERNELS') or os.path.join(CONV, 'bin')
+SUBMORPH = os.environ.get('SUBMORPH') or os.path.join(os.environ.get('CARGO_TARGET_DIR') or os.path.join(ROOT, 'target'), 'release', 'submorph')
 NODE_PATH = os.path.join(CONV, 'sub-store-org_Sub-Store', 'backend', 'node_modules')
 
 CONTENT_SAMPLES = ['full.yaml', 'full.json', 'links.txt', 'links.b64', 'singbox.json', 'messy.yaml']
@@ -56,21 +60,46 @@ TOOL_INFO = {
 }
 
 
-def timed(cmd, env=None, timeout=300, stdin=None):
-    """Runs cmd under /usr/bin/time; returns rc, stdout, stderr, seconds, max RSS in KiB."""
-    tf = '/tmp/_bench_time'
-    full = ['/usr/bin/time', '-f', '%e %M', '-o', tf] + cmd
-    try:
-        r = subprocess.run(full, capture_output=True, env=env, timeout=timeout, stdin=stdin)
-        rc, out, err = r.returncode, r.stdout, r.stderr
-    except subprocess.TimeoutExpired:
-        return 124, b'', b'timeout', float(timeout), 0
-    try:
-        last = open(tf).read().strip().splitlines()[-1].split()
-        secs, rss = float(last[0]), int(last[1])
-    except Exception:  # noqa: BLE001
-        secs, rss = 0.0, 0
-    return rc, out, err, secs, rss
+SCRATCH = os.path.join(CACHE, 'scratch')
+MEMTIME = os.path.join(CACHE, 'memtime')  # built by setup.sh from runners/memtime.c
+
+
+def timed(cmd, env=None, timeout=300, stdin=None, cwd=None):
+    """Runs cmd under memtime; returns rc, stdout, stderr, seconds, max RSS in KiB.
+
+    Falls back to wait4 from Python when memtime is missing; that RSS then
+    includes the ~12 MB Python image the child starts from, so it is a ceiling.
+    """
+    with tempfile.TemporaryFile() as fo, tempfile.TemporaryFile() as fe, tempfile.NamedTemporaryFile('r') as tf:
+        full = [MEMTIME, tf.name] + cmd if os.access(MEMTIME, os.X_OK) else cmd
+        t0 = time.perf_counter()
+        p = subprocess.Popen(full, stdout=fo, stderr=fe, env=env, cwd=cwd, stdin=stdin or subprocess.DEVNULL)
+        while True:
+            pid, status, ru = os.wait4(p.pid, os.WNOHANG)
+            if pid:
+                rc = os.waitstatus_to_exitcode(status)
+                break
+            if time.perf_counter() - t0 > timeout:
+                p.kill()
+                os.wait4(p.pid, 0)
+                return 124, b'', b'timeout', float(timeout), 0
+            time.sleep(0.002)
+        secs, rss = time.perf_counter() - t0, ru.ru_maxrss
+        p.returncode = rc
+        if full is not cmd:
+            try:
+                secs, rss = tf.read().split()
+                secs, rss = float(secs), int(rss)
+            except ValueError:
+                pass
+        fo.seek(0)
+        fe.seek(0)
+        return rc, fo.read(), fe.read(), secs, rss
+
+
+# subconverter runs on loopback; never route those requests through a proxy
+# from the environment (which is unreachable in the offline namespace anyway).
+LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def node_env():
@@ -92,7 +121,7 @@ class SubconverterServers:
         self.procs[tool] = p
         for _ in range(100):
             try:
-                urllib.request.urlopen(f'http://127.0.0.1:{SC_PORTS[tool]}/version', timeout=1).read()
+                LOCAL.open(f'http://127.0.0.1:{SC_PORTS[tool]}/version', timeout=1).read()
                 return
             except Exception:  # noqa: BLE001
                 time.sleep(0.1)
@@ -129,7 +158,7 @@ def run_one(tool, target_arg, path, out_path, servers):
     if tool == 'submorph':
         rc, _, err, s, m = timed([SUBMORPH, '-t', target_arg, '--diagnostics', 'text', '-o', out_path, path])
     elif tool == 'sub-store':
-        rc, _, err, s, m = timed(['node', os.path.join(CACHE, 'substore.cjs'), path, target_arg, out_path], env=env)
+        rc, _, err, s, m = timed(['node', os.path.join(CACHE, 'substore.cjs'), path, target_arg, out_path], env=env, cwd=SCRATCH)  # it writes root.json / sub-store.json to cwd
     elif tool == 'sublink-worker':
         rc, _, err, s, m = timed(['node', os.path.join(HERE, 'runners', 'sublink.mjs'), path, 'sing-box' if target_arg == 'sing-box' else 'clash', out_path], env=env)
     elif tool == 'subboost':
@@ -141,7 +170,7 @@ def run_one(tool, target_arg, path, out_path, servers):
         url = f'http://127.0.0.1:{SC_PORTS[tool]}/sub?{q}'
         t0 = time.perf_counter()
         try:
-            with urllib.request.urlopen(url, timeout=120) as r:
+            with LOCAL.open(url, timeout=120) as r:
                 body, rc = r.read(), 0
         except urllib.error.HTTPError as e:
             body, rc = e.read(), e.code
@@ -163,6 +192,7 @@ def run_one(tool, target_arg, path, out_path, servers):
 
 def phase_run(mode):
     base = os.path.join(OUT, mode)
+    os.makedirs(SCRATCH, exist_ok=True)
     shutil.rmtree(base, ignore_errors=True)
     servers = SubconverterServers()
     for t in SC_PORTS:
@@ -209,25 +239,34 @@ def phase_run(mode):
         servers.stop_all()
 
 
+def lo_up():
+    """Sets IFF_UP on lo (SIOCGIFFLAGS / SIOCSIFFLAGS) inside a fresh network namespace."""
+    import fcntl, socket, struct
+    sk = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    flags = struct.unpack('16sH14s', fcntl.ioctl(sk, 0x8913, struct.pack('16sH14s', b'lo', 0, b'')))[1]
+    fcntl.ioctl(sk, 0x8914, struct.pack('16sH14s', b'lo', flags | 1, b''))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--phase', choices=['all', 'run', 'score'], default='all')
     ap.add_argument('--mode', choices=['offline', 'online'], default='offline')
+    ap.add_argument('--lo-up', action='store_true', help=argparse.SUPPRESS)
     a = ap.parse_args()
+    if a.lo_up:
+        lo_up()
     if a.phase == 'run':
         phase_run(a.mode)
         return
     if a.phase == 'all':
-        subprocess.run(['cargo', 'build', '--release', '--quiet'], cwd=ROOT, check=True)
+        if not os.environ.get('SUBMORPH'):
+            subprocess.run(['cargo', 'build', '--release', '--quiet'], cwd=ROOT, check=True)
         subprocess.run([sys.executable, os.path.join(HERE, 'make_samples.py')], check=True)
-        user = os.environ.get('USER') or subprocess.run(['id', '-un'], capture_output=True, text=True).stdout.strip()
-        inner = f'ip link set lo up && exec sudo -E -u {user} env PATH="$PATH" {sys.executable} {os.path.abspath(__file__)} --phase run --mode offline'
-        subprocess.run(['sudo', '-E', 'unshare', '-n', '--', 'bash', '-c', inner], check=True)
+        # A user namespace with its own network namespace: only loopback, no
+        # sudo. Bring lo up from Python (iproute2 may be missing), then run.
+        subprocess.run(['unshare', '-rn', '--', sys.executable, os.path.abspath(__file__), '--phase', 'run', '--mode', 'offline', '--lo-up'], check=True)
         phase_run('online')
-    try:
-        import score  # noqa: E402  (bench/score.py, not written yet)
-    except ImportError:
-        sys.exit('bench/score.py is not written yet; raw outputs are in bench/out/. See docs/progress.md.')
+    import score  # noqa: E402  (bench/score.py)
     score.main()
 
 
