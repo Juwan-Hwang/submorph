@@ -130,7 +130,8 @@ fn to_json(cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> J {
                 .and_then(J::as_str)
                 .unwrap_or_default()
                 .to_string();
-            if !tag.contains("/shadowtls") {
+            // a shadow-tls wrapper is emitted next to its node under `<node>/shadowtls`
+            if !tag.contains("/shadowtls") && !det.ends_with("/shadowtls") {
                 ctx.d.warn(
                     Kind::FieldDropped,
                     proxy_loc(&tag),
@@ -785,7 +786,16 @@ fn provider_json(p: &RuleProvider, cfg: &Config, ctx: &mut Ctx) {
             let mut dropped = 0usize;
             for line in &p.payload {
                 // classical lines have no target; add a dummy one for the parser
-                let parsed = crate::input::clash::parse_rule(&format!("{line},X"));
+                // (flags such as `no-resolve` must stay after the target)
+                let mut body = line.as_str();
+                let mut flags = String::new();
+                for f in [",no-resolve", ",src"] {
+                    if let Some(b) = body.strip_suffix(f) {
+                        body = b;
+                        flags.insert_str(0, f);
+                    }
+                }
+                let parsed = crate::input::clash::parse_rule(&format!("{body},X{flags}"));
                 let Ok(r) = parsed else {
                     dropped += 1;
                     continue;
@@ -2022,7 +2032,22 @@ fn dns_json(cfg: &Config, fakeip: bool, ctx: &mut Ctx) -> (J, String) {
             );
             continue;
         }
-        predefined.insert(h.clone(), json!(ips));
+        let addrs: Vec<&String> = ips
+            .iter()
+            .filter(|a| a.parse::<std::net::IpAddr>().is_ok())
+            .collect();
+        if addrs.len() != ips.len() {
+            d.warn(
+                Kind::FieldDropped,
+                "hosts",
+                None,
+                format!("{h:?}: the sing-box hosts server takes IP addresses only; the alias/domain value was dropped"),
+            );
+        }
+        if addrs.is_empty() {
+            continue;
+        }
+        predefined.insert(h.clone(), json!(addrs));
     }
     if !predefined.is_empty() && dns.use_hosts != Some(false) {
         let names: Vec<String> = predefined.keys().cloned().collect();

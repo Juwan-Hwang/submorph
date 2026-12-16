@@ -24,28 +24,152 @@ use crate::model::*;
 use crate::value::Value;
 use std::collections::HashMap;
 
-/// True when the text looks like a Surge or Surfboard profile.
+/// `[General]` keys only Loon uses.
+const LOON_KEYS: &[&str] = &[
+    "doh-server",
+    "doq-server",
+    "doh3-server",
+    "real-ip",
+    "bypass-tun",
+    "ip-mode",
+    "interface-mode",
+    "sni-sniffing",
+    "ipv6-vif",
+    "disable-stun",
+    "geoip-url",
+    "resource-parser",
+    "domain-reject-mode",
+    "dns-reject-mode",
+    "switch-node-after-failure-times",
+    "disconnect-on-policy-change",
+];
+
+/// Sections only Loon or Quantumult X use.
+const FOREIGN_SECTIONS: &[&str] = &[
+    "remote proxy",
+    "remote filter",
+    "remote rule",
+    "remote script",
+    "remote rewrite",
+    "proxy chain",
+    "plugin",
+    "server_local",
+    "server_remote",
+    "filter_local",
+    "filter_remote",
+    "policy",
+    "rewrite_local",
+    "rewrite_remote",
+];
+
+/// True when the text is a Surge or Surfboard profile. Loon and
+/// Quantumult X files, which share some of the syntax, are rejected by their
+/// own sections, `[General]` keys and proxy-line style (capitalised types
+/// such as `Shadowsocks`/`AnyTLS`, positional VMess/VLESS/Trojan/Hysteria 2
+/// credentials, `interface-ip`/`peers=` WireGuard lines).
 pub fn detect(text: &str) -> bool {
     let mut proxy = false;
     let mut group_or_rule = false;
+    let mut signal = false;
+    let mut section = String::new();
     for line in text.trim_start_matches('\u{feff}').lines() {
         let l = line.trim();
-        if !(l.starts_with('[') && l.ends_with(']')) {
+        if l.is_empty() {
             continue;
         }
-        let name = l[1..l.len() - 1].trim().to_ascii_lowercase();
-        match name.as_str() {
-            // Loon and Quantumult X share some section names; these are theirs
-            "remote proxy" | "remote rule" | "remote filter" | "plugin" | "server_local"
-            | "server_remote" | "filter_local" | "filter_remote" | "policy" | "rewrite_local" => {
+        if l.to_ascii_lowercase().starts_with("#!managed-config") {
+            signal = true;
+            continue;
+        }
+        if l.starts_with('#') || l.starts_with(';') || l.starts_with("//") {
+            continue;
+        }
+        if l.starts_with('[') && l.ends_with(']') {
+            section = l[1..l.len() - 1].trim().to_ascii_lowercase();
+            if FOREIGN_SECTIONS.contains(&section.as_str()) {
                 return false;
             }
-            "proxy" => proxy = true,
-            "proxy group" | "rule" => group_or_rule = true,
+            match section.as_str() {
+                "proxy" => proxy = true,
+                "proxy group" | "rule" => group_or_rule = true,
+                "host" | "keystore" | "replica" | "panel" | "header rewrite" | "body rewrite"
+                | "map local" | "ssid setting" => signal = true,
+                s if s.starts_with("ruleset ") || s.starts_with("wireguard ") => signal = true,
+                _ => {}
+            }
+            continue;
+        }
+        let l = strip_comment(l);
+        match section.as_str() {
+            "general" => {
+                let key = l
+                    .split('=')
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase();
+                if LOON_KEYS.contains(&key.as_str()) {
+                    return false;
+                }
+                if matches!(
+                    key.as_str(),
+                    "encrypted-dns-server"
+                        | "always-real-ip"
+                        | "hijack-dns"
+                        | "tun-excluded-routes"
+                        | "http-listen"
+                        | "socks5-listen"
+                        | "external-controller-access"
+                        | "exclude-simple-hostnames"
+                ) {
+                    signal = true;
+                }
+            }
+            "proxy" => {
+                let Some((_, rest)) = split_name(l) else {
+                    continue;
+                };
+                let parts = split_top(&rest);
+                let ty = parts.first().map(String::as_str).unwrap_or("");
+                if ty.chars().any(|c| c.is_ascii_uppercase()) {
+                    // Loon writes `Shadowsocks`, `AnyTLS`, `Hysteria2`...
+                    return false;
+                }
+                if ty == "wireguard" && rest.contains("interface-ip") {
+                    return false;
+                }
+                if let Some(fourth) = parts.get(3)
+                    && matches!(ty, "vmess" | "vless" | "trojan" | "hysteria2")
+                    && (fourth.starts_with('"') || !fourth.contains('='))
+                {
+                    // Surge takes these credentials only as `key=value`
+                    return false;
+                }
+            }
+            "proxy group" => {
+                let lower = l.to_ascii_lowercase();
+                if lower.contains("policy-path=")
+                    || lower.contains("include-other-group=")
+                    || lower.contains("include-all-proxies=")
+                    || split_name(l).is_some_and(|(_, r)| r.trim_start().starts_with("smart"))
+                {
+                    signal = true;
+                }
+            }
+            "rule" => {
+                let up = l.to_ascii_uppercase();
+                if (up.starts_with("FINAL") && up.contains("DNS-FAILED"))
+                    || up.starts_with("RULE-SET,LAN")
+                    || up.starts_with("RULE-SET,SYSTEM")
+                    || up.starts_with("DOMAIN-SET,")
+                {
+                    signal = true;
+                }
+            }
             _ => {}
         }
     }
-    proxy && (group_or_rule || text.contains(" = "))
+    (proxy || group_or_rule) && (signal || (proxy && group_or_rule))
 }
 
 /// Parses a Surge or Surfboard profile. Returns None when it has no
@@ -389,7 +513,11 @@ impl<'a> Parser<'a> {
                         Kind::Unsupported,
                         format!("input line {n}"),
                         Some("#!include"),
-                        format!("`{}` pulls another file into section [{section}]; that file is not part of the input, so its content is missing. Paste it into the profile and convert again", t.chars().take(80).collect::<String>()),
+                        format!(
+                            "`{}` pulls another file into {}; that file is not part of the input, so its content is missing. Paste it into the profile and convert again",
+                            t.chars().take(80).collect::<String>(),
+                            if section.is_empty() { "the top of the profile".to_string() } else { format!("section [{section}]") }
+                        ),
                     );
                 }
                 continue;
@@ -740,6 +868,37 @@ impl<'a> Parser<'a> {
             let i = kv.iter().position(|(x, _)| x == k)?;
             Some(kv.remove(i).1)
         };
+        const KNOWN: &[&str] = &[
+            "direct",
+            "http",
+            "https",
+            "socks5",
+            "socks5-tls",
+            "h2-connect",
+            "ss",
+            "shadowsocks",
+            "custom",
+            "vmess",
+            "vless",
+            "trojan",
+            "hysteria2",
+            "tuic",
+            "tuic-v5",
+            "anytls",
+            "snell",
+            "ssh",
+            "wireguard",
+        ];
+        if !KNOWN.contains(&kind) {
+            let why = match kind {
+                "" => return Err("missing proxy type".into()),
+                "external" => "an external proxy program runs only inside Surge Mac",
+                "hysteria" => "Surge has no Hysteria v1",
+                "tailscale" => "Tailscale policies exist only in Surge",
+                _ => "unknown proxy type",
+            };
+            return Err(format!("node skipped: `{kind}`: {why}"));
+        }
         let serverless = matches!(kind, "direct" | "wireguard");
         let (server, port) = if serverless {
             (String::new(), 0u16)
@@ -1029,7 +1188,13 @@ impl<'a> Parser<'a> {
                 let uuid = take("username")
                     .or_else(|| pos_iter.next())
                     .ok_or("missing `username` (the VMess UUID)")?;
-                let security = take("encrypt-method").unwrap_or_else(|| "auto".into());
+                let security = match take("encrypt-method").as_deref() {
+                    Some("chacha20-ietf-poly1305") | Some("chacha20-poly1305") => {
+                        "chacha20-poly1305".to_string()
+                    }
+                    Some("aes-128-gcm") => "aes-128-gcm".to_string(),
+                    _ => "auto".to_string(),
+                };
                 if take("vmess-aead").and_then(|v| truthy(&v)) == Some(false) {
                     self.d.info(
                         Kind::Approximated,
@@ -1197,16 +1362,7 @@ impl<'a> Parser<'a> {
                 self.report_rest(&loc, &kv, &[]);
                 return Ok(p);
             }
-            "" => return Err("missing proxy type".into()),
-            other => {
-                let why = match other {
-                    "external" => "an external proxy program runs only inside Surge Mac",
-                    "hysteria" => "Surge has no Hysteria v1",
-                    "tailscale" => "Tailscale policies exist only in Surge",
-                    _ => "unknown proxy type",
-                };
-                return Err(format!("node skipped: `{other}`: {why}"));
-            }
+            other => return Err(format!("node skipped: unknown proxy type `{other}`")),
         };
         let rest_pos: Vec<String> = pos_iter.collect();
         if !rest_pos.is_empty() {
@@ -1661,7 +1817,7 @@ impl<'a> Parser<'a> {
             format: Some("text".into()),
             url: Some(url.to_string()),
             path: None,
-            interval: Some(interval.unwrap_or(86400)),
+            interval,
             proxy: None,
             payload: Vec::new(),
             extra: Vec::new(),
@@ -2035,5 +2191,107 @@ mod tests {
             split_name(r#""a=b, c" = http, h, 1"#),
             Some(("a=b, c".into(), "http, h, 1".into()))
         );
+    }
+
+    /// The shape of a provider-generated Surge profile (fake data).
+    const YYSSR_SURGE: &str = "#!MANAGED-CONFIG https://sub.example/s interval=43200 strict=true
+[General]
+loglevel = notify
+encrypted-dns-server = https://dns.example/dns-query
+skip-proxy = localhost, *.local
+proxy-test-url = http://www.gstatic.com/generate_204
+[Panel]
+Info = title=x, content=y, style=info
+[Proxy]
+HK 01=anytls, hk.example, 443, password=fake, sni=hk.example
+HK 02=hysteria2, hk2.example, 443, password=fake, port-hopping=\"1000-2000\", port-hopping-interval=30
+[Proxy Group]
+Proxy = select, auto, HK 01, HK 02
+auto = url-test, HK 01, HK 02, url=http://www.gstatic.com/generate_204, interval=300
+[Host]
+hk.example = server:https://doh.example/dns-query, quic://doq.example
+[Rule]
+USER-AGENT,AppStore*,DIRECT
+RULE-SET,LAN,DIRECT
+FINAL,Proxy,dns-failed
+";
+
+    /// The shape of a provider-generated Surfboard profile (fake data).
+    const YYSSR_SURFBOARD: &str =
+        "#!MANAGED-CONFIG https://sub.example/b interval=21600 strict=false
+[General]
+dns-server = 223.5.5.5
+encrypted-dns-server = https://dns.example/dns-query
+proxy-test-url = http://www.gstatic.com/generate_204
+[Host]
+hk.example = server:https://doh.example/dns-query
+[Proxy]
+HK 01 = anytls, hk.example, 443, fake-positional-password, sni=hk.example, udp-relay=true
+[Proxy Group]
+Auto = url-test, HK 01, url=http://www.gstatic.com/generate_204, interval=300
+[Rule]
+DOMAIN-SUFFIX,example.com,Auto
+FINAL,Auto
+";
+
+    #[test]
+    fn detects_surge_and_surfboard() {
+        assert!(detect(YYSSR_SURGE));
+        assert!(detect(YYSSR_SURFBOARD));
+        assert!(detect(
+            "[Proxy]\nA = ss, a.example, 1, encrypt-method=aes-128-gcm, password=x\n[Proxy Group]\nG = smart, A\n"
+        ));
+        assert!(detect(
+            "[Proxy Group]\nG = select, policy-path=https://x.example/l\n[Rule]\nFINAL,G\n"
+        ));
+        // a bare node list with a Surge-only section
+        assert!(detect(
+            "[Proxy]\nA = trojan, a.example, 443, password=x\n[Ruleset R]\nDOMAIN,a.example\n"
+        ));
+        let c = parse(YYSSR_SURGE, &mut Diagnostics::default()).unwrap();
+        assert_eq!(c.proxies.len(), 2);
+        let c = parse(YYSSR_SURFBOARD, &mut Diagnostics::default()).unwrap();
+        assert!(
+            matches!(&c.proxies[0].protocol, Protocol::AnyTls { password, .. } if password == "fake-positional-password")
+        );
+    }
+
+    #[test]
+    fn rejects_loon_and_others() {
+        // Loon sections
+        assert!(!detect(
+            "[General]\n[Proxy]\nA = trojan, a.example, 443, password=x\n[Remote Proxy]\nSub = https://x.example\n[Rule]\nFINAL,A\n"
+        ));
+        assert!(!detect(
+            "[Proxy]\nA = ss, a.example, 1, encrypt-method=aes-128-gcm, password=x\n[Remote Filter]\nF = NameRegex, FilterKey = HK\n"
+        ));
+        // Loon general keys
+        assert!(!detect(
+            "[General]\nip-mode = dual\n[Proxy]\nA = trojan, a.example, 443, password=x\n[Proxy Group]\nG = select, A\n"
+        ));
+        assert!(!detect(
+            "[General]\ndoh-server = https://d.example/dns-query\n[Proxy]\nA = trojan, a.example, 443, password=x\n[Rule]\nFINAL,A\n"
+        ));
+        // Loon proxy-line style
+        assert!(!detect(
+            "[Proxy]\nA = AnyTLS, a.example, 443, \"x\"\n[Proxy Group]\nG = select, A\n"
+        ));
+        assert!(!detect(
+            "[Proxy]\nA = Shadowsocks, a.example, 1, aes-128-gcm, \"x\"\n[Rule]\nFINAL,A\n"
+        ));
+        assert!(!detect(
+            "[Proxy]\nA = trojan, a.example, 443, \"x\"\n[Rule]\nFINAL,A\n"
+        ));
+        assert!(!detect(
+            "[Proxy]\nA = vmess, a.example, 443, aes-128-gcm, \"uuid\"\n[Rule]\nFINAL,A\n"
+        ));
+        // Quantumult X, Clash, links
+        assert!(!detect(
+            "[server_local]\nshadowsocks=a.example:1, method=aes-128-gcm, password=x, tag=A\n[policy]\n"
+        ));
+        assert!(!detect("proxies:\n  - {name: a, type: ss}\n"));
+        assert!(!detect("trojan://x@a.example:443#A\n"));
+        // no proxy content at all
+        assert!(!detect("[General]\ndns-server = 1.1.1.1\n"));
     }
 }

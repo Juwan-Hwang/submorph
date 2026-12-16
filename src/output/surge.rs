@@ -862,20 +862,32 @@ impl<'a> Renderer<'a> {
                 if !hijack.is_empty() {
                     out.push(format!("hijack-dns = {}", hijack.join(", ")));
                 }
-            } else if !t.route_exclude_address.is_empty() || !t.dns_hijack.is_empty() {
+            }
+            let routes = if !self.f.is_surge()
+                && (!t.route_exclude_address.is_empty() || !t.dns_hijack.is_empty())
+            {
+                " Surfboard also has no TUN route or DNS-hijack settings in the profile."
+            } else {
+                ""
+            };
+            let others = t.enable
+                || t.stack.is_some()
+                || t.auto_route.is_some()
+                || t.auto_detect_interface.is_some()
+                || t.strict_route.is_some()
+                || t.mtu.is_some()
+                || t.device.is_some()
+                || !t.inet4_address.is_empty()
+                || !t.inet6_address.is_empty()
+                || !t.extra.is_empty();
+            if others || !routes.is_empty() {
                 self.d.info(
                     Kind::FieldDropped,
                     "tun",
                     None,
-                    "Surfboard has no TUN route or DNS-hijack settings in the profile",
+                    format!("{} turns on its VPN/enhanced mode in the app; the other TUN settings (stack, auto-route, mtu...) have no profile equivalent.{routes}", self.f.client()),
                 );
             }
-            self.d.info(
-                Kind::FieldDropped,
-                "tun",
-                None,
-                format!("{} turns on its VPN/enhanced mode in the app; the other TUN settings (stack, auto-route, mtu...) have no profile equivalent", self.f.client()),
-            );
         }
         if !self.cfg.extra.is_empty() {
             let keys: Vec<&str> = self.cfg.extra.iter().map(|(k, _)| k.as_str()).collect();
@@ -2162,9 +2174,15 @@ impl<'a> Renderer<'a> {
         } else {
             self.dial_params(p, &mut a, wireguard);
         }
-        if !p.extra.is_empty() {
-            let keys: Vec<&str> = p.extra.iter().map(|(k, _)| k.as_str()).collect();
-            let smux = p.extra.iter().any(|(k, v)| {
+        // a WireGuard node's `dns` is read into its [WireGuard] section
+        let extra: Vec<&(String, crate::value::Value)> = p
+            .extra
+            .iter()
+            .filter(|(k, _)| !(wireguard && k == "dns"))
+            .collect();
+        if !extra.is_empty() {
+            let keys: Vec<&str> = extra.iter().map(|(k, _)| k.as_str()).collect();
+            let smux = extra.iter().any(|(k, v)| {
                 k == "smux" && v.get("enabled").and_then(|x| x.as_bool()) == Some(true)
             });
             let msg = format!(
@@ -2825,7 +2843,16 @@ impl<'a> Renderer<'a> {
                     }
                 }
                 _ => {
-                    let Ok(r) = crate::input::clash::parse_rule(&format!("{e},X")) else {
+                    // classical lines have no target: put a dummy one before the flags
+                    let mut body: &str = e;
+                    let mut flags = String::new();
+                    for f in [",no-resolve", ",src"] {
+                        if let Some(b) = body.strip_suffix(f) {
+                            body = b;
+                            flags.insert_str(0, f);
+                        }
+                    }
+                    let Ok(r) = crate::input::clash::parse_rule(&format!("{body},X{flags}")) else {
                         dropped += 1;
                         continue;
                     };
@@ -3196,6 +3223,8 @@ impl<'a> Renderer<'a> {
             Matcher::ProcessPath(pth) => {
                 if surge && pth.starts_with('/') {
                     one("PROCESS-NAME", pth)
+                } else if !surge {
+                    Err("Surfboard matches Android package names, not process paths".into())
                 } else {
                     Err(format!(
                         "{client} matches process paths only as absolute macOS paths"
