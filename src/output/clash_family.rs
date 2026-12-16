@@ -1564,6 +1564,15 @@ fn adapt_group(
             }
             g.exclude_filter = None;
             g.exclude_type = None;
+            let expanded = all_nodes || all_prov || !excl.is_empty() || !excl_types.is_empty();
+            if expanded && g.members.is_empty() && g.use_providers.is_empty() {
+                d.warn(
+                    Kind::Approximated,
+                    &loc,
+                    Some("include-all"),
+                    "include-all/filter matched no nodes at conversion time and there are no providers; DIRECT added so the group still loads. Check the filter, or add nodes or a proxy provider",
+                );
+            }
             if g.use_providers.is_empty() {
                 g.filter = None;
             }
@@ -1642,9 +1651,7 @@ fn rules(cfg: &mut Config, f: Flavor, d: &mut Diagnostics) {
     let mut out = Vec::new();
     for (i, r) in std::mem::take(&mut cfg.rules).into_iter().enumerate() {
         let loc = rule_loc(i, &r.raw);
-        let target = if matches!(r.matcher, Matcher::SubRule(..)) {
-            r.target.clone()
-        } else if policies.contains(&r.target) {
+        let target = if matches!(r.matcher, Matcher::SubRule(..)) || policies.contains(&r.target) {
             r.target.clone()
         } else {
             match builtin(&r.target, f) {
