@@ -7,6 +7,7 @@
 pub mod mihomo;
 pub mod rulesets;
 pub mod singbox;
+pub mod surge;
 
 use crate::ConvertOptions;
 use crate::diag::{Diagnostics, Kind};
@@ -51,9 +52,43 @@ impl Target for SingBox {
     }
 }
 
+/// Surge (iOS and macOS) profile.
+pub struct Surge;
+/// Surfboard (Android) profile, a subset of the Surge format.
+pub struct Surfboard;
+
+impl Target for Surge {
+    fn id(&self) -> &'static str {
+        "surge"
+    }
+    fn extension(&self) -> &'static str {
+        "conf"
+    }
+    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+        surge::render(cfg, opts, d, surge::Flavor::Surge)
+    }
+}
+
+impl Target for Surfboard {
+    fn id(&self) -> &'static str {
+        "surfboard"
+    }
+    fn extension(&self) -> &'static str {
+        "conf"
+    }
+    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+        surge::render(cfg, opts, d, surge::Flavor::Surfboard)
+    }
+}
+
 /// All built-in targets.
 pub fn targets() -> Vec<Box<dyn Target>> {
-    vec![Box::new(Mihomo), Box::new(SingBox)]
+    vec![
+        Box::new(Mihomo),
+        Box::new(SingBox),
+        Box::new(Surge),
+        Box::new(Surfboard),
+    ]
 }
 
 /// Looks a target up by id (accepts common aliases).
@@ -61,6 +96,8 @@ pub fn target_by_id(id: &str) -> Option<Box<dyn Target>> {
     match id.to_ascii_lowercase().as_str() {
         "mihomo" | "clash" | "clash-meta" | "clashmeta" | "meta" => Some(Box::new(Mihomo)),
         "sing-box" | "singbox" | "sb" => Some(Box::new(SingBox)),
+        "surge" | "surge5" | "surge-mac" => Some(Box::new(Surge)),
+        "surfboard" => Some(Box::new(Surfboard)),
         _ => None,
     }
 }
