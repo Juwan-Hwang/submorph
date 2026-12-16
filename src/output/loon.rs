@@ -105,7 +105,7 @@ const VMESS_CIPHERS: &[&str] = &[
 ];
 
 /// Private ranges used to express mihomo's `GEOIP,LAN`.
-const LAN_CIDRS: &[&str] = &[
+pub(crate) const LAN_CIDRS: &[&str] = &[
     "0.0.0.0/8",
     "10.0.0.0/8",
     "100.64.0.0/10",
@@ -134,7 +134,9 @@ pub fn render(cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> Strin
 /// quote cannot be written at all.
 fn qv(v: &str) -> Result<String, String> {
     if v.contains('"') {
-        return Err(format!("value {v:?} contains a double quote, which Loon cannot express"));
+        return Err(format!(
+            "value {v:?} contains a double quote, which Loon cannot express"
+        ));
     }
     if v.contains(',') || v.trim() != v || v.is_empty() {
         Ok(format!("\"{v}\""))
@@ -146,7 +148,7 @@ fn qv(v: &str) -> Result<String, String> {
 /// A value always written in double quotes (passwords, UUIDs, keys, paths).
 fn qq(v: &str) -> Result<String, String> {
     if v.contains('"') {
-        return Err(format!("value contains a double quote, which Loon cannot express"));
+        return Err("value contains a double quote, which Loon cannot express".to_string());
     }
     Ok(format!("\"{v}\""))
 }
@@ -346,7 +348,11 @@ fn meta_classical(url: &str) -> Option<(String, &'static str, String)> {
     if dir.ends_with("/classical") {
         return Some((format!("{dir}/{stem}.list"), kind, stem.to_string()));
     }
-    Some((format!("{dir}/classical/{stem}.list"), kind, stem.to_string()))
+    Some((
+        format!("{dir}/classical/{stem}.list"),
+        kind,
+        stem.to_string(),
+    ))
 }
 
 /// blackmatrix7/ios_rule_script publishes the same list for Clash and Loon.
@@ -365,10 +371,7 @@ fn blackmatrix_loon(url: &str) -> Option<String> {
     if !ok || name.contains('/') {
         return None;
     }
-    Some(format!(
-        "{}/rule/Loon/{name}/{name}.list",
-        &url[..i]
-    ))
+    Some(format!("{}/rule/Loon/{name}/{name}.list", &url[..i]))
 }
 
 /// The format of a provider, from its declaration or its URL.
@@ -531,9 +534,7 @@ impl<'a> Renderer<'a> {
         let base = sanitize(orig);
         let mut name = base.clone();
         let mut i = 2;
-        while self.used.contains(&name)
-            || BUILTIN.iter().any(|b| b.eq_ignore_ascii_case(&name))
-        {
+        while self.used.contains(&name) || BUILTIN.iter().any(|b| b.eq_ignore_ascii_case(&name)) {
             name = format!("{base} {i}");
             i += 1;
         }
@@ -707,7 +708,12 @@ impl<'a> Renderer<'a> {
                 match dns_server(s) {
                     Ok((srv, note)) => {
                         if let Some(n) = note {
-                            self.d.info(Kind::FieldDropped, "dns", Some(field), format!("{s}: {n}"));
+                            self.d.info(
+                                Kind::FieldDropped,
+                                "dns",
+                                Some(field),
+                                format!("{s}: {n}"),
+                            );
                         }
                         let (v, t) = match srv {
                             DnsServer::Plain(t) => (&mut plain, t),
@@ -970,7 +976,10 @@ impl<'a> Renderer<'a> {
             } else {
                 format!(
                     "\"{}\"",
-                    vals.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(",")
+                    vals.iter()
+                        .map(|s| s.as_str())
+                        .collect::<Vec<_>>()
+                        .join(",")
                 )
             };
             for p in domain_patterns(k) {
@@ -1044,8 +1053,10 @@ impl<'a> Renderer<'a> {
             }
             let via = self.names[det].clone();
             let udp = p.udp == Some(true) && self.nodes[det].udp == Some(true);
-            self.chains
-                .push(format!("{me} = {via},{inner}{}", if udp { ",udp=true" } else { "" }));
+            self.chains.push(format!(
+                "{me} = {via},{inner}{}",
+                if udp { ",udp=true" } else { "" }
+            ));
             self.d.info(
                 Kind::Approximated,
                 &loc,
@@ -1070,7 +1081,9 @@ impl<'a> Renderer<'a> {
                 ..
             } => {
                 if !SS_CIPHERS.contains(&cipher.to_ascii_lowercase().as_str()) {
-                    return Err(format!("Shadowsocks cipher {cipher:?} is not supported by Loon"));
+                    return Err(format!(
+                        "Shadowsocks cipher {cipher:?} is not supported by Loon"
+                    ));
                 }
                 parts.extend([
                     "Shadowsocks".into(),
@@ -1084,7 +1097,9 @@ impl<'a> Renderer<'a> {
                     Some(SsPlugin::Obfs { mode, host }) => {
                         let mode = mode.to_ascii_lowercase();
                         if mode != "http" && mode != "tls" {
-                            return Err(format!("simple-obfs mode {mode:?} is not supported by Loon"));
+                            return Err(format!(
+                                "simple-obfs mode {mode:?} is not supported by Loon"
+                            ));
                         }
                         parts.push(format!("obfs-name={mode}"));
                         if let Some(h) = host {
@@ -1097,7 +1112,9 @@ impl<'a> Renderer<'a> {
                         version,
                     }) => {
                         if *version != 2 && *version != 3 {
-                            return Err(format!("ShadowTLS v{version} is not supported by Loon (v2 and v3 are)"));
+                            return Err(format!(
+                                "ShadowTLS v{version} is not supported by Loon (v2 and v3 are)"
+                            ));
                         }
                         if let Some(pw) = password {
                             parts.push(format!("shadow-tls-password={}", qv(pw)?));
@@ -1109,7 +1126,9 @@ impl<'a> Renderer<'a> {
                         return Err("Loon does not support the v2ray-plugin for Shadowsocks".into());
                     }
                     Some(SsPlugin::Other { name, .. }) => {
-                        return Err(format!("Loon does not support the Shadowsocks plugin {name:?}"));
+                        return Err(format!(
+                            "Loon does not support the Shadowsocks plugin {name:?}"
+                        ));
                     }
                 }
                 if *udp_over_tcp == Some(true) {
@@ -1125,13 +1144,19 @@ impl<'a> Renderer<'a> {
                 protocol_param,
             } => {
                 if !SSR_CIPHERS.contains(&cipher.as_str()) {
-                    return Err(format!("ShadowsocksR cipher {cipher:?} is not supported by Loon"));
+                    return Err(format!(
+                        "ShadowsocksR cipher {cipher:?} is not supported by Loon"
+                    ));
                 }
                 if !SSR_PROTOCOLS.contains(&protocol.as_str()) {
-                    return Err(format!("ShadowsocksR protocol {protocol:?} is not supported by Loon"));
+                    return Err(format!(
+                        "ShadowsocksR protocol {protocol:?} is not supported by Loon"
+                    ));
                 }
                 if !SSR_OBFS.contains(&obfs.as_str()) {
-                    return Err(format!("ShadowsocksR obfs {obfs:?} is not supported by Loon"));
+                    return Err(format!(
+                        "ShadowsocksR obfs {obfs:?} is not supported by Loon"
+                    ));
                 }
                 parts.extend([
                     "ShadowsocksR".into(),
@@ -1142,12 +1167,20 @@ impl<'a> Renderer<'a> {
                     format!("protocol={protocol}"),
                     format!(
                         "protocol-param={}",
-                        protocol_param.as_deref().map(qv).transpose()?.unwrap_or_default()
+                        protocol_param
+                            .as_deref()
+                            .map(qv)
+                            .transpose()?
+                            .unwrap_or_default()
                     ),
                     format!("obfs={obfs}"),
                     format!(
                         "obfs-param={}",
-                        obfs_param.as_deref().map(qv).transpose()?.unwrap_or_default()
+                        obfs_param
+                            .as_deref()
+                            .map(qv)
+                            .transpose()?
+                            .unwrap_or_default()
                     ),
                 ]);
             }
@@ -1161,15 +1194,11 @@ impl<'a> Renderer<'a> {
             } => {
                 let sec = security.to_ascii_lowercase();
                 if !VMESS_CIPHERS.contains(&sec.as_str()) {
-                    return Err(format!("VMess security {security:?} is not supported by Loon (none, auto, aes-128-cfb, aes-128-gcm, chacha20-ietf-poly1305)"));
+                    return Err(format!(
+                        "VMess security {security:?} is not supported by Loon (none, auto, aes-128-cfb, aes-128-gcm, chacha20-ietf-poly1305)"
+                    ));
                 }
-                parts.extend([
-                    "VMess".into(),
-                    host,
-                    p.port.to_string(),
-                    sec,
-                    qq(uuid)?,
-                ]);
+                parts.extend(["VMess".into(), host, p.port.to_string(), sec, qq(uuid)?]);
                 self.transport(p, &mut parts, false)?;
                 transport_ok = true;
                 parts.push(format!("alterId={alter_id}"));
@@ -1186,7 +1215,12 @@ impl<'a> Renderer<'a> {
                     dropped.push("packet-encoding");
                 }
                 for f in dropped {
-                    self.d.info(Kind::FieldDropped, &loc, Some(f), "not configurable in Loon");
+                    self.d.info(
+                        Kind::FieldDropped,
+                        &loc,
+                        Some(f),
+                        "not configurable in Loon",
+                    );
                 }
             }
             Protocol::Vless {
@@ -1198,14 +1232,19 @@ impl<'a> Renderer<'a> {
                 parts.extend(["VLESS".into(), host, p.port.to_string(), qq(uuid)?]);
                 self.transport(p, &mut parts, false)?;
                 transport_ok = true;
-                let enc = match encryption.as_deref().filter(|e| !e.is_empty() && *e != "none") {
+                let enc = match encryption
+                    .as_deref()
+                    .filter(|e| !e.is_empty() && *e != "none")
+                {
                     Some(e) => Some(vless_encryption(e)?),
                     None => None,
                 };
                 if let Some(f) = flow.as_deref().filter(|f| !f.is_empty()) {
                     let f = f.trim_end_matches("-udp443");
                     if f != "xtls-rprx-vision" {
-                        return Err(format!("VLESS flow {f:?} is not supported by Loon (xtls-rprx-vision only)"));
+                        return Err(format!(
+                            "VLESS flow {f:?} is not supported by Loon (xtls-rprx-vision only)"
+                        ));
                     }
                     // mihomo's vision lets UDP/443 through, like Loon's -udp443 variant;
                     // that variant only differs when VLESS Encryption is on
@@ -1221,7 +1260,12 @@ impl<'a> Renderer<'a> {
                 self.over_tls(p, &mut parts);
                 tls_used = true;
                 if packet_encoding.is_some() {
-                    self.d.info(Kind::FieldDropped, &loc, Some("packet-encoding"), "not configurable in Loon");
+                    self.d.info(
+                        Kind::FieldDropped,
+                        &loc,
+                        Some("packet-encoding"),
+                        "not configurable in Loon",
+                    );
                 }
             }
             Protocol::Trojan { password } => {
@@ -1230,10 +1274,15 @@ impl<'a> Renderer<'a> {
                 transport_ok = true;
                 let tls_on = p.tls.as_ref().is_none_or(|t| t.enabled);
                 if !tls_on {
-                    if matches!(p.transport, Some(Transport::Grpc { .. }) | Some(Transport::Xhttp { .. })) {
+                    if matches!(
+                        p.transport,
+                        Some(Transport::Grpc { .. }) | Some(Transport::Xhttp { .. })
+                    ) {
                         parts.push("over-tls=false".into());
                     } else {
-                        return Err("Trojan without TLS is only possible over gRPC or XHTTP in Loon".into());
+                        return Err(
+                            "Trojan without TLS is only possible over gRPC or XHTTP in Loon".into(),
+                        );
                     }
                 }
                 self.tls(p, &mut parts)?;
@@ -1265,7 +1314,9 @@ impl<'a> Renderer<'a> {
                             qq(obfs_password.as_deref().unwrap_or(""))?
                         ));
                     }
-                    Some(o) => return Err(format!("Hysteria2 obfs {o:?} is not supported by Loon")),
+                    Some(o) => {
+                        return Err(format!("Hysteria2 obfs {o:?} is not supported by Loon"));
+                    }
                 }
                 if let Some(pr) = ports {
                     parts.push(format!("server-ports={}", qq(&pr.replace(' ', ""))?));
@@ -1309,10 +1360,16 @@ impl<'a> Renderer<'a> {
             Protocol::WireGuard(wg) => {
                 parts.push("WireGuard".into());
                 if let Some(ip) = &wg.ip {
-                    parts.push(format!("interface-ip={}", ip.split('/').next().unwrap_or(ip)));
+                    parts.push(format!(
+                        "interface-ip={}",
+                        ip.split('/').next().unwrap_or(ip)
+                    ));
                 }
                 if let Some(ip) = &wg.ipv6 {
-                    parts.push(format!("interface-ipv6={}", ip.split('/').next().unwrap_or(ip)));
+                    parts.push(format!(
+                        "interface-ipv6={}",
+                        ip.split('/').next().unwrap_or(ip)
+                    ));
                 }
                 if wg.ip.is_none() && wg.ipv6.is_none() {
                     return Err("WireGuard needs an interface address (`ip`/`ipv6`)".into());
@@ -1345,8 +1402,20 @@ impl<'a> Renderer<'a> {
                             .unwrap_or_default();
                         let reserved: Option<Vec<u8>> = crate::value::get(m, "reserved")
                             .and_then(Value::as_seq)
-                            .map(|s| s.iter().filter_map(|x| x.as_u64().map(|n| n as u8)).collect());
-                        wg_peer(&server, port, &pk, get("pre-shared-key").as_deref(), &ips, reserved.as_deref()).ok()
+                            .map(|s| {
+                                s.iter()
+                                    .filter_map(|x| x.as_u64().map(|n| n as u8))
+                                    .collect()
+                            });
+                        wg_peer(
+                            &server,
+                            port,
+                            &pk,
+                            get("pre-shared-key").as_deref(),
+                            &ips,
+                            reserved.as_deref(),
+                        )
+                        .ok()
                     });
                     match peer {
                         Some(pe) => peers.push(pe),
@@ -1354,7 +1423,10 @@ impl<'a> Renderer<'a> {
                             Kind::FieldDropped,
                             &loc,
                             Some("peers"),
-                            format!("peer #{} dropped: it needs server, port and public-key", i + 2),
+                            format!(
+                                "peer #{} dropped: it needs server, port and public-key",
+                                i + 2
+                            ),
                         ),
                     }
                 }
@@ -1366,7 +1438,11 @@ impl<'a> Renderer<'a> {
                 headers,
             } => {
                 let https = p.tls.as_ref().is_some_and(|t| t.enabled);
-                parts.extend([if https { "https" } else { "http" }.into(), host, p.port.to_string()]);
+                parts.extend([
+                    if https { "https" } else { "http" }.into(),
+                    host,
+                    p.port.to_string(),
+                ]);
                 userpass(&mut parts, user, password)?;
                 if https {
                     self.tls(p, &mut parts)?;
@@ -1398,7 +1474,9 @@ impl<'a> Renderer<'a> {
             } => {
                 let v = version.unwrap_or(1);
                 if v != 4 && v != 5 {
-                    return Err(format!("Snell v{v} is not supported by Loon (v4 and v5 are)"));
+                    return Err(format!(
+                        "Snell v{v} is not supported by Loon (v4 and v5 are)"
+                    ));
                 }
                 parts.extend([
                     "Snell".into(),
@@ -1415,7 +1493,11 @@ impl<'a> Renderer<'a> {
                             parts.push(format!("obfs-host={}", qv(h)?));
                         }
                     }
-                    Some(o) => return Err(format!("Snell obfs {o:?} is not supported by Loon (none or http)")),
+                    Some(o) => {
+                        return Err(format!(
+                            "Snell obfs {o:?} is not supported by Loon (none or http)"
+                        ));
+                    }
                 }
             }
             Protocol::Mieru {
@@ -1425,7 +1507,10 @@ impl<'a> Renderer<'a> {
                 port_range,
                 multiplexing,
             } => {
-                if transport.as_deref().is_some_and(|t| !t.eq_ignore_ascii_case("tcp")) {
+                if transport
+                    .as_deref()
+                    .is_some_and(|t| !t.eq_ignore_ascii_case("tcp"))
+                {
                     return Err("Loon supports Mieru over TCP only".into());
                 }
                 parts.extend([
@@ -1444,7 +1529,12 @@ impl<'a> Renderer<'a> {
                     );
                 }
                 if multiplexing.is_some() {
-                    self.d.info(Kind::FieldDropped, &loc, Some("multiplexing"), "not configurable in Loon");
+                    self.d.info(
+                        Kind::FieldDropped,
+                        &loc,
+                        Some("multiplexing"),
+                        "not configurable in Loon",
+                    );
                 }
             }
             Protocol::Tuic { .. } => return Err("Loon does not support TUIC".into()),
@@ -1612,7 +1702,10 @@ impl<'a> Renderer<'a> {
                 _ => return Err("Reality is not supported for this protocol in Loon".into()),
             }
         }
-        if t.ech.as_ref().is_some_and(|e| e.enable || e.config.is_some()) {
+        if t.ech
+            .as_ref()
+            .is_some_and(|e| e.enable || e.config.is_some())
+        {
             self.d.warn(
                 Kind::FieldDropped,
                 &loc,
@@ -1632,7 +1725,12 @@ impl<'a> Renderer<'a> {
     }
 
     /// `transport=` and its options for VMess, VLESS and Trojan.
-    fn transport(&mut self, p: &Proxy, parts: &mut Vec<String>, trojan: bool) -> Result<(), String> {
+    fn transport(
+        &mut self,
+        p: &Proxy,
+        parts: &mut Vec<String>,
+        trojan: bool,
+    ) -> Result<(), String> {
         let loc = proxy_loc(&p.name);
         match &p.transport {
             None => parts.push("transport=tcp".into()),
@@ -1644,7 +1742,10 @@ impl<'a> Renderer<'a> {
                 early_data_header,
             }) => {
                 parts.push("transport=ws".into());
-                parts.push(format!("path={}", qv(if path.is_empty() { "/" } else { path })?));
+                parts.push(format!(
+                    "path={}",
+                    qv(if path.is_empty() { "/" } else { path })?
+                ));
                 let host = host.clone().or_else(|| {
                     headers
                         .iter()
@@ -1681,7 +1782,10 @@ impl<'a> Renderer<'a> {
                     return Err("Loon reads Trojan `transport=http` as WebSocket; HTTP header obfuscation is not supported for Trojan".into());
                 }
                 parts.push("transport=http".into());
-                parts.push(format!("path={}", qv(paths.first().map(String::as_str).unwrap_or("/"))?));
+                parts.push(format!(
+                    "path={}",
+                    qv(paths.first().map(String::as_str).unwrap_or("/"))?
+                ));
                 let host = hosts.first().cloned().or_else(|| {
                     headers
                         .iter()
@@ -1692,7 +1796,13 @@ impl<'a> Renderer<'a> {
                     parts.push(format!("host={}", qv(&h)?));
                 }
                 let extra_headers = headers.iter().any(|(k, _)| !k.eq_ignore_ascii_case("host"));
-                if paths.len() > 1 || hosts.len() > 1 || extra_headers || method.as_deref().is_some_and(|m| !m.eq_ignore_ascii_case("GET")) {
+                if paths.len() > 1
+                    || hosts.len() > 1
+                    || extra_headers
+                    || method
+                        .as_deref()
+                        .is_some_and(|m| !m.eq_ignore_ascii_case("GET"))
+                {
                     self.d.warn(
                         Kind::FieldDropped,
                         &loc,
@@ -1714,13 +1824,19 @@ impl<'a> Renderer<'a> {
                 raw,
             }) => {
                 parts.push("transport=xhttp".into());
-                parts.push(format!("path={}", qq(if path.is_empty() { "/" } else { path })?));
+                parts.push(format!(
+                    "path={}",
+                    qq(if path.is_empty() { "/" } else { path })?
+                ));
                 if let Some(h) = host {
                     parts.push(format!("host={}", qq(h)?));
                 }
                 if let Some(m) = mode {
                     let m = m.to_ascii_lowercase();
-                    if !matches!(m.as_str(), "auto" | "packet-up" | "stream-up" | "stream-one") {
+                    if !matches!(
+                        m.as_str(),
+                        "auto" | "packet-up" | "stream-up" | "stream-one"
+                    ) {
                         return Err(format!("XHTTP mode {m:?} is not supported by Loon"));
                     }
                     parts.push(format!("xhttp-mode={m}"));
@@ -1753,7 +1869,8 @@ impl<'a> Renderer<'a> {
             let loc = format!("proxy-provider {name:?}");
             let kind = v.get("type").and_then(Value::as_string).unwrap_or_default();
             let url = v.get("url").and_then(Value::as_string);
-            let Some(url) = url.filter(|u| u.starts_with("http") && kind != "inline" && kind != "file")
+            let Some(url) =
+                url.filter(|u| u.starts_with("http") && kind != "inline" && kind != "file")
             else {
                 self.d.error(
                     Kind::Unsupported,
@@ -1764,7 +1881,12 @@ impl<'a> Renderer<'a> {
                 continue;
             };
             let Ok(u) = qv(&url) else {
-                self.d.error(Kind::Unsupported, &loc, Some("url"), "dropped: the URL contains a double quote");
+                self.d.error(
+                    Kind::Unsupported,
+                    &loc,
+                    Some("url"),
+                    "dropped: the URL contains a double quote",
+                );
                 continue;
             };
             let n = self.claim(name, &loc);
@@ -1872,30 +1994,35 @@ impl<'a> Renderer<'a> {
                 }
             }
         }
-        let compile = |pat: &Option<String>, field: &str, d: &mut Diagnostics| -> Vec<regex::Regex> {
-            let Some(pat) = pat else { return Vec::new() };
-            pat.split('`')
-                .filter(|s| !s.is_empty())
-                .filter_map(|s| match regex::Regex::new(s) {
-                    Ok(r) => Some(r),
-                    Err(e) => {
-                        d.warn(
-                            Kind::FieldDropped,
-                            group_loc(&g.name),
-                            Some(field),
-                            format!("regex not understood ({e}); ignored"),
-                        );
-                        None
-                    }
-                })
-                .collect()
-        };
+        let compile =
+            |pat: &Option<String>, field: &str, d: &mut Diagnostics| -> Vec<regex::Regex> {
+                let Some(pat) = pat else { return Vec::new() };
+                pat.split('`')
+                    .filter(|s| !s.is_empty())
+                    .filter_map(|s| match regex::Regex::new(s) {
+                        Ok(r) => Some(r),
+                        Err(e) => {
+                            d.warn(
+                                Kind::FieldDropped,
+                                group_loc(&g.name),
+                                Some(field),
+                                format!("regex not understood ({e}); ignored"),
+                            );
+                            None
+                        }
+                    })
+                    .collect()
+            };
         let filt = compile(&g.filter, "filter", self.d);
         let excl = compile(&g.exclude_filter, "exclude-filter", self.d);
         let excl_types: Vec<String> = g
             .exclude_type
             .as_deref()
-            .map(|t| t.split('|').map(|x| x.trim().to_ascii_lowercase()).collect())
+            .map(|t| {
+                t.split('|')
+                    .map(|x| x.trim().to_ascii_lowercase())
+                    .collect()
+            })
             .unwrap_or_default();
         members.retain(|m| {
             let Some(p) = cfg.proxies.iter().find(|p| &p.name == m) else {
@@ -2023,7 +2150,12 @@ impl<'a> Renderer<'a> {
         if let Some(icon) = &g.icon {
             match qv(icon) {
                 Ok(v) => params.push(format!("img-url={v}")),
-                Err(_) => self.d.info(Kind::FieldDropped, &loc, Some("icon"), "contains a quote; not written"),
+                Err(_) => self.d.info(
+                    Kind::FieldDropped,
+                    &loc,
+                    Some("icon"),
+                    "contains a quote; not written",
+                ),
             }
         }
         let mut dropped = Vec::new();
@@ -2057,7 +2189,9 @@ impl<'a> Renderer<'a> {
         if let Some(u) = &g.url {
             match qv(u) {
                 Ok(v) => params.push(format!("url={v}")),
-                Err(e) => self.d.warn(Kind::FieldDropped, group_loc(&g.name), Some("url"), e),
+                Err(e) => self
+                    .d
+                    .warn(Kind::FieldDropped, group_loc(&g.name), Some("url"), e),
             }
         }
         if let Some(i) = g.interval {
@@ -2094,7 +2228,10 @@ impl<'a> Renderer<'a> {
                         Kind::Unsupported,
                         &loc,
                         None,
-                        format!("target {:?} does not exist or was dropped; FINAL,DIRECT used", r.target),
+                        format!(
+                            "target {:?} does not exist or was dropped; FINAL,DIRECT used",
+                            r.target
+                        ),
                     ),
                 }
                 if i + 1 < rules.len() {
@@ -2102,7 +2239,10 @@ impl<'a> Renderer<'a> {
                         Kind::FieldDropped,
                         &loc,
                         None,
-                        format!("{} rule(s) after MATCH were never reachable and were not written", rules.len() - i - 1),
+                        format!(
+                            "{} rule(s) after MATCH were never reachable and were not written",
+                            rules.len() - i - 1
+                        ),
                     );
                 }
                 break;
@@ -2224,12 +2364,18 @@ impl<'a> Renderer<'a> {
                             None,
                             format!("rule set {name:?} is the public {cc} country list; written as GEOIP,{cc} (Loon's own GeoIP database)"),
                         );
-                        let line = format!("GEOIP,{cc},{policy}{}", if nr { ",no-resolve" } else { "" });
+                        let line =
+                            format!("GEOIP,{cc},{policy}{}", if nr { ",no-resolve" } else { "" });
                         self.push_rule(i, line);
                     }
                     Ok(SetPlan::Remote(url, note)) => {
                         if let Some(n) = note {
-                            self.d.info(Kind::Approximated, format!("rule-provider {name:?}"), Some("url"), n);
+                            self.d.info(
+                                Kind::Approximated,
+                                format!("rule-provider {name:?}"),
+                                Some("url"),
+                                n,
+                            );
                         }
                         self.push_remote(i, loc, url, policy, name, used_remote);
                     }
@@ -2271,12 +2417,10 @@ impl<'a> Renderer<'a> {
                     }
                     self.push_rule(i, line);
                 }
-                Err(why) => self.d.error(
-                    Kind::Unsupported,
-                    loc,
-                    None,
-                    format!("rule dropped: {why}"),
-                ),
+                Err(why) => {
+                    self.d
+                        .error(Kind::Unsupported, loc, None, format!("rule dropped: {why}"))
+                }
             },
         }
     }
@@ -2350,7 +2494,10 @@ impl<'a> Renderer<'a> {
             Kind::Approximated,
             loc,
             None,
-            format!("rule set {:?} inlined as {n} local rule(s), keeping its position", p.name),
+            format!(
+                "rule set {:?} inlined as {n} local rule(s), keeping its position",
+                p.name
+            ),
         );
         if !bad.is_empty() {
             let shown: Vec<&str> = bad.iter().take(5).map(String::as_str).collect();
@@ -2394,8 +2541,12 @@ impl<'a> Renderer<'a> {
                 );
                 leaf("DOMAIN-WILDCARD", v)
             }
-            Matcher::DomainRegex(_) => Err("Loon has no DOMAIN-REGEX (URL-REGEX only sees HTTP URLs)".into()),
-            Matcher::Geoip(c) if c.eq_ignore_ascii_case("lan") || c.eq_ignore_ascii_case("private") => {
+            Matcher::DomainRegex(_) => {
+                Err("Loon has no DOMAIN-REGEX (URL-REGEX only sees HTTP URLs)".into())
+            }
+            Matcher::Geoip(c)
+                if c.eq_ignore_ascii_case("lan") || c.eq_ignore_ascii_case("private") =>
+            {
                 self.d.info(
                     Kind::Approximated,
                     loc,
@@ -2405,7 +2556,11 @@ impl<'a> Renderer<'a> {
                 let subs: Vec<String> = LAN_CIDRS
                     .iter()
                     .map(|c| {
-                        let t = if c.contains(':') { "IP-CIDR6" } else { "IP-CIDR" };
+                        let t = if c.contains(':') {
+                            "IP-CIDR6"
+                        } else {
+                            "IP-CIDR"
+                        };
                         if nr {
                             format!("({t},{c},no-resolve)")
                         } else {
@@ -2457,7 +2612,11 @@ impl<'a> Renderer<'a> {
                 })
             }
             Matcher::And(v) | Matcher::Or(v) => {
-                let op = if matches!(m, Matcher::And(_)) { "AND" } else { "OR" };
+                let op = if matches!(m, Matcher::And(_)) {
+                    "AND"
+                } else {
+                    "OR"
+                };
                 let mut subs = Vec::new();
                 for s in v {
                     subs.push(self.sub(s, nr, loc)?);
@@ -2482,7 +2641,9 @@ impl<'a> Renderer<'a> {
                     .copied()
                     .ok_or_else(|| format!("rule-provider {name:?} does not exist"))?;
                 if p.payload.is_empty() {
-                    return Err(format!("rule set {name:?} is used inside a logic rule; Loon can only do that when its content is inlined (supply it with --provider)"));
+                    return Err(format!(
+                        "rule set {name:?} is used inside a logic rule; Loon can only do that when its content is inlined (supply it with --provider)"
+                    ));
                 }
                 let mut subs = Vec::new();
                 for line in &p.payload {
@@ -2574,7 +2735,7 @@ impl<'a> Renderer<'a> {
 
     fn finish(self) -> String {
         let mut s = String::new();
-        let mut section = |s: &mut String, name: &str, lines: &[String], always: bool| {
+        let section = |s: &mut String, name: &str, lines: &[String], always: bool| {
             if lines.is_empty() && !always {
                 return;
             }
@@ -2611,7 +2772,11 @@ struct Cond {
     ip_leaf: bool,
 }
 
-fn userpass(parts: &mut Vec<String>, user: &Option<String>, pass: &Option<String>) -> Result<(), String> {
+fn userpass(
+    parts: &mut Vec<String>,
+    user: &Option<String>,
+    pass: &Option<String>,
+) -> Result<(), String> {
     match (user, pass) {
         (None, None) => {}
         (u, p) => {
@@ -2680,11 +2845,15 @@ fn filter_regex(filter: Option<&str>, exclude: Option<&str>) -> Option<String> {
 fn vless_encryption(e: &str) -> Result<Vec<String>, String> {
     let parts: Vec<&str> = e.split('.').collect();
     if parts.len() < 4 || parts[0] != "mlkem768x25519plus" {
-        return Err(format!("VLESS encryption {e:?} is not in a form Loon understands"));
+        return Err(format!(
+            "VLESS encryption {e:?} is not in a form Loon understands"
+        ));
     }
     let mode = parts[1];
     if !matches!(mode, "native" | "xorpub" | "random") {
-        return Err(format!("VLESS encryption mode {mode:?} is not supported by Loon"));
+        return Err(format!(
+            "VLESS encryption mode {mode:?} is not supported by Loon"
+        ));
     }
     let rtt = parts[2];
     if !matches!(rtt, "0rtt" | "1rtt") {
@@ -2692,7 +2861,9 @@ fn vless_encryption(e: &str) -> Result<Vec<String>, String> {
     }
     let is_pad = |s: &str| {
         let v: Vec<&str> = s.split('-').collect();
-        v.len() == 3 && v.iter().all(|x| !x.is_empty() && x.chars().all(|c| c.is_ascii_digit()))
+        v.len() == 3
+            && v.iter()
+                .all(|x| !x.is_empty() && x.chars().all(|c| c.is_ascii_digit()))
     };
     let pads: Vec<&str> = parts[3..].iter().copied().filter(|s| is_pad(s)).collect();
     let keys: Vec<&str> = parts[3..].iter().copied().filter(|s| !is_pad(s)).collect();
@@ -2710,40 +2881,53 @@ fn vless_encryption(e: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// mihomo `xhttp-opts` key, Loon parameter, whether Loon quotes the value.
+pub(crate) const XHTTP_MAIN: &[(&str, &str, bool)] = &[
+    ("no-grpc-header", "xhttp-no-grpc-header", false),
+    ("x-padding-bytes", "xhttp-padding-bytes", false),
+    ("x-padding-obfs-mode", "xhttp-padding-obfs-mode", false),
+    ("x-padding-key", "xhttp-padding-key", true),
+    ("x-padding-header", "xhttp-padding-header", false),
+    ("x-padding-placement", "xhttp-padding-placement", false),
+    ("x-padding-method", "xhttp-padding-method", false),
+    ("uplink-http-method", "xhttp-uplink-method", false),
+    ("session-placement", "xhttp-session-id-placement", false),
+    ("session-key", "xhttp-session-id-key", true),
+    ("session-table", "xhttp-session-id-table", true),
+    ("session-length", "xhttp-session-id-length", false),
+    ("seq-placement", "xhttp-seq-placement", false),
+    ("seq-key", "xhttp-seq-key", true),
+    (
+        "uplink-data-placement",
+        "xhttp-uplink-data-placement",
+        false,
+    ),
+    ("uplink-data-key", "xhttp-uplink-data-key", false),
+    ("uplink-chunk-size", "xhttp-uplink-chunk-size", false),
+    ("sc-max-each-post-bytes", "xhttp-max-post-bytes", false),
+    (
+        "sc-min-posts-interval-ms",
+        "xhttp-min-post-interval-ms",
+        false,
+    ),
+];
+/// mihomo `reuse-settings` key and Loon `xhttp-xmux-` suffix.
+pub(crate) const XHTTP_XMUX: &[(&str, &str)] = &[
+    ("max-concurrency", "max-concurrency"),
+    ("max-connections", "max-connections"),
+    ("c-max-reuse-times", "max-reuse-times"),
+    ("h-max-request-times", "http-max-requests"),
+    ("h-max-reusable-secs", "http-max-reusable-secs"),
+    ("h-keep-alive-period", "http-keepalive-secs"),
+];
+
 /// mihomo `xhttp-opts` (beyond path/host/mode) to Loon `xhttp-*` parameters.
 /// Returns the keys that have no Loon equivalent.
 fn xhttp_opts(raw: &Value, parts: &mut Vec<String>) -> Result<Vec<String>, String> {
-    const MAIN: &[(&str, &str, bool)] = &[
-        ("no-grpc-header", "xhttp-no-grpc-header", false),
-        ("x-padding-bytes", "xhttp-padding-bytes", false),
-        ("x-padding-obfs-mode", "xhttp-padding-obfs-mode", false),
-        ("x-padding-key", "xhttp-padding-key", true),
-        ("x-padding-header", "xhttp-padding-header", false),
-        ("x-padding-placement", "xhttp-padding-placement", false),
-        ("x-padding-method", "xhttp-padding-method", false),
-        ("uplink-http-method", "xhttp-uplink-method", false),
-        ("session-placement", "xhttp-session-id-placement", false),
-        ("session-key", "xhttp-session-id-key", true),
-        ("session-table", "xhttp-session-id-table", true),
-        ("session-length", "xhttp-session-id-length", false),
-        ("seq-placement", "xhttp-seq-placement", false),
-        ("seq-key", "xhttp-seq-key", true),
-        ("uplink-data-placement", "xhttp-uplink-data-placement", false),
-        ("uplink-data-key", "xhttp-uplink-data-key", false),
-        ("uplink-chunk-size", "xhttp-uplink-chunk-size", false),
-        ("sc-max-each-post-bytes", "xhttp-max-post-bytes", false),
-        ("sc-min-posts-interval-ms", "xhttp-min-post-interval-ms", false),
-    ];
-    const XMUX: &[(&str, &str)] = &[
-        ("max-concurrency", "max-concurrency"),
-        ("max-connections", "max-connections"),
-        ("c-max-reuse-times", "max-reuse-times"),
-        ("h-max-request-times", "http-max-requests"),
-        ("h-max-reusable-secs", "http-max-reusable-secs"),
-        ("h-keep-alive-period", "http-keepalive-secs"),
-    ];
     let mut dropped = Vec::new();
-    let Some(m) = raw.as_map() else { return Ok(dropped) };
+    let Some(m) = raw.as_map() else {
+        return Ok(dropped);
+    };
     let val = |v: &Value, quote: bool| -> Result<String, String> {
         let s = v.as_string().ok_or("not a scalar")?;
         if quote { qq(&s) } else { qv(&s) }
@@ -2760,7 +2944,7 @@ fn xhttp_opts(raw: &Value, parts: &mut Vec<String>) -> Result<Vec<String>, Strin
             }
             "reuse-settings" => {
                 for (rk, rv) in v.as_map().cloned().unwrap_or_default() {
-                    match XMUX.iter().find(|(a, _)| *a == rk) {
+                    match XHTTP_XMUX.iter().find(|(a, _)| *a == rk) {
                         Some((_, b)) => parts.push(format!("xhttp-xmux-{b}={}", val(&rv, false)?)),
                         None => dropped.push(format!("reuse-settings.{rk}")),
                     }
@@ -2771,11 +2955,15 @@ fn xhttp_opts(raw: &Value, parts: &mut Vec<String>) -> Result<Vec<String>, Strin
                 for (dk, dv) in &dm {
                     let s = dv.as_string();
                     match dk.as_str() {
-                        "server" => parts.push(format!("xhttp-download-server={}", val(dv, false)?)),
+                        "server" => {
+                            parts.push(format!("xhttp-download-server={}", val(dv, false)?))
+                        }
                         "port" => parts.push(format!("xhttp-download-port={}", val(dv, false)?)),
                         "path" => parts.push(format!("xhttp-download-path={}", val(dv, true)?)),
                         "host" => parts.push(format!("xhttp-download-host={}", val(dv, true)?)),
-                        "servername" => parts.push(format!("xhttp-download-sni={}", val(dv, false)?)),
+                        "servername" => {
+                            parts.push(format!("xhttp-download-sni={}", val(dv, false)?))
+                        }
                         "tls" => parts.push(format!(
                             "xhttp-download-over-tls={}",
                             dv.as_bool().unwrap_or(false)
@@ -2820,17 +3008,22 @@ fn xhttp_opts(raw: &Value, parts: &mut Vec<String>) -> Result<Vec<String>, Strin
                         }
                         "reuse-settings" => {
                             for (rk, rv) in dv.as_map().cloned().unwrap_or_default() {
-                                match XMUX.iter().find(|(a, _)| *a == rk) {
+                                match XHTTP_XMUX.iter().find(|(a, _)| *a == rk) {
                                     Some((_, b)) => parts.push(format!(
                                         "xhttp-download-xmux-{b}={}",
                                         val(&rv, false)?
                                     )),
-                                    None => dropped.push(format!("download-settings.reuse-settings.{rk}")),
+                                    None => dropped
+                                        .push(format!("download-settings.reuse-settings.{rk}")),
                                 }
                             }
                         }
-                        "x-padding-bytes" | "x-padding-obfs-mode" | "x-padding-placement"
-                        | "x-padding-key" | "x-padding-header" | "x-padding-method" => {
+                        "x-padding-bytes"
+                        | "x-padding-obfs-mode"
+                        | "x-padding-placement"
+                        | "x-padding-key"
+                        | "x-padding-header"
+                        | "x-padding-method" => {
                             let suffix = &dk["x-padding-".len()..];
                             let quote = suffix == "key";
                             parts.push(format!(
@@ -2842,15 +3035,14 @@ fn xhttp_opts(raw: &Value, parts: &mut Vec<String>) -> Result<Vec<String>, Strin
                             "xhttp-download-session-id-placement={}",
                             val(dv, false)?
                         )),
-                        "session-key" => parts.push(format!(
-                            "xhttp-download-session-id-key={}",
-                            val(dv, true)?
-                        )),
+                        "session-key" => {
+                            parts.push(format!("xhttp-download-session-id-key={}", val(dv, true)?))
+                        }
                         other => dropped.push(format!("download-settings.{other}")),
                     }
                 }
             }
-            other => match MAIN.iter().find(|(a, _, _)| *a == other) {
+            other => match XHTTP_MAIN.iter().find(|(a, _, _)| *a == other) {
                 Some((_, b, quote)) => parts.push(format!("{b}={}", val(v, *quote)?)),
                 None => dropped.push(other.to_string()),
             },
@@ -2915,7 +3107,9 @@ mod tests {
 
     #[test]
     fn vless_encryption_parts() {
-        let v = vless_encryption("mlkem768x25519plus.native.0rtt.100-111-1111.75-0-111.AAAA-BB_c.DDDD").unwrap();
+        let v =
+            vless_encryption("mlkem768x25519plus.native.0rtt.100-111-1111.75-0-111.AAAA-BB_c.DDDD")
+                .unwrap();
         assert!(v.contains(&"encryption-public-keys=AAAA-BB_c.DDDD".to_string()));
         assert!(v.contains(&"encryption-padding=100-111-1111.75-0-111".to_string()));
         assert!(vless_encryption("bogus").is_err());
@@ -2923,9 +3117,17 @@ mod tests {
 
     #[test]
     fn dns_servers() {
-        assert!(matches!(dns_server("223.5.5.5").unwrap().0, DnsServer::Plain(_)));
-        assert!(matches!(dns_server("https://dns.alidns.com/dns-query#h3=true").unwrap().0, DnsServer::Doh3(s) if s == "h3://dns.alidns.com/dns-query"));
-        assert!(matches!(dns_server("quic://dns.adguard.com").unwrap().0, DnsServer::Doq(_)));
+        assert!(matches!(
+            dns_server("223.5.5.5").unwrap().0,
+            DnsServer::Plain(_)
+        ));
+        assert!(
+            matches!(dns_server("https://dns.alidns.com/dns-query#h3=true").unwrap().0, DnsServer::Doh3(s) if s == "h3://dns.alidns.com/dns-query")
+        );
+        assert!(matches!(
+            dns_server("quic://dns.adguard.com").unwrap().0,
+            DnsServer::Doq(_)
+        ));
         assert!(dns_server("tls://dot.pub").is_err());
         assert!(dns_server("dns.google").is_err());
     }
