@@ -1432,9 +1432,26 @@ impl<'a> Renderer<'a> {
             Matcher::DomainKeyword(p) => one("domain_keyword", p),
             Matcher::DomainRegex(p) => one("domain_regex", p),
             Matcher::DomainWildcard(p) => one("domain_wildcard", p),
-            Matcher::Geosite(p) => Err(format!(
-                "Egern has no GEOSITE rule; use a rule_set with a Surge-format list for {p:?}"
-            )),
+            Matcher::Geosite(p) => match crate::output::rulesets::geosite_blackmatrix7_broad(p) {
+                Some(bm) => {
+                    self.d.warn(
+                        Kind::Approximated,
+                        loc,
+                        None,
+                        format!("Egern has no GEOSITE rule; GEOSITE,{p} uses the blackmatrix7 Surge {bm} list, which is curated separately"),
+                    );
+                    Ok(vec![(
+                        "rule_set".into(),
+                        s(&format!(
+                            "https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Surge/{bm}/{bm}.list"
+                        )),
+                        Vec::new(),
+                    )])
+                }
+                None => Err(format!(
+                    "Egern has no GEOSITE rule; use a rule_set with a Surge-format list for {p:?}"
+                )),
+            },
             Matcher::Geoip(c) if iosutil::is_lan(c) => Ok(iosutil::LAN_CIDRS
                 .iter()
                 .map(|c| {

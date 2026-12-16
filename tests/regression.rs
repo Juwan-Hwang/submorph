@@ -333,3 +333,25 @@ fn reject_variants_survive_every_target() {
     let m = conv(y, "mihomo");
     assert!(!m.output.contains("TINYGIF") && !m.output.contains("NO-DROP"));
 }
+
+#[test]
+fn geosite_maps_to_blackmatrix7_on_ios_targets() {
+    let y = "proxies:\n  - {name: A, type: ss, server: 203.0.113.1, port: 8388, cipher: aes-256-gcm, password: p}\nrules:\n  - GEOSITE,openai,A\n  - GEOSITE,cn,DIRECT\n  - MATCH,A\n";
+    for (t, dir) in [
+        ("quantumultx", "QuantumultX"),
+        ("shadowrocket", "Shadowrocket"),
+        ("egern", "Surge"),
+    ] {
+        let c = conv(y, t);
+        assert!(
+            c.output.contains(&format!("rule/{dir}/OpenAI/OpenAI.list")),
+            "{t}: {}",
+            c.output
+        );
+        assert!(
+            c.output.contains(&format!("rule/{dir}/China/China.list")),
+            "{t}: {}",
+            c.output
+        );
+    }
+}

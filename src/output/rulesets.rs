@@ -79,6 +79,73 @@ pub fn srs_to_mrs(url: &str) -> Option<String> {
     None
 }
 
+/// blackmatrix7/ios_rule_script list name for a v2fly/MetaCubeX geosite
+/// service category. The lists are curated separately, so this is an
+/// approximation of the geosite data.
+pub fn geosite_blackmatrix7(name: &str) -> Option<&'static str> {
+    Some(match name.trim().to_ascii_lowercase().as_str() {
+        "openai" => "OpenAI",
+        "google" => "Google",
+        "youtube" => "YouTube",
+        "telegram" => "Telegram",
+        "netflix" => "Netflix",
+        "github" => "GitHub",
+        "microsoft" => "Microsoft",
+        "apple" => "Apple",
+        "twitter" | "x" => "Twitter",
+        "facebook" => "Facebook",
+        "instagram" => "Instagram",
+        "spotify" => "Spotify",
+        "disney" => "Disney",
+        "bilibili" => "BiliBili",
+        "tiktok" => "TikTok",
+        "amazon" => "Amazon",
+        "cloudflare" => "Cloudflare",
+        "steam" => "Steam",
+        "paypal" => "PayPal",
+        "whatsapp" => "Whatsapp",
+        "discord" => "Discord",
+        "bing" => "Bing",
+        "onedrive" => "OneDrive",
+        "anthropic" | "claude" => "Claude",
+        "google-gemini" | "gemini" => "Gemini",
+        "twitch" => "Twitch",
+        "reddit" => "Reddit",
+        "primevideo" => "PrimeVideo",
+        "hbo" => "HBO",
+        "hulu" => "Hulu",
+        "docker" => "Docker",
+        "notion" => "Notion",
+        "line" => "Line",
+        "pixiv" => "Pixiv",
+        "epicgames" => "Epic",
+        "nintendo" => "Nintendo",
+        "sony" => "Sony",
+        "playstation" => "PlayStation",
+        "xbox" => "Xbox",
+        "tencent" => "Tencent",
+        "alibaba" => "Alibaba",
+        "bytedance" => "ByteDance",
+        "baidu" => "Baidu",
+        "bahamut" => "Bahamut",
+        "dropbox" => "Dropbox",
+        "speedtest" | "ookla-speedtest" => "Speedtest",
+        _ => return None,
+    })
+}
+
+/// Like [`geosite_blackmatrix7`], plus the broad categories blackmatrix7
+/// also publishes (China, Global, Advertising, Lan).
+pub fn geosite_blackmatrix7_broad(name: &str) -> Option<&'static str> {
+    match name.trim().to_ascii_lowercase().as_str() {
+        "cn" | "geolocation-cn" | "china-list" => Some("China"),
+        "geolocation-!cn" => Some("Global"),
+        "category-ads-all" => Some("Advertising"),
+        "private" => Some("Lan"),
+        n => geosite_blackmatrix7(n),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

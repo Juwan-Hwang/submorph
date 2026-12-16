@@ -1253,9 +1253,22 @@ impl<'a> Renderer<'a> {
             Matcher::DomainRegex(_) => Err(
                 "Shadowrocket has no DOMAIN-REGEX rule (use DOMAIN-WILDCARD or URL-REGEX)".into(),
             ),
-            Matcher::Geosite(p) => Err(format!(
-                "Shadowrocket has no GEOSITE rule; use a RULE-SET with a Surge-format list for {p:?}"
-            )),
+            Matcher::Geosite(p) => match crate::output::rulesets::geosite_blackmatrix7_broad(p) {
+                Some(bm) if !nested => {
+                    self.d.warn(
+                        Kind::Approximated,
+                        loc,
+                        None,
+                        format!("Shadowrocket has no GEOSITE rule; GEOSITE,{p} uses the blackmatrix7 {bm} list, which is curated separately"),
+                    );
+                    Ok(vec![format!(
+                        "RULE-SET,https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Shadowrocket/{bm}/{bm}.list"
+                    )])
+                }
+                _ => Err(format!(
+                    "Shadowrocket has no GEOSITE rule; use a RULE-SET with a Surge-format list for {p:?}"
+                )),
+            },
             Matcher::Geoip(c) if iosutil::is_lan(c) => Ok(iosutil::LAN_CIDRS
                 .iter()
                 .map(|c| format!("IP-CIDR,{c}"))

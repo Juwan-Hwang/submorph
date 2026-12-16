@@ -1567,6 +1567,26 @@ fn filters(cfg: &Config, rules: &[Rule], ctx: &mut Ctx) -> (Vec<String>, Vec<Str
             Matcher::Match => {
                 final_line = Some(format!("final, {target}"));
             }
+            Matcher::Geosite(name)
+                if crate::output::rulesets::geosite_blackmatrix7_broad(name).is_some() =>
+            {
+                let bm =
+                    crate::output::rulesets::geosite_blackmatrix7_broad(name).unwrap_or_default();
+                let mut tag = format!("geosite-{}", name.to_ascii_lowercase());
+                while !used_tags.insert(tag.clone()) {
+                    tag.push('_');
+                }
+                ctx.d.warn(
+                    Kind::Approximated,
+                    &loc,
+                    None,
+                    format!("Quantumult X has no geosite database; GEOSITE,{name} uses the blackmatrix7 {bm} list, which is curated separately"),
+                );
+                items.push(Item::Remote(
+                    format!("https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/QuantumultX/{bm}/{bm}.list, tag={tag}, force-policy={target}"),
+                    loc.clone(),
+                ));
+            }
             Matcher::RuleSet(name) => {
                 let Some(p) = providers.get(name.as_str()).copied() else {
                     ctx.d.error(

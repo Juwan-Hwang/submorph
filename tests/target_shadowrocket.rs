@@ -212,7 +212,7 @@ fn full_yaml_sections_and_nodes() {
     assert!(rules.contains(&"GEOIP,CN,DIRECT"));
     assert_eq!(rules.last(), Some(&"FINAL,漏网之鱼"));
     assert_diag(&c, Kind::Unsupported, "no DOMAIN-REGEX");
-    assert_diag(&c, Kind::Unsupported, "no GEOSITE");
+    assert_diag(&c, Kind::Approximated, "blackmatrix7");
     assert_diag(&c, Kind::Unsupported, "PROCESS-NAME");
     assert_diag(&c, Kind::Unsupported, ".mrs");
     assert_diag(&c, Kind::Approximated, "GEOIP,LAN");

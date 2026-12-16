@@ -326,7 +326,7 @@ fn full_yaml_every_protocol_and_transport() {
         assert!(r.contains(&want.to_string()), "missing {want:?} in {r:#?}");
     }
     assert_eq!(r.last().unwrap(), "default||漏网之鱼");
-    assert_diag(&c, Kind::Unsupported, "Egern has no GEOSITE rule");
+    assert_diag(&c, Kind::Approximated, "blackmatrix7");
     assert_diag(
         &c,
         Kind::Unsupported,
@@ -822,7 +822,7 @@ rules:
         "PROCESS-NAME has no Egern equivalent",
     );
     assert_diag(&c, Kind::Unsupported, "AND,((PROCESS-NAME");
-    assert_diag(&c, Kind::Unsupported, "Egern has no GEOSITE rule");
+    assert_diag(&c, Kind::Approximated, "blackmatrix7");
     assert_diag(&c, Kind::Approximated, "SUB-RULE expanded");
     assert_diag(&c, Kind::Invalid, "sub-rule \"missing\"");
     assert_diag(&c, Kind::Approximated, "GEOIP,LAN expanded");
