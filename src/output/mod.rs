@@ -4,10 +4,13 @@
 //! Quantumult X, Shadowrocket, Surfboard, Egern, V2Ray...) means adding one
 //! module that renders a [`Config`] and reports what it cannot express.
 
+pub mod egern;
+pub mod iosutil;
 pub mod links;
 pub mod mihomo;
 pub mod quanx;
 pub mod rulesets;
+pub mod shadowrocket;
 pub mod singbox;
 
 use crate::ConvertOptions;
@@ -97,6 +100,35 @@ impl Target for QuantumultX {
     }
 }
 
+/// Shadowrocket `.conf`.
+pub struct Shadowrocket;
+/// Egern YAML profile.
+pub struct Egern;
+
+impl Target for Shadowrocket {
+    fn id(&self) -> &'static str {
+        "shadowrocket"
+    }
+    fn extension(&self) -> &'static str {
+        "conf"
+    }
+    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+        shadowrocket::render(cfg, opts, d)
+    }
+}
+
+impl Target for Egern {
+    fn id(&self) -> &'static str {
+        "egern"
+    }
+    fn extension(&self) -> &'static str {
+        "yaml"
+    }
+    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+        egern::render(cfg, opts, d)
+    }
+}
+
 /// All built-in targets.
 pub fn targets() -> Vec<Box<dyn Target>> {
     vec![
@@ -105,6 +137,8 @@ pub fn targets() -> Vec<Box<dyn Target>> {
         Box::new(V2ray),
         Box::new(Uri),
         Box::new(QuantumultX),
+        Box::new(Shadowrocket),
+        Box::new(Egern),
     ]
 }
 
@@ -116,6 +150,8 @@ pub fn target_by_id(id: &str) -> Option<Box<dyn Target>> {
         "v2ray" | "v2rayn" | "xray" | "base64" => Some(Box::new(V2ray)),
         "uri" | "links" => Some(Box::new(Uri)),
         "quantumultx" | "quanx" | "qx" => Some(Box::new(QuantumultX)),
+        "shadowrocket" | "sr" => Some(Box::new(Shadowrocket)),
+        "egern" => Some(Box::new(Egern)),
         _ => None,
     }
 }

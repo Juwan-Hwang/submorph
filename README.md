@@ -32,8 +32,10 @@ Output:
   official sample.conf
 - V2Ray / Xray Base64 subscription (`-t v2ray`) and plain share links (`-t uri`)
 
-Surge, Surfboard, Stash, original Clash, Loon, Shadowrocket and Egern targets
-are in progress behind the same `Target` interface.
+- Shadowrocket `.conf` (`-t shadowrocket`, alias `sr`) and Egern profile YAML
+  (`-t egern`)
+
+Surge, Surfboard, Stash, original Clash and Loon targets are in progress behind the same `Target` interface.
 
 ## Usage
 
@@ -47,7 +49,8 @@ cargo build --release
 usage: submorph -t <TARGET> [options] [INPUT]
 
   -t, --target ID          mihomo, sing-box, quantumultx (quanx, qx),
-                           v2ray (base64 links), uri (plain links)
+                           shadowrocket (sr), egern, v2ray (base64 links),
+                           uri (plain links)
   -o, --output FILE        write the config to FILE instead of stdout
       --provider NAME=FILE inline a rule provider's list (repeatable)
       --no-defaults        do not add a group, final rule or port to bare node lists

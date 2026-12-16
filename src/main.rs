@@ -11,7 +11,8 @@ share links or Base64) from INPUT or stdin and writes the converted config to st
 
 options:
   -t, --target ID          mihomo, sing-box, quantumultx (quanx, qx),
-                           v2ray (base64 links), uri (plain links)
+                           shadowrocket (sr), egern, v2ray (base64 links),
+                           uri (plain links)
   -o, --output FILE        write the config to FILE instead of stdout
       --provider NAME=FILE inline a rule provider's list (repeatable)
       --no-defaults        do not add a group, final rule or port to bare node lists
