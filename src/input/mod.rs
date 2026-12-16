@@ -8,6 +8,7 @@
 pub mod clash;
 pub mod links;
 pub mod singbox;
+pub mod surge;
 
 use crate::diag::{Diagnostics, Kind};
 use crate::model::{Config, SourceFormat};

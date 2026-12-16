@@ -1129,17 +1129,17 @@ impl<'a> Renderer<'a> {
             general.push(format!("always-real-ip = {}", real.join(", ")));
         }
         // nameserver-policy -> [Host] server:
+        // servers Surfboard cannot use in [Host], with the patterns they served
+        let mut non_doh: Vec<(String, Vec<String>)> = Vec::new();
         for (pat, servers) in &dns.nameserver_policy {
             let mut vals = Vec::new();
             for s in servers {
                 if let Some((enc, v)) = self.dns_server(s, "nameserver-policy") {
                     if !self.f.is_surge() && enc && !v.starts_with("https://") {
-                        self.d.warn(
-                            Kind::FieldDropped,
-                            "dns",
-                            Some("nameserver-policy"),
-                            format!("{pat}: Surfboard [Host] only takes DoH (https://) servers; {v} dropped"),
-                        );
+                        match non_doh.iter_mut().find(|(x, _)| *x == v) {
+                            Some(e) => e.1.push(pat.clone()),
+                            None => non_doh.push((v, vec![pat.clone()])),
+                        }
                         continue;
                     }
                     vals.push(v);
@@ -1175,6 +1175,25 @@ impl<'a> Renderer<'a> {
                     ),
                 }
             }
+        }
+        for (server, pats) in non_doh {
+            let shown: Vec<&str> = pats.iter().take(3).map(String::as_str).collect();
+            let more = if pats.len() > 3 {
+                format!(" and {} more", pats.len() - 3)
+            } else {
+                String::new()
+            };
+            self.d.warn(
+                Kind::FieldDropped,
+                "dns",
+                Some("nameserver-policy"),
+                format!(
+                    "Surfboard [Host] only takes DoH (https://) servers; {server} was dropped from {} entr{} ({}{more}); those names use the next server listed, or the main DNS servers",
+                    pats.len(),
+                    if pats.len() == 1 { "y" } else { "ies" },
+                    shown.join(", ")
+                ),
+            );
         }
         if dns.use_hosts == Some(false) || dns.use_system_hosts.is_some() || dns.prefer_h3.is_some()
         {
