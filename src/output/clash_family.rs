@@ -145,6 +145,14 @@ fn prepare(cfg: &mut Config, opts: &ConvertOptions, d: &mut Diagnostics, f: Flav
 /// open-source core rejects a config that uses them.
 fn premium_note(cfg: &Config, d: &mut Diagnostics) {
     let mut uses = Vec::new();
+    if cfg
+        .general
+        .mode
+        .as_deref()
+        .is_some_and(|m| m.eq_ignore_ascii_case("script"))
+    {
+        uses.push("mode: script");
+    }
     if !cfg.rule_providers.is_empty() {
         uses.push("rule-providers/RULE-SET");
     }
@@ -2257,10 +2265,19 @@ fn dns(cfg: &mut Config, f: Flavor, d: &mut Diagnostics) {
             }
         }
         Flavor::Clash => {
+            // Both Clash 1.18 and Premium 2023.08.17 reject `redir-host`
+            // ("invalid mode"); only fake-ip remains besides the default.
             if let Some(m) = &dns.enhanced_mode
-                && !lc_in(m, &["fake-ip", "redir-host"])
+                && !m.eq_ignore_ascii_case("fake-ip")
             {
-                if !m.eq_ignore_ascii_case("normal") {
+                if m.eq_ignore_ascii_case("redir-host") {
+                    drop_field(
+                        d,
+                        loc,
+                        "enhanced-mode",
+                        "Clash removed redir-host and refuses to load a config with it; left out, so DNS answers apps with real IPs (normal mode). Set fake-ip if you need it",
+                    );
+                } else if !m.eq_ignore_ascii_case("normal") {
                     drop_field(d, loc, "enhanced-mode", format!("Clash has no {m:?} mode"));
                 }
                 dns.enhanced_mode = None;
