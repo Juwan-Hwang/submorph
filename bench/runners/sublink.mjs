@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const repo = process.env.SUBLINK_REPO;
-const [, , input, target, out] = process.argv;
+const [, , input, target, out, ua = 'bench'] = process.argv; // optional 4th arg: client user agent
 const text = fs.readFileSync(input, 'utf8');
 const { PREDEFINED_RULE_SETS } = await import(path.join(repo, 'src/config/index.js'));
 const rules = PREDEFINED_RULE_SETS.balanced;
@@ -18,7 +18,7 @@ if (target === 'sing-box') {
   result = JSON.stringify(b.config, null, 1);
 } else {
   const { ClashConfigBuilder } = await import(path.join(repo, 'src/builders/ClashConfigBuilder.js'));
-  const b = new ClashConfigBuilder(text, rules, [], undefined, 'zh-CN', 'bench', false, false, undefined, undefined, true);
+  const b = new ClashConfigBuilder(text, rules, [], undefined, 'zh-CN', ua, false, false, undefined, undefined, true);
   const y = await b.build();
   result = typeof y === 'string' ? y : JSON.stringify(b.config);
 }
