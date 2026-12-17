@@ -1,0 +1,52 @@
+# systemd unit for `submorph serve` behind a reverse proxy on the same host.
+# Install:
+#   sudo install -m 0755 target/release/submorph /usr/local/bin/submorph
+#   sudo mkdir -p /usr/share/submorph && sudo cp -r web/dist /usr/share/submorph/web
+#   sudo cp deploy/submorph.service /etc/systemd/system/
+#   sudo systemctl edit submorph   # set SUBMORPH_TOKEN, see below
+#   sudo systemctl enable --now submorph
+[Unit]
+Description=submorph subscription converter (serve)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=submorph
+Environment=SUBMORPH_LISTEN=127.0.0.1:8787
+Environment=SUBMORPH_WEB_ROOT=/usr/share/submorph/web
+# Put the token in an override (systemctl edit submorph):
+#   [Service]
+#   Environment=SUBMORPH_TOKEN=a-long-random-string
+ExecStart=/usr/local/bin/submorph serve --short-links /var/lib/submorph/short-links.jsonl --trust-proxy
+Restart=on-failure
+RestartSec=2
+
+# Hardening: the server only needs to listen, resolve names and dial out.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

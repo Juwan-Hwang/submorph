@@ -1,6 +1,6 @@
 # submorph 网页版（web/）
 
-一个纯静态、可离线的订阅转换页面。转换在浏览器的 Web Worker 中完成，粘贴的内容不会离开页面；需要让客户端「订阅」时，再切换到自己部署的 submorph 服务器（服务器模式）。
+一个纯静态、可离线的订阅转换页面。转换在浏览器的 Web Worker 中由真正的 submorph 引擎（WebAssembly）完成，粘贴的内容不会离开页面。需要让客户端「订阅」并自动更新时，用自己部署的 `submorph serve`（服务器模式）：页面由该服务器提供时会自动连接，部署方法见 [deploy/README.md](../deploy/README.md)。
 
 > 现状：页面运行的是**真正的 submorph 引擎**——Rust 核心编译成 WebAssembly（`crates/submorph-wasm`，前端封装在 `web/src/wasm/engine.ts`），在 Web Worker 中执行。对 `bench/samples/` 下全部 6 个样例 × 12 个目标，网页输出与命令行 `submorph -t <目标>` 的输出**逐字节相同**（`web/tests/wasm.test.ts`，设置 `SUBMORPH_BIN` 时运行；CI 中也运行）。只有当 wasm 模块缺失或加载失败时才退回**模拟引擎**（`web/src/mock/`），此时顶部徽标显示「模拟引擎」并提示加载失败原因。
 
@@ -19,7 +19,7 @@
 **功能**
 
 - **本地转换**：引擎在 Web Worker 中运行（`src/worker.ts`），大订阅也不卡输入；页面顶部明确提示「全部在本地运行」。
-- **输入**：粘贴、拖放文件、打开文件；订阅链接输入框会尝试直接获取，若机场不允许跨域（CORS）或是 http 混合内容，则解释原因并一键跳到服务器模式。
+- **输入**：粘贴、拖放文件、打开文件；订阅链接输入框先尝试浏览器直接获取，若机场不允许跨域（CORS）或是 http 混合内容：已连接服务器时自动改由服务器 `GET /api/fetch` 取回原文（转换仍在本地），否则解释原因并一键跳到服务器模式。
 - **自动识别来源格式**（Clash/mihomo、sing-box、Surge、Quantumult X、Loon、分享链接、base64，多层 base64 自动剥离），以徽标显示。
 - **实时转换**：输入防抖 220 ms 后自动转换，显示耗时（毫秒）；`Ctrl/⌘+Enter` 立即转换。
 - **目标栏**：12 个客户端，每个都显示「保留 / 总数」和保留比例条，选之前就知道哪个客户端会丢节点。
@@ -28,7 +28,7 @@
   - 节点：搜索（`/` 聚焦）、按保留/丢弃和协议筛选，丢弃的节点直接显示原因。
   - 兼容矩阵：全部节点 × 全部 12 个目标，✕ 可悬停/聚焦查看原因，底部为各目标保留数。
   - 诊断：按丢弃 / 改动 / 修复分级筛选，每条都写明位置、字段和原因（对应 Rust 端 `diag::Kind`）。
-  - 分享：填写自己的 submorph 服务器与订阅链接，生成 `/sub?target=&url=` 链接、二维码（自写编码器）和各客户端一键导入按钮。
+  - 分享（服务器模式）：页面启动时请求同源 `/api/health`，若由 `submorph serve` 提供则顶部显示「服务器」徽标、自动填好服务器地址；纯静态部署（如 GitHub Pages）时说明「自建后可用」，填入的服务器地址会实时检查（版本、是否需要令牌、是否开启短链接）。支持多行填写多个订阅（合并），需要令牌时显示令牌输入框（只存于当前标签页），生成 `/sub?target=&url=` 链接、短链接（`POST /api/short`，短链接不含令牌）、二维码（自写编码器）和各客户端一键导入按钮。
 - **选项**：由引擎的 `options()` 描述，UI 通用渲染（目前是「补全纯节点列表」「严格模式」）。
 - **中英双语**：按浏览器语言自动选择，可手动切换并记住。
 - **主题**：浅色 / 深色 / 跟随系统，首屏前应用，避免闪烁。
@@ -38,10 +38,10 @@
 **设计取舍**
 
 - **不用框架**：原生 TypeScript + DOM，运行时零依赖（jsQR 只用于测试）。首屏 JS 小、无 CDN、离线可用、审计简单。
-- **不碰第三方后端**：浏览器模式下订阅内容只在本机；服务器模式只指向用户自己的服务器，没有默认的公共后端。
+- **不碰第三方后端**：浏览器模式下订阅内容只在本机；服务器模式只指向用户自己的服务器，没有默认的公共后端。服务器不可用时页面的转换、诊断、矩阵、下载全部照常工作。
 - **引擎契约先行**（已兑现：wasm 引擎实现同一接口，另提供一次解析算完 12 个目标的 `matrix()`）：`engine.ts` 把 `convert({input,target,options}) → {output,fileExt,sourceFormat,nodes,diagnostics,ms}`、`targets()`、`options()` 和 `EngineError` 固定下来；模拟引擎与将来的 wasm 引擎、服务器引擎实现同一接口。
 - **二维码自己写**：`src/qr.ts` 支持字节模式、1–40 版、L/M/Q/H 纠错和掩码评分，测试中用 jsQR 解码做往返校验。
-- **短链接**：`serverClient.shortLink()` 目前是桩，服务器提供接口后接入。
+- **短链接**：由服务器加密存储（存储文件里没有令牌和订阅链接），见 deploy/README.md。
 
 ## 一键导入 URL Scheme 来源
 
@@ -84,7 +84,7 @@ npx vite build     # 输出到 web/dist
 | 阶段 | 原始 | gzip -9 |
 | --- | --- | --- |
 | cargo 输出（未 wasm-bindgen / wasm-opt） | 2.11 MB | 没测 |
-| wasm-opt -Oz 后（实际发布） | 1.56 MB | 601 KB（`gzip -9`）/ 618 KB（Node zlib level 9） |
+| wasm-opt -Oz 后（实际发布） | 1.56 MB | 约 600 KB（`gzip -9`）/ 617 KB（Node zlib level 9）|
 
 - 体积大头：代码段约 1.08 MB、数据段约 0.48 MB（主要是 regex 的 Unicode 表）。
 - wasm 构建关闭 regex 的 `perf` 特性（核心 crate 新增默认开启的 `fast-regex` 特性，wasm 不启用）：匹配结果相同，只少了加速代码，体积由 699 KB gz 降到 601 KB gz。
@@ -94,17 +94,17 @@ npx vite build     # 输出到 web/dist
 
 | 文件 | 原始 | gzip -9 |
 | --- | --- | --- |
-| index.html | 12.4 KB | 3.3 KB |
-| 主程序 JS | 39.7 KB | 15.1 KB |
-| CSS | 19.6 KB | 5.3 KB |
+| index.html | 13.1 KB | 3.4 KB |
+| 主程序 JS | 46.9 KB | 17.4 KB |
+| CSS | 20.7 KB | 5.5 KB |
 | Worker | 4.9 KB | 2.2 KB |
 | wasm 胶水 JS | 4.2 KB | 1.7 KB |
-| wasm | 1.56 MB | 618 KB |
-| **合计** | **1.64 MB** | **646 KB** |
+| wasm | 1.56 MB | 617 KB |
+| **合计** | **1.65 MB** | **647 KB** |
 
 - 模拟引擎（15.7 KB / 5.7 KB gz）仍在构建产物中，但只在 wasm 加载失败时才请求。
 - Service Worker 预缓存全部产物，第二次打开起不再下载 wasm。
-- `load` 事件中位数约 60 ms，FCP 中位数约 120 ms；从开始导航到 `?demo` 示例的转换结果显示（含 Worker 启动、下载并实例化 wasm、转换和 12 目标兼容矩阵）中位数约 210 ms，最长 361 ms（12 次加载，本机回环网络，未限速；慢速网络下以 618 KB 的下载为主，没测）。
+- `load` 事件中位数约 66 ms，FCP 中位数约 112 ms；从开始导航到 `?demo` 示例的转换结果显示（含 Worker 启动、下载并实例化 wasm、转换和 12 目标兼容矩阵）中位数约 245 ms，最长 425 ms（13 次加载，本机回环网络，未限速；慢速网络下以 618 KB 的下载为主，没测）。
 
 **浏览器内转换耗时**（`scripts/bench-wasm.mjs`，主线程直接调用 wasm，每项 7 次取中位数；Worker 中运行的是同一模块）
 
@@ -118,7 +118,14 @@ npx vite build     # 输出到 web/dist
 - 若服务器/CDN 支持 Brotli（quality 11），wasm 传输约 461 KB；GitHub Pages 实际用哪种压缩没测。
 - 大输入的矩阵在 Worker 中计算，不阻塞输入；UI 每次改动会先出当前目标结果再算矩阵。
 
+**服务器模式**（2026-12-17，本机实测 `submorph serve` release 构建，aarch64）
+
+- 带 `server` 特性的 release 二进制 5.9 MB（thin LTO，未 strip）；不带 `server` 的大小没测。
+- 本机回环抓取 6 KB 的 `full.yaml` 并转换为 sing-box：`/sub` 5 ms；短链接 `/s/…` 1 ms（服务器日志）。
+- 浏览器从 `submorph serve` 打开页面、自动发现服务器并进入分享页：见截图 `served-desktop-light-share.png`、`served-mobile-dark-share.png`。
+- 公网部署、Docker 镜像、Caddy/Nginx 反向代理：没测。
+
 **截图与测量脚本**
 
-- `PLAYWRIGHT=<playwright 的 index.mjs> node scripts/shots.mjs <输出目录>`：桌面/移动端、浅色/深色等截图，并打印首次加载实际请求的文件体积与耗时。
+- `PLAYWRIGHT=<playwright 的 index.mjs> node scripts/shots.mjs <输出目录>`：桌面/移动端、浅色/深色等截图，并打印首次加载实际请求的文件体积与耗时；设置 `SUBMORPH_BIN=<带 server 特性的 submorph>` 时额外启动 `submorph serve` 截取服务器模式。截图使用 Noto Color Emoji 渲染旗帜表情；CSS 字体栈末尾已加 `"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"`（放在通用族之后：放在前面会让数字和空格也落到表情字体上，实测会错位）。
 - `PLAYWRIGHT=... node scripts/bench-wasm.mjs <文件>...`：浏览器内转换耗时。5000 节点假数据由 `bench/make_samples.py` 生成（`large.yaml`、`large.b64`，不入库）。

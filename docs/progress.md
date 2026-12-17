@@ -12,6 +12,9 @@
 | 输出 | mihomo、sing-box 1.12+、Stash、原版 Clash / Clash Premium、Surge、Surfboard、Quantumult X、Loon、Shadowrocket、Egern、V2Ray Base64、纯 URI 链接 |
 | 诊断 | 每个丢弃或近似的节点、字段、策略组、规则都有一条诊断（Unsupported / Approximated / FieldDropped / Repaired / Invalid） |
 | 测试 | `cargo test` 共 201 个，全过；clippy `-D warnings`、`fmt --check` 通过 |
+| 网页版 | `web/`：真实引擎编译为 WebAssembly（`crates/submorph-wasm`，契约在 `src/api.rs`），与命令行输出逐字节一致；体积、耗时见 [web.md](web.md) |
+| 订阅抓取与合并 | 命令行可直接给订阅链接、多个输入合并（`src/fetch.rs`、`src/merge.rs`，`fetch` 特性随 `cli` 默认开启） |
+| 服务器 | `submorph serve`（`server` 特性，默认关闭；`src/server/`）：`/sub`、短链接、转换 API、网页、令牌、限流、SSRF 防护。部署见 [deploy/README.md](../deploy/README.md)，Docker/systemd/反代没测 |
 | 对比基准 | 进行中（`bench/score.py`、`docs/benchmark.md` 在 bench 分支上补） |
 
 代码约 31800 行 Rust（`src/`）。
@@ -32,6 +35,8 @@
 - 节点可达性不在范围内：转换不连接服务器。
 
 ## 下一步
+
+0. 在真实服务器上跑一遍 Dockerfile、systemd 单元和 Caddy/Nginx 配置（目前没测），记录镜像体积。
 
 1. 合并 bench 分支：跑分结果写入 benchmark.md，只在数据支持时写"超越"。
 2. 模糊测试与大样本性能、内存测量。

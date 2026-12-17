@@ -51,10 +51,14 @@ Output:
 cargo build --release
 ./target/release/submorph -t sing-box config.yaml -o config.json
 ./target/release/submorph -t mihomo subscription.txt > config.yaml
+# URLs are fetched from this computer; several inputs are merged
+# (the first keeps its groups and rules, later ones add their nodes)
+./target/release/submorph -t surge 'https://provider.example.com/sub?token=...' extra.yaml
 ```
 
 ```
-usage: submorph -t <TARGET> [options] [INPUT]
+usage: submorph -t <TARGET> [options] [INPUT...]
+       submorph serve [serve options]
 
   -t, --target ID          mihomo (clash-meta), sing-box, stash,
                            clash (original Clash / Premium), surge, surfboard,
@@ -65,7 +69,21 @@ usage: submorph -t <TARGET> [options] [INPUT]
       --no-defaults        do not add a group, final rule or port to bare node lists
       --diagnostics FMT    text (default, to stderr), json (to stderr) or none
       --strict             exit with status 2 when any item was dropped
+      --user-agent UA      User-Agent for URL inputs (default: clash.meta submorph/VERSION)
+      --timeout SECS       timeout per URL request (default 20)
+      --max-size SIZE      largest URL response accepted, e.g. 16M (default 16M)
 ```
+
+### Web UI and server
+
+- `web/` is a static page that runs the same engine compiled to WebAssembly
+  in the browser ([docs/web.md](docs/web.md)); its output is byte-for-byte
+  the CLI's.
+- `submorph serve` (build with `--features server`) serves subscription
+  links that clients refresh (`/sub?target=…&url=…`), short links, a
+  conversion API and the web UI. It binds 127.0.0.1 by default, refuses to
+  fetch from private and loopback addresses, and can require a token. See
+  [deploy/README.md](deploy/README.md) (Docker, systemd, Caddy/Nginx).
 
 As a library:
 
@@ -87,6 +105,7 @@ subscription management are out of scope.
 - [Requirements](docs/requirements.md)
 - [Design](docs/design.md)
 - [Benchmark](docs/benchmark.md)
+- [Web UI](docs/web.md) and [deploying the server](deploy/README.md)
 - [Progress and next steps](docs/progress.md)
 - [Research on existing converters](docs/research.html)
 
