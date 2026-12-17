@@ -9,6 +9,9 @@ readme = "README.md"
 keywords = ["clash", "mihomo", "sing-box", "subscription", "converter"]
 categories = ["command-line-utilities", "parser-implementations"]
 
+[workspace]
+members = [".", "crates/submorph-wasm"]
+
 [lib]
 name = "submorph"
 path = "src/lib.rs"
@@ -19,16 +22,37 @@ path = "src/main.rs"
 required-features = ["cli"]
 
 [features]
-default = ["cli"]
-cli = []
+default = ["cli", "fast-regex"]
+# The command-line binary; it can fetch subscription URLs.
+cli = ["fetch"]
+# HTTP(S) fetching of subscription URLs (submorph::fetch), with an optional
+# guard against private and loopback addresses.
+fetch = ["dep:ureq", "dep:url"]
+# `submorph serve`: subscription links, conversion API and the web UI.
+server = ["cli", "fetch", "dep:tiny_http", "dep:ring"]
+# Regex literal/DFA optimisations: faster group filters, larger binary. Off in
+# the WebAssembly build, where size matters more; matching is identical.
+fast-regex = ["regex/perf"]
 
 [dependencies]
 base64 = "0.23.1"
 saphyr-parser = "0.3.4"
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 percent-encoding = "2.3"
-regex = { version = "1", default-features = false, features = ["std", "unicode", "perf"] }
+regex = { version = "1", default-features = false, features = ["std", "unicode"] }
+ureq = { version = "2.12", optional = true, default-features = false, features = ["tls", "gzip"] }
+url = { version = "2", optional = true }
+tiny_http = { version = "0.12", optional = true, default-features = false }
+ring = { version = "0.17", optional = true }
 
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# Size-optimised profile for the WebAssembly build (crates/submorph-wasm).
+[profile.wasm]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"

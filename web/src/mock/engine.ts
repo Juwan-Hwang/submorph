@@ -107,6 +107,9 @@ export class MockEngine implements Engine {
   readonly kind = 'mock' as const;
   readonly version = '0.0.0-mock';
 
+  /** `fallbackReason`: why the wasm engine is not used, when it failed. */
+  constructor(readonly fallbackReason?: string) {}
+
   targets(): TargetInfo[] {
     return [...TARGETS];
   }

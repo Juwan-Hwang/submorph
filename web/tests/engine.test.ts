@@ -26,9 +26,11 @@ describe('engine contract', () => {
     expect(resolveTarget('SingBox')?.id).toBe('sing-box');
     expect(resolveTarget('nope')).toBeUndefined();
   });
-  it('loadEngine returns the mock engine for now', async () => {
+  it('loadEngine returns the wasm engine, or the mock with a reason when wasm cannot load', async () => {
     const e = await loadEngine();
-    expect(e.kind).toBe('mock');
+    // Node cannot fetch the file:// wasm URL, so this is the fallback path.
+    if (e.kind === 'mock') expect(e.fallbackReason).toBeTruthy();
+    else expect(e.kind).toBe('wasm');
     expect(e.targets()).toHaveLength(12);
     expect(e.options().map((o) => o.key)).toContain('strict');
   });

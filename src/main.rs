@@ -4,11 +4,15 @@ use std::io::{Read, Write};
 use std::process::ExitCode;
 
 const USAGE: &str = "\
-usage: submorph -t <TARGET> [options] [INPUT]
+usage: submorph -t <TARGET> [options] [INPUT...]
+       submorph serve [serve options]     (see `submorph serve --help`)
 
 Reads a subscription (Clash/Mihomo YAML or JSON, sing-box JSON, Surge,
 Surfboard, Quantumult X, Loon, share links or Base64) from INPUT or stdin and
-writes the converted config to stdout.
+writes the converted config to stdout. An INPUT may be a file, `-` (stdin)
+or an http(s) subscription URL, fetched directly from this computer. With
+several INPUTs the first one's groups and rules are kept and the others add
+their nodes.
 
 options:
   -t, --target ID          mihomo (clash-meta), sing-box, stash,
@@ -20,6 +24,9 @@ options:
       --no-defaults        do not add a group, final rule or port to bare node lists
       --diagnostics FMT    text (default, to stderr), json (to stderr) or none
       --strict             exit with status 2 when any item was dropped
+      --user-agent UA      User-Agent for URL inputs (default: clash.meta submorph/VERSION)
+      --timeout SECS       timeout per URL request (default 20)
+      --max-size SIZE      largest URL response accepted, e.g. 16M (default 16M)
   -h, --help               show this help
   -V, --version            show the version";
 
@@ -33,14 +40,41 @@ fn main() -> ExitCode {
     }
 }
 
+/// Parses `16M`, `512K`, `1G` or a plain byte count.
+fn parse_size(s: &str) -> Result<usize, String> {
+    let s = s.trim();
+    let (num, mult) = match s.chars().last().map(|c| c.to_ascii_uppercase()) {
+        Some('K') => (&s[..s.len() - 1], 1usize << 10),
+        Some('M') => (&s[..s.len() - 1], 1 << 20),
+        Some('G') => (&s[..s.len() - 1], 1 << 30),
+        _ => (s, 1),
+    };
+    num.trim()
+        .parse::<usize>()
+        .ok()
+        .and_then(|n| n.checked_mul(mult))
+        .filter(|&n| n > 0)
+        .ok_or_else(|| format!("invalid size {s:?} (expected e.g. 16M)"))
+}
+
+fn is_url(s: &str) -> bool {
+    let l = s.get(..8).unwrap_or(s).to_ascii_lowercase();
+    l.starts_with("http://") || l.starts_with("https://")
+}
+
 fn run() -> Result<ExitCode, String> {
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args().skip(1).peekable();
+    if args.peek().map(String::as_str) == Some("serve") {
+        args.next();
+        return serve(args.collect());
+    }
     let mut target = None;
-    let mut input = None;
+    let mut inputs: Vec<String> = Vec::new();
     let mut output = None;
     let mut diag_fmt = "text".to_string();
     let mut strict = false;
     let mut opts = submorph::ConvertOptions::default();
+    let mut fetch = submorph::fetch::FetchOptions::default();
     while let Some(a) = args.next() {
         let mut val = |name: &str| args.next().ok_or_else(|| format!("{name} needs a value"));
         match a.as_str() {
@@ -57,6 +91,17 @@ fn run() -> Result<ExitCode, String> {
             "--diagnostics" => diag_fmt = val(&a)?,
             "--no-defaults" => opts.add_defaults = false,
             "--strict" => strict = true,
+            "--user-agent" => fetch.user_agent = val(&a)?,
+            "--timeout" => {
+                let v = val(&a)?;
+                let secs: f64 = v
+                    .parse()
+                    .ok()
+                    .filter(|s: &f64| *s > 0.0 && s.is_finite())
+                    .ok_or_else(|| format!("invalid --timeout {v:?}"))?;
+                fetch.timeout = std::time::Duration::from_secs_f64(secs);
+            }
+            "--max-size" => fetch.max_bytes = parse_size(&val(&a)?)?,
             "--provider" => {
                 let v = val(&a)?;
                 let (name, file) = v.split_once('=').ok_or("--provider expects NAME=FILE")?;
@@ -69,22 +114,38 @@ fn run() -> Result<ExitCode, String> {
             s if s.starts_with('-') && s != "-" => {
                 return Err(format!("unknown option {s}\n\n{USAGE}"));
             }
-            _ if input.is_none() => input = Some(a),
-            _ => return Err("only one INPUT is accepted".into()),
+            _ => inputs.push(a),
         }
     }
     let target = target.ok_or_else(|| format!("missing --target\n\n{USAGE}"))?;
-    let bytes = match input.as_deref() {
-        None | Some("-") => {
+    if submorph::target_by_id(&target).is_none() {
+        return Err(submorph::ConvertError::UnknownTarget(target).to_string());
+    }
+    if inputs.is_empty() {
+        inputs.push("-".into());
+    }
+    if inputs.iter().filter(|i| *i == "-").count() > 1 {
+        return Err("stdin (`-`) can only be read once".into());
+    }
+    let mut bodies = Vec::with_capacity(inputs.len());
+    for input in &inputs {
+        let bytes = if input == "-" {
             let mut b = Vec::new();
             std::io::stdin()
                 .read_to_end(&mut b)
                 .map_err(|e| e.to_string())?;
             b
-        }
-        Some(path) => std::fs::read(path).map_err(|e| format!("{path}: {e}"))?,
-    };
-    let res = submorph::convert_bytes(&bytes, &target, &opts).map_err(|e| e.to_string())?;
+        } else if is_url(input) {
+            submorph::fetch::fetch(input, &fetch)
+                .map_err(|e| format!("{}: {e}", redact(input)))?
+                .body
+        } else {
+            std::fs::read(input).map_err(|e| format!("{input}: {e}"))?
+        };
+        bodies.push(bytes);
+    }
+    let slices: Vec<&[u8]> = bodies.iter().map(Vec::as_slice).collect();
+    let res = submorph::convert_sources(&slices, &target, &opts).map_err(|e| e.to_string())?;
     match output {
         Some(path) => std::fs::write(&path, &res.output).map_err(|e| format!("{path}: {e}"))?,
         None => std::io::stdout()
@@ -113,4 +174,24 @@ fn run() -> Result<ExitCode, String> {
     } else {
         ExitCode::SUCCESS
     })
+}
+
+/// A URL with its query and fragment hidden (subscription tokens live there).
+fn redact(url: &str) -> String {
+    let cut = url.find(['?', '#']).unwrap_or(url.len());
+    if cut < url.len() {
+        format!("{}?…", &url[..cut])
+    } else {
+        url.to_string()
+    }
+}
+
+#[cfg(feature = "server")]
+fn serve(args: Vec<String>) -> Result<ExitCode, String> {
+    submorph::server::main(args).map(|()| ExitCode::SUCCESS)
+}
+
+#[cfg(not(feature = "server"))]
+fn serve(_args: Vec<String>) -> Result<ExitCode, String> {
+    Err("this build has no server; rebuild with `cargo build --release --features server`".into())
 }

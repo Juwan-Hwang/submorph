@@ -1,0 +1,21 @@
+[package]
+name = "submorph-wasm"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "WebAssembly bindings for submorph, used by the web UI."
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+submorph = { path = "../..", default-features = false }
+
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+
+[dev-dependencies]
+serde_json = { version = "1.0.154", features = ["preserve_order"] }

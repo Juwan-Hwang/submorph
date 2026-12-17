@@ -1,12 +1,6 @@
-import type { ConvertRequest, ConvertResult, Engine, EngineErrorCode, OptionSpec, TargetId } from './engine';
+import type { ConvertRequest, ConvertResult, Engine, EngineErrorCode, MatrixResult, OptionSpec } from './engine';
 
-export interface MatrixResult {
-  targets: TargetId[];
-  /** Kept node count per target, same order as `targets`. */
-  totals: number[];
-  /** One row per node; a cell is null when kept, else the drop reason. */
-  rows: { name: string; protocol: string; cells: (string | null)[] }[];
-}
+export type { MatrixResult };
 
 export type WorkerRequest =
   | { id: number; type: 'info' }
@@ -14,7 +8,7 @@ export type WorkerRequest =
   | { id: number; type: 'matrix'; req: Omit<ConvertRequest, 'target'> };
 
 export type WorkerReply =
-  | { id: number; ok: true; type: 'info'; kind: Engine['kind']; version: string; options: OptionSpec[] }
+  | { id: number; ok: true; type: 'info'; kind: Engine['kind']; version: string; options: OptionSpec[]; fallbackReason?: string }
   | { id: number; ok: true; type: 'convert'; result: ConvertResult }
   | { id: number; ok: true; type: 'matrix'; result: MatrixResult }
-  | { id: number; ok: false; code: EngineErrorCode; message: string };
+  | { id: number; ok: false; code: EngineErrorCode; message: string; /** The engine is unusable; restart the worker. */ fatal?: boolean };
