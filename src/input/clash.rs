@@ -406,7 +406,7 @@ pub fn parse_proxy(mut m: Map, d: &mut Diagnostics) -> Result<Proxy, String> {
             let mut wg = WireGuard {
                 private_key: s(&mut m, "private-key").ok_or("missing `private-key`")?,
                 public_key: s(&mut m, "public-key").unwrap_or_default(),
-                pre_shared_key: s(&mut m, "pre-shared-key"),
+                pre_shared_key: s(&mut m, "pre-shared-key").or_else(|| s(&mut m, "preshared-key")),
                 ip: s(&mut m, "ip"),
                 ipv6: s(&mut m, "ipv6"),
                 allowed_ips: list(&mut m, "allowed-ips"),
