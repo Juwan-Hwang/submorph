@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { detectLang, en, t, zh, type Key } from '../src/i18n';
+import { detectLang, loadLang, t, type Key } from '../src/i18n';
+import { en } from '../src/i18n/en';
+import { zh } from '../src/i18n/zh';
 
 const keys = Object.keys(en) as Key[];
 const placeholders = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
@@ -20,7 +22,7 @@ describe('i18n', () => {
   });
   it('every key used in index.html and main.ts exists', () => {
     const html = readFileSync('index.html', 'utf8');
-    const main = readFileSync('src/main.ts', 'utf8');
+    const main = ['src/main.ts', 'src/ui/palette.ts', 'src/ui/tables.ts', 'src/ui/process.ts', 'src/ui/report.ts', 'src/ui/compare.ts', 'src/ui/share.ts'].map((f) => readFileSync(f, 'utf8')).join('\n');
     const used = [
       ...[...html.matchAll(/data-i18n(?:-label|-title)?="([^"]+)"/g)].map((m) => m[1]),
       ...[...main.matchAll(/\bt\('([a-z-]+\.[\w-]+)'/g)].map((m) => m[1]),
@@ -28,7 +30,9 @@ describe('i18n', () => {
     expect(used.length).toBeGreaterThan(40);
     for (const k of used) expect(keys, k).toContain(k);
   });
-  it('interpolates and detects language', () => {
+  it('interpolates and detects language', async () => {
+    await loadLang('en');
+    await loadLang('zh');
     expect(t('rail.kept', { kept: 3, total: 5 }, 'en')).toBe('3 of 5 nodes kept');
     expect(t('rail.kept', { kept: 3, total: 5 }, 'zh')).toBe('保留 3 / 5 个节点');
     expect(detectLang(['zh-CN', 'en'])).toBe('zh');

@@ -1,181 +1,157 @@
 import './styles.css';
-import { EngineError, TARGETS, resolveTarget, type ConvertResult, type Engine, type OptionSpec, type Options, type TargetId } from './engine';
+import { EngineError, TARGETS, type ConvertResult, type Diagnostic, type NodeInfo, type TargetId } from './engine';
 import { highlight, escapeHtml, HIGHLIGHT_LIMIT } from './highlight';
-import { getLang, initLang, setLang, t, type Key } from './i18n';
-import { encodeQr, qrSvg } from './qr';
-import { importLink } from './schemes';
-import { ServerLinkError, detectServer, fetchViaServer, isHttpUrl, pageBase, shortLink, subLink, type ServerInfo } from './serverClient';
-import { SAMPLE_INPUT, SAMPLE_URL } from './sample';
+import { getLang, initLang, loadLang, setLang, t, type Key } from './i18n';
 import { EngineClient } from './workerClient';
-import type { MatrixResult } from './workerProtocol';
 import { registerServiceWorker } from './sw-register';
+import { $, copyText, h, icon, reducedMotion, store } from './ui/dom';
+import { countLines, formatBytes, formatMs, looksLikeSubscriptionUrl, utf8Length } from './ui/format';
+import { DEFAULT_OPS, activeOps } from './ui/ops';
+import type { SingBox } from './ui/pipeline';
+import { summarize } from './ui/summary';
+import { VirtualList } from './ui/virtual';
+import { TABS, effectiveOptions, state, type NodeFilter, type Removed, type Tab, type Theme } from './state';
 
 const MAX_FILE = 8 * 1024 * 1024;
-const DEBOUNCE_MS = 220;
-
-/* ---------- helpers ---------- */
-const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string | boolean | undefined> = {}, ...kids: (Node | string | null | undefined)[]): HTMLElementTagNameMap[K] {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v === undefined || v === false) continue;
-    if (k === 'class') el.className = String(v);
-    else if (k === 'text') el.textContent = String(v);
-    else el.setAttribute(k, v === true ? '' : v);
-  }
-  for (const kid of kids) if (kid != null) el.append(kid);
-  return el;
-}
-const store = {
-  get(k: string): string | null {
-    try {
-      return localStorage.getItem(`submorph.${k}`);
-    } catch {
-      return null;
-    }
-  },
-  set(k: string, v: string) {
-    try {
-      localStorage.setItem(`submorph.${k}`, v);
-    } catch {
-      /* ignore */
-    }
-  },
-};
-
-type Tab = 'output' | 'nodes' | 'matrix' | 'diagnostics' | 'share';
-type Theme = 'system' | 'light' | 'dark';
-
-interface State {
-  input: string;
-  target: TargetId;
-  options: Options;
-  optionSpecs: OptionSpec[];
-  engineKind: Engine['kind'] | null;
-  engineVersion: string;
-  result: ConvertResult | null;
-  error: EngineError | null;
-  matrix: MatrixResult | null;
-  busy: boolean;
-  tab: Tab;
-  nodeQuery: string;
-  nodeFilter: 'all' | 'kept' | 'dropped';
-  nodeProto: string;
-  diagLevels: Set<string>;
-  server: string;
-  source: string;
-  profileName: string;
-  /** Health of `server`: undefined = not checked yet, null = none there. */
-  serverInfo: ServerInfo | null | undefined;
-  /** Whether `server` is the server that serves this page. */
-  serverIsSelf: boolean;
-  token: string;
-}
-
-const state: State = {
-  input: '',
-  target: resolveTarget(store.get('target') ?? '')?.id ?? 'mihomo',
-  options: JSON.parse(store.get('options') ?? '{}') as Options,
-  optionSpecs: [],
-  engineKind: null,
-  engineVersion: '',
-  result: null,
-  error: null,
-  matrix: null,
-  busy: false,
-  tab: 'output',
-  nodeQuery: '',
-  nodeFilter: 'all',
-  nodeProto: '',
-  diagLevels: new Set(['error', 'warning', 'info']),
-  server: store.get('server') ?? '',
-  source: '',
-  profileName: 'submorph',
-  serverInfo: undefined,
-  serverIsSelf: false,
-  token: sessionStorage.getItem('submorph.token') ?? '',
-};
+const DEBOUNCE_MS = 200;
+/** Above this many output lines the code view only renders what is visible. */
+const VIRTUAL_LINES = 1500;
+const isMac = typeof navigator !== 'undefined' && /Mac|iP(hone|ad|od)/.test(navigator.platform || navigator.userAgent);
+const MOD = isMac ? '⌘' : 'Ctrl';
 
 const engine = new EngineClient();
 const targetInfo = (id: TargetId) => TARGETS.find((x) => x.id === id)!;
 
-/* ---------- toast ---------- */
+/* ---------- toast & button feedback ---------- */
 let toastTimer = 0;
-function toast(msg: string) {
+export function toast(msg: string) {
   const el = $('toast');
   el.textContent = msg;
   el.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => el.classList.remove('show'), 1600);
+  toastTimer = window.setTimeout(() => el.classList.remove('show'), 1800);
+}
+function flashDone(btn: HTMLElement, label?: string) {
+  btn.classList.add('done');
+  const span = btn.querySelector<HTMLElement>('span:not(.sr-only)');
+  const old = span?.textContent;
+  if (span && label) span.textContent = label;
+  setTimeout(() => {
+    btn.classList.remove('done');
+    if (span && old != null) span.textContent = old;
+  }, 1400);
 }
 
-async function copyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    const ta = h('textarea', { 'aria-hidden': 'true' });
-    ta.value = text;
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.append(ta);
-    ta.select();
-    const ok = document.execCommand('copy');
-    ta.remove();
-    return ok;
+/* ---------- node processing pipeline ---------- */
+interface Prepared {
+  input: string;
+  notes: Diagnostic[];
+  lost: NodeInfo[];
+  removed: Removed[];
+}
+const pivotCache = new Map<string, Promise<ConvertResult>>();
+function pivot(src: string): Promise<ConvertResult> {
+  let p = pivotCache.get(src);
+  if (!p) {
+    p = engine.convert({ input: src, target: 'sing-box', options: { add_defaults: false, strict: false } });
+    pivotCache.set(src, p);
+    p.catch(() => pivotCache.delete(src));
+    if (pivotCache.size > 6) pivotCache.delete(pivotCache.keys().next().value!);
   }
+  return p;
+}
+const sources = () => [state.input, ...state.extra].filter((s) => s.trim());
+const needsPipeline = () => activeOps(state.ops).length > 0 || sources().length > 1;
+
+async function prepare(): Promise<Prepared> {
+  const srcs = sources();
+  if (!needsPipeline()) return { input: srcs[0], notes: [], lost: [], removed: [] };
+  const [{ applyOps, mergeConfigs }, pivots] = await Promise.all([import('./ui/pipeline'), Promise.all(srcs.map(pivot))]);
+  const notes: Diagnostic[] = [];
+  const lost: NodeInfo[] = [];
+  pivots.forEach((p, i) => {
+    for (const n of p.nodes) {
+      if (n.keptByTarget) continue;
+      const why = p.diagnostics.find((d) => d.node === n.name && d.level === 'error')?.message ?? 'sing-box cannot hold this node';
+      lost.push({ ...n, keptByTarget: false });
+      notes.push({ level: 'error', kind: 'unsupported', node: n.name, location: srcs.length > 1 ? `source #${i + 1}` : 'node processing', message: t('proc.pivotDropped', { msg: why.replace(/^node dropped:\s*/, '') }) });
+    }
+  });
+  const merged = mergeConfigs(pivots.map((p) => JSON.parse(p.output) as SingBox));
+  const applied = applyOps(merged.cfg, state.ops);
+  notes.push(...merged.notes, ...applied.notes);
+  if (effectiveOptions().strict === true && lost.length) throw new EngineError('strict', `${lost.length} node(s) cannot pass through node processing`);
+  return { input: JSON.stringify(applied.cfg), notes, lost, removed: applied.removed };
 }
 
 /* ---------- conversion ---------- */
 let convertSeq = 0;
 let debounceTimer = 0;
+let busyTimer = 0;
+let lastInput = '';
 
-function effectiveOptions(): Options {
-  const o: Options = {};
-  for (const s of state.optionSpecs) o[s.key] = state.options[s.key] ?? s.default;
-  return o;
+function setBusy(on: boolean) {
+  state.busy = on;
+  clearTimeout(busyTimer);
+  // Only show progress for conversions that take a noticeable time: no flicker.
+  if (on) busyTimer = window.setTimeout(() => document.querySelector('.result')?.classList.add('busy'), 140);
+  else document.querySelector('.result')?.classList.remove('busy');
 }
 
 async function runConvert() {
   clearTimeout(debounceTimer);
   const seq = ++convertSeq;
-  if (!state.input.trim()) {
+  void renderLinkCard();
+  if (!sources().length || (looksLikeSubscriptionUrl(state.input) && !state.extra.length)) {
     state.result = null;
     state.error = null;
     state.matrix = null;
-    state.busy = false;
+    state.removed = [];
+    setBusy(false);
     renderAll();
     return;
   }
-  state.busy = true;
-  renderStatus();
-  const req = { input: state.input, target: state.target, options: effectiveOptions() };
+  setBusy(true);
+  const target = state.target;
+  const options = effectiveOptions();
+  let prepared: Prepared;
   try {
-    const r = await engine.convert(req);
+    prepared = await prepare();
+    const r = await engine.convert({ input: prepared.input, target, options });
     if (seq !== convertSeq) return;
-    state.result = r;
+    if (state.result && state.resultTarget === target && state.result.output !== r.output) state.baseline.set(target, state.result.output);
+    state.result = { ...r, diagnostics: [...prepared.notes, ...r.diagnostics], nodes: [...r.nodes, ...prepared.lost] };
+    state.resultTarget = target;
+    state.removed = prepared.removed;
     state.error = null;
   } catch (e) {
     if (seq !== convertSeq) return;
     state.result = null;
+    state.removed = [];
     state.error = e instanceof EngineError ? e : new EngineError('internal', String(e));
+    setBusy(false);
+    renderAll();
+    return;
   }
-  state.busy = false;
-  renderAll();
+  setBusy(false);
+  renderAll(true);
+  if (lastInput === prepared.input && state.matrix) return;
   try {
-    const m = await engine.matrix({ input: req.input, options: req.options });
+    const m = await engine.matrix({ input: prepared.input, options });
     if (seq !== convertSeq) return;
     state.matrix = m;
+    lastInput = prepared.input;
     renderRail();
-    if (state.tab === 'matrix') renderMatrix();
+    renderDock();
+    if (state.tab === 'matrix') void renderMatrix();
   } catch {
-    /* ignore */
+    /* the main conversion reports errors */
   }
 }
 
-function scheduleConvert() {
+function scheduleConvert(ms = DEBOUNCE_MS) {
   clearTimeout(debounceTimer);
-  debounceTimer = window.setTimeout(runConvert, DEBOUNCE_MS);
+  debounceTimer = window.setTimeout(runConvert, ms);
 }
 
 /* ---------- i18n ---------- */
@@ -186,26 +162,51 @@ function applyI18n() {
   for (const el of document.querySelectorAll<HTMLElement>('[data-i18n-title]')) el.title = t(el.dataset.i18nTitle as Key);
   $('lang').textContent = t('lang.toggle');
   $('lang').setAttribute('aria-label', t('lang.label'));
+  $('dock').setAttribute('aria-label', t('dock.label'));
   $<HTMLTextAreaElement>('input').placeholder = t('input.placeholder');
   $<HTMLInputElement>('url').placeholder = t('input.urlPlaceholder');
-  $<HTMLInputElement>('server').placeholder = t('share.serverPlaceholder');
-  $<HTMLTextAreaElement>('source').placeholder = SAMPLE_URL;
   $<HTMLInputElement>('node-search').placeholder = t('nodes.search');
+  $('palette-btn').querySelector('kbd')!.textContent = `${MOD === '⌘' ? '⌘' : 'Ctrl '}K`;
   const badge = $('server-badge');
   if (badge.dataset.version) badge.textContent = t('server.badge', { version: badge.dataset.version });
-  if (document.getElementById('server-status')) renderServerStatus();
+  const eb = $('engine-badge');
+  if (eb.dataset.kind) eb.textContent = t(`engine.${eb.dataset.kind}` as Key);
+  renderKeys();
+}
+
+function renderKeys() {
+  const k = (...keys: string[]) => keys.map((x) => h('kbd', { text: x }));
+  $('keys').replaceChildren(
+    h('span', { class: 'eyebrow' }, t('keys.title')),
+    h('span', {}, ...k(MOD, 'K'), ` ${t('keys.palette')}`),
+    h('span', {}, ...k(MOD, '↵'), ` ${t('keys.convert')}`),
+    h('span', {}, ...k(MOD, 'S'), ` ${t('keys.save')}`),
+    h('span', {}, ...k('/'), ` ${t('keys.search')}`),
+    h('span', {}, ...k('Alt', '↑↓'), ` ${t('keys.target')}`),
+    h('span', {}, ...k('Alt', '1–6'), ` ${t('keys.tabs')}`),
+  );
 }
 
 /* ---------- rendering ---------- */
-function renderAll() {
+function renderAll(fresh = false) {
   renderRail();
   renderStatus();
+  renderSummary(fresh);
   renderOutput();
-  renderNodes();
-  renderDiagnostics();
-  if (state.tab === 'matrix') renderMatrix();
-  if (state.tab === 'share') renderShare();
-  $<HTMLElement>('char-count').textContent = state.input ? t('input.chars', { n: state.input.length.toLocaleString() }) : '';
+  renderCounts();
+  if (state.tab === 'nodes') void renderNodes();
+  if (state.tab === 'diagnostics') void renderDiagnostics();
+  if (state.tab === 'matrix') void renderMatrix();
+  if (state.tab === 'compare') void renderCompare();
+  if (state.tab === 'share') void renderShare();
+  renderInputMeta();
+  renderDock();
+}
+
+function renderInputMeta() {
+  const s = state.input;
+  $('input-meta').textContent = s ? t('input.meta', { lines: countLines(s).toLocaleString(), size: formatBytes(utf8Length(s)) }) : '';
+  $('input-hint').textContent = s ? t('input.hint').replace('Ctrl', MOD) : '';
 }
 
 function renderRail() {
@@ -232,22 +233,19 @@ function renderRail() {
     const id = lab.dataset.id as TargetId;
     const ti = m ? m.targets.indexOf(id) : -1;
     const kept = ti >= 0 ? m!.totals[ti] : 0;
-    const input = lab.querySelector('input')!;
-    input.checked = id === state.target;
+    lab.querySelector('input')!.checked = id === state.target;
     const count = lab.querySelector<HTMLElement>('.t-count')!;
     const meter = lab.querySelector<HTMLElement>('.t-meter i')!;
     lab.classList.remove('partial', 'none');
-    if (total > 0) {
+    if (total > 0 && state.result) {
       count.textContent = `${kept}/${total}`;
-      count.setAttribute('aria-label', t('rail.kept', { kept, total }));
-      lab.title = t('rail.kept', { kept, total });
+      lab.querySelector('input')!.setAttribute('aria-description', t('rail.kept', { kept, total }));
       meter.style.setProperty('--kept', `${(kept / total) * 100}%`);
       if (kept === 0) lab.classList.add('none');
       else if (kept < total) lab.classList.add('partial');
     } else {
       count.textContent = '';
-      count.removeAttribute('aria-label');
-      lab.removeAttribute('title');
+      lab.querySelector('input')!.removeAttribute('aria-description');
       meter.style.setProperty('--kept', '0%');
     }
   }
@@ -258,331 +256,329 @@ function renderStatus() {
   const badge = $('source-badge');
   const fmt = r?.sourceFormat;
   badge.classList.toggle('on', !!fmt);
-  badge.replaceChildren(fmt ? h('span', {}, `${t('source.detected')} `, h('b', { text: t(`source.${fmt}` as Key) })) : t('source.none'));
-  $('ms').textContent = r ? t('output.ms', { ms: r.ms < 10 ? r.ms.toFixed(2) : r.ms.toFixed(1) }) : '';
-  $('ms').parentElement!.classList.toggle('busy', state.busy);
+  badge.replaceChildren(fmt ? h('span', {}, `${t('source.detected')} `, h('b', { text: t(`source.${fmt}` as Key) })) : state.input ? '' : t('source.none'));
+  const tm = $('timing');
+  tm.textContent = r ? t('output.timing', { ms: formatMs(r.ms), size: formatBytes(utf8Length(r.output)) }) : '';
+  if (r) {
+    tm.classList.add('flash');
+    requestAnimationFrame(() => requestAnimationFrame(() => tm.classList.remove('flash')));
+  }
+  const ext = r?.fileExt ?? targetInfo(state.target).fileExt;
+  $('download-label').textContent = t('output.download', { ext });
+  for (const id of ['copy', 'download', 'dock-copy', 'dock-download']) $<HTMLButtonElement>(id).disabled = !r;
+}
+
+let tallyAnim = 0;
+function animateNumber(el: HTMLElement, to: number) {
+  const from = Number(el.dataset.v ?? to);
+  el.dataset.v = String(to);
+  cancelAnimationFrame(tallyAnim);
+  if (reducedMotion() || from === to) {
+    el.textContent = String(to);
+    return;
+  }
+  const t0 = performance.now();
+  const step = (now: number) => {
+    const k = Math.min(1, (now - t0) / 360);
+    const e = 1 - Math.pow(1 - k, 3);
+    el.textContent = String(Math.round(from + (to - from) * e));
+    if (k < 1) tallyAnim = requestAnimationFrame(step);
+  };
+  tallyAnim = requestAnimationFrame(step);
+}
+
+function renderSummary(fresh = false) {
+  const r = state.result;
+  const box = $('summary');
+  box.hidden = !r;
+  if (!r) return;
+  const s = summarize(r);
   const info = targetInfo(state.target);
-  const dl = $<HTMLButtonElement>('download');
-  dl.textContent = t('output.download', { ext: r?.fileExt ?? info.fileExt });
-  dl.disabled = !r;
-  $<HTMLButtonElement>('copy').disabled = !r;
+  $('route-from').textContent = t(`source.${r.sourceFormat}` as Key);
+  $('route-to').textContent = info.name;
+  const kept = s.total - s.dropped;
+  animateNumber($('tally-kept'), kept);
+  if (!fresh) $('tally-kept').textContent = String(kept);
+  $('tally-total').textContent = String(s.total);
+  $('tally-label').textContent = t('summary.kept');
+  const pct = (n: number) => (s.total ? `${(n / s.total) * 100}%` : '0%');
+  const bar = $('segbar');
+  bar.querySelector<HTMLElement>('.k')!.style.setProperty('--w', pct(s.clean));
+  bar.querySelector<HTMLElement>('.a')!.style.setProperty('--w', pct(s.approx));
+  bar.querySelector<HTMLElement>('.d')!.style.setProperty('--w', pct(s.dropped));
+  bar.setAttribute('aria-label', `${t('summary.of', { kept, total: s.total, target: info.name })}: ${t('summary.bar', { clean: s.clean, approx: s.approx, dropped: s.dropped })}`);
+  const item = (cls: string, n: number, label: Key, filter: NodeFilter) => {
+    const b = h('button', { type: 'button', 'data-n': n }, h('i', { class: `sw ${cls}`, 'aria-hidden': 'true' }), h('b', { text: n }), t(label));
+    b.addEventListener('click', () => {
+      state.nodeFilter = filter;
+      setTab('nodes');
+    });
+    return b;
+  };
+  $('legend').replaceChildren(item('k', s.clean, 'summary.clean', 'clean'), item('a', s.approx, 'summary.approx', 'approx'), item('d', s.dropped, 'summary.dropped', 'dropped'));
+}
+
+function renderCounts() {
+  const r = state.result;
+  const cd = $('count-diag');
+  cd.textContent = r && r.diagnostics.length ? String(r.diagnostics.length) : '';
+  cd.classList.toggle('err', !!r && r.diagnostics.some((d) => d.level === 'error'));
+  $('count-nodes').textContent = r ? String(r.nodes.length) : '';
+  const n = activeOps(state.ops).length + (state.extra.filter((s) => s.trim()).length ? 1 : 0);
+  const oc = $('ops-count');
+  oc.textContent = n ? String(n) : '';
+  oc.classList.toggle('on', n > 0);
+}
+
+/* code view */
+let codeLines: string[] = [];
+let codeSyntax: 'yaml' | 'json' | 'ini' | 'text' = 'text';
+const hlCache = new Map<number, string>();
+let codeList: VirtualList | null = null;
+
+function codeLine(i: number): HTMLElement {
+  const el = h('span', { class: 'l' });
+  let html = hlCache.get(i);
+  if (html === undefined) {
+    html = codeSyntax === 'text' ? escapeHtml(codeLines[i]) : highlight(codeLines[i], codeSyntax);
+    if (hlCache.size > 4000) hlCache.clear();
+    hlCache.set(i, html);
+  }
+  el.innerHTML = html || ' ';
+  return el;
 }
 
 function renderOutput() {
   const r = state.result;
   const err = $('error');
-  const code = $('code');
-  const inner = $('code-inner');
+  const wrap = $('code-wrap');
   const empty = $('output-empty');
   err.hidden = !state.error;
-  if (state.error) err.textContent = t(`error.${state.error.code}` as Key, { msg: state.error.message });
+  if (state.error) renderError(state.error);
   empty.hidden = !!r || !!state.error;
-  code.hidden = !r;
+  if (!empty.hidden) renderEmpty();
+  wrap.hidden = !r;
+  const code = $('code');
   code.setAttribute('aria-label', t('output.label', { target: targetInfo(state.target).name }));
   if (!r) {
-    inner.textContent = '';
+    codeLines = [];
+    $('code-inner').textContent = '';
     return;
   }
   const syntax = targetInfo(state.target).syntax;
-  const plain = syntax === 'text' || r.output.length > HIGHLIGHT_LIMIT;
-  code.classList.toggle('plain', plain);
-  if (plain) inner.innerHTML = escapeHtml(r.output);
-  else {
-    const html = highlight(r.output.replace(/\n$/, ''), syntax);
-    inner.innerHTML = html
-      .split('\n')
-      .map((l) => `<span class="l">${l}</span>`)
-      .join('');
-  }
-  const errs = r.diagnostics.filter((d) => d.level === 'error').length;
-  const cd = $('count-diag');
-  cd.textContent = r.diagnostics.length ? String(r.diagnostics.length) : '';
-  cd.classList.toggle('err', errs > 0);
-  $('count-nodes').textContent = String(r.nodes.length);
+  codeSyntax = r.output.length > HIGHLIGHT_LIMIT ? 'text' : syntax;
+  codeLines = r.output.replace(/\n$/, '').split('\n');
+  hlCache.clear();
+  if (!codeList)
+    codeList = new VirtualList({
+      scroller: code,
+      body: $('code-inner'),
+      rowHeight: 20,
+      threshold: VIRTUAL_LINES,
+      render: codeLine,
+      spacer: (px) => h('span', { class: 'gap', style: `height:${px}px` }),
+      onWindow: (start) => code.style.setProperty('--ln0', String(start)),
+    });
+  if (codeLines.length <= VIRTUAL_LINES) {
+    // One innerHTML write is the fastest way to show a normal-size config.
+    codeList.set(0);
+    $('code-inner').innerHTML = codeLines.map((l) => `<span class="l">${(codeSyntax === 'text' ? escapeHtml(l) : highlight(l, codeSyntax)) || ' '}</span>`).join('');
+  } else codeList.set(codeLines.length);
 }
 
-function nodeReason(name: string): string | undefined {
-  return state.result?.diagnostics.find((d) => d.node === name && d.level === 'error')?.message;
-}
-
-function renderNodes() {
-  const r = state.result;
-  const nodes = r?.nodes ?? [];
-  const protoSel = $<HTMLSelectElement>('node-proto');
-  const protos = [...new Set(nodes.map((n) => n.protocol))].sort();
-  if (state.nodeProto && !protos.includes(state.nodeProto)) state.nodeProto = '';
-  protoSel.replaceChildren(h('option', { value: '', text: t('nodes.anyProtocol') }), ...protos.map((p) => h('option', { value: p, text: p })));
-  protoSel.value = state.nodeProto;
-  for (const b of $('node-filter').querySelectorAll<HTMLButtonElement>('button')) b.setAttribute('aria-checked', String(b.dataset.filter === state.nodeFilter));
-  const q = state.nodeQuery.trim().toLowerCase();
-  const shown = nodes.filter(
-    (n) =>
-      (state.nodeFilter === 'all' || (state.nodeFilter === 'kept') === n.keptByTarget) &&
-      (!state.nodeProto || n.protocol === state.nodeProto) &&
-      (!q || n.name.toLowerCase().includes(q) || (n.server ?? '').toLowerCase().includes(q) || n.protocol.includes(q)),
-  );
-  $('node-count').textContent = nodes.length ? t('nodes.count', { shown: shown.length, total: nodes.length }) : '';
-  const tbody = $('node-rows');
-  if (!shown.length) {
-    tbody.replaceChildren(h('tr', {}, h('td', { colspan: '4', class: 'muted', text: t('nodes.none') })));
-    return;
-  }
-  tbody.replaceChildren(
-    ...shown.map((n) => {
-      const reason = n.keptByTarget ? undefined : nodeReason(n.name);
-      return h(
-        'tr',
-        {},
-        h('td', { title: n.name, text: n.name }),
-        h('td', {}, h('span', { class: 'proto', text: n.protocol })),
-        h('td', { class: 'mono', text: n.server ? `${n.server}${n.port ? ':' + n.port : ''}` : '—' }),
-        h(
-          'td',
-          {},
-          h('span', { class: `pill ${n.keptByTarget ? 'ok' : 'err'}`, text: t(n.keptByTarget ? 'nodes.kept' : 'nodes.dropped') }),
-          reason ? h('span', { class: 'reason', text: reason.replace(/^dropped:\s*/, '') }) : null,
-        ),
-      );
-    }),
-  );
-}
-
-function renderMatrix() {
-  const table = $('matrix');
-  const m = state.matrix;
-  if (!m || !m.rows.length) {
-    table.replaceChildren(h('caption', { id: 'matrix-caption', text: t('output.empty') }));
-    return;
-  }
-  const cur = m.targets.indexOf(state.target);
-  const head = h(
-    'tr',
-    {},
-    h('th', { scope: 'col', class: 'corner', text: t('matrix.node') }),
-    ...m.targets.map((id, i) => h('th', { scope: 'col', class: i === cur ? 'cur' : undefined, text: targetInfo(id).name })),
-  );
-  const body = m.rows.map((row) =>
+function renderEmpty() {
+  const el = $('output-empty');
+  if (el.dataset.lang === getLang() && el.childElementCount) return;
+  el.dataset.lang = getLang();
+  const btn = (key: Key, ic: string, fn: () => void, primary = false) => {
+    const b = h('button', { type: 'button', class: `btn${primary ? ' primary' : ''}` }, icon(ic), h('span', { text: t(key) }));
+    b.addEventListener('click', fn);
+    return b;
+  };
+  const title = t('empty.title');
+  const parts = title.split(/(?<=[.。，,])\s*/);
+  el.replaceChildren(
+    h('h3', {}, ...parts.map((p, i) => (i === parts.length - 1 ? h('span', {}, h('em', { text: p })) : h('span', { text: p })))),
+    h('p', { text: t('empty.body') }),
     h(
-      'tr',
-      {},
-      h('th', { scope: 'row', title: `${row.name} · ${row.protocol}`, text: row.name }),
-      ...row.cells.map((c, i) =>
-        h(
-          'td',
-          { class: i === cur ? 'cur' : undefined },
-          c
-            ? h('span', { class: 'cell no', tabindex: '0', title: c.replace(/^dropped:\s*/, ''), 'aria-label': c.replace(/^dropped:\s*/, ''), text: '✕' })
-            : h('span', { class: 'cell ok', 'aria-label': t('matrix.keptCell'), text: '✓' }),
-        ),
-      ),
+      'div',
+      { class: 'empty-actions' },
+      btn('empty.paste', 'paste', pasteFromClipboard, true),
+      btn('empty.file', 'file', () => $<HTMLInputElement>('file').click()),
+      btn('empty.demo', 'spark', loadDemo),
+      h('span', { class: 'hint', text: t('empty.drop') }),
     ),
-  );
-  const foot = h(
-    'tr',
-    {},
-    h('th', { scope: 'row', text: t('matrix.total') }),
-    ...m.totals.map((n, i) => h('td', { class: i === cur ? 'cur' : undefined, text: `${n}/${m.rows.length}` })),
-  );
-  table.replaceChildren(h('caption', { id: 'matrix-caption', text: t('matrix.caption') }), h('thead', {}, head), h('tbody', {}, ...body), h('tfoot', {}, foot));
-}
-
-function renderDiagnostics() {
-  const diags = state.result?.diagnostics ?? [];
-  const bar = $('diag-filter');
-  const levels = ['error', 'warning', 'info'] as const;
-  bar.replaceChildren(
-    ...levels.map((lv) => {
-      const n = diags.filter((d) => d.level === lv).length;
-      const b = h('button', { type: 'button', class: 'chip', 'aria-pressed': String(state.diagLevels.has(lv)) }, `${t(`diag.${lv}`)} `, h('span', { class: 'count', text: String(n) }));
-      b.addEventListener('click', () => {
-        if (state.diagLevels.has(lv)) state.diagLevels.delete(lv);
-        else state.diagLevels.add(lv);
-        renderDiagnostics();
-      });
-      return b;
-    }),
-  );
-  const list = $('diag-list');
-  const shown = diags.filter((d) => state.diagLevels.has(d.level));
-  if (!diags.length) {
-    list.replaceChildren(h('li', { class: 'empty', text: state.result ? t('diag.none') : t('output.empty') }));
-    return;
-  }
-  list.replaceChildren(
-    ...shown.map((d) =>
-      h(
-        'li',
-        { class: `diag ${d.level}` },
-        h('span', { class: 'lv', text: t(`diag.${d.level}`) }),
-        h('span', { class: 'loc', text: [d.location, d.field && `· ${d.field}`].filter(Boolean).join(' ') || '—' }),
-        h('span', { class: 'msg', text: d.message }),
-      ),
-    ),
+    h('div', { class: 'formats' }, h('span', { text: t('empty.formats') }), ...['Clash / mihomo', 'sing-box', 'Surge', 'Quantumult X', 'Loon', 'ss:// vmess:// …', 'base64'].map((f) => h('span', { text: f }))),
   );
 }
 
-function renderServerStatus() {
-  const el = $('server-status');
-  const si = state.serverInfo;
-  const needToken = !!si?.auth;
-  for (const id of ['server-token', 'server-token-label', 'server-token-hint']) $(id).hidden = !needToken;
-  if (!state.server.trim()) {
-    el.dataset.state = 'none';
-    el.textContent = t('share.static');
-    return;
+function renderError(e: EngineError) {
+  const title: Key = e.code === 'parse' || e.code === 'empty' ? 'error.titleParse' : e.code === 'strict' ? 'error.titleStrict' : 'error.titleOther';
+  const kids: (Node | null)[] = [h('h3', {}, icon('alert'), t(title)), h('p', {}, h('code', { text: e.message || t(`error.${e.code}` as Key, { msg: '' }) }))];
+  if (e.code === 'parse') kids.push(h('p', { class: 'muted', text: t('error.hintParse') }));
+  if (e.code === 'strict') {
+    const fix = h('button', { type: 'button', class: 'btn small' }, t('error.fixStrict'));
+    fix.addEventListener('click', () => setOption('strict', false));
+    kids.push(h('div', { class: 'row' }, fix));
+  } else {
+    const demo = h('button', { type: 'button', class: 'btn small' }, icon('spark'), t('empty.demo'));
+    demo.addEventListener('click', loadDemo);
+    const clear = h('button', { type: 'button', class: 'btn small ghost' }, icon('x'), t('input.clear'));
+    clear.addEventListener('click', () => setInput(''));
+    kids.push(h('div', { class: 'row' }, clear, demo));
   }
-  if (si === undefined) {
-    el.dataset.state = 'none';
-    el.textContent = t('share.checking');
-    return;
-  }
-  if (si === null) {
-    el.dataset.state = 'bad';
-    el.textContent = t('share.unreachable');
-    return;
-  }
-  el.dataset.state = 'ok';
-  const parts = [t(state.serverIsSelf ? 'share.connectedSelf' : 'share.connectedRemote', { version: si.version })];
-  if (si.auth) parts.push(t('share.authNeeded'));
-  if (!si.shortLinks) parts.push(t('share.shortOff'));
-  el.textContent = parts.join(' ');
+  $('error').replaceChildren(...kids.filter((k): k is Node => !!k));
 }
 
-let healthTimer = 0;
-let healthSeq = 0;
-/** Re-checks `state.server` (debounced) and re-renders the share tab. */
-function checkServer(delay = 400) {
-  clearTimeout(healthTimer);
-  const base = state.server.trim();
-  state.serverInfo = undefined;
-  renderServerStatus();
-  if (!base || !isHttpUrl(base)) {
-    if (base) state.serverInfo = null;
-    renderServerStatus();
-    return;
-  }
-  const seq = ++healthSeq;
-  healthTimer = window.setTimeout(async () => {
-    const info = await detectServer(base);
-    if (seq !== healthSeq) return;
-    state.serverInfo = info;
-    renderServerStatus();
-    if (state.tab === 'share') renderShare();
-  }, delay);
+/* nodes & matrix (lazy) */
+async function renderNodes() {
+  (await import('./ui/tables')).renderNodes();
+}
+async function renderMatrix() {
+  (await import('./ui/tables')).renderMatrix();
 }
 
-function renderShare() {
-  const out = $('share-out');
-  const fig = $('qr-fig');
-  const imports = $('imports');
-  const info = targetInfo(state.target);
-  out.replaceChildren();
-  imports.replaceChildren();
-  fig.hidden = true;
-  renderServerStatus();
-  if (!state.server.trim() || !state.source.trim()) {
-    out.append(h('p', { class: 'note', text: t('share.fill') }));
-    return;
-  }
-  let link: string;
-  try {
-    link = subLink(state.server, state.target, state.source, effectiveOptions(), state.serverInfo?.auth ? state.token : '');
-  } catch (e) {
-    const code = e instanceof ServerLinkError ? e.code : 'bad-base';
-    out.append(h('p', { class: 'bad', role: 'alert', text: t(code === 'bad-source' ? 'share.bad-source' : 'share.bad-base') }));
-    return;
-  }
-  const copyBtn = h('button', { type: 'button', class: 'btn small primary', text: t('share.copyLink') });
-  copyBtn.addEventListener('click', async () => toast((await copyText(link)) ? t('output.copied') : link));
-  const shortBtn = h('button', { type: 'button', class: 'btn small', text: t('share.short') });
-  shortBtn.hidden = state.serverInfo !== undefined && !state.serverInfo?.shortLinks;
-  const linkCode = h('code', { text: link });
-  shortBtn.addEventListener('click', async () => {
-    shortBtn.disabled = true;
-    try {
-      const s = await shortLink(state.server, link, state.token);
-      linkCode.textContent = s;
-      link = s;
-      toast((await copyText(s)) ? t('output.copied') : s);
-      try {
-        $('qr').innerHTML = qrSvg(encodeQr(s, 'M'));
-        $('qr').querySelector('svg')?.setAttribute('aria-label', t('share.qr', { target: info.name }));
-      } catch {
-        /* keep the old code */
-      }
-    } catch (e) {
-      const code = e instanceof ServerLinkError ? e.code : 'failed';
-      toast(
-        code === 'unavailable'
-          ? t('share.shortUnavailable')
-          : code === 'auth'
-            ? t('share.shortAuth')
-            : t('share.shortFailed', { msg: e instanceof Error ? e.message : String(e) }),
-      );
-    } finally {
-      shortBtn.disabled = false;
-    }
+async function renderDiagnostics() {
+  const { renderReport } = await import('./ui/report');
+  renderReport({
+    result: state.result,
+    removed: state.removed,
+    levels: state.diagLevels,
+    query: state.diagQuery,
+    target: targetInfo(state.target).name,
+    onFilter: (levels, query) => {
+      state.diagLevels = levels;
+      state.diagQuery = query;
+      void renderDiagnostics();
+    },
   });
-  out.append(h('label', { class: 'note', text: t('share.link', { target: info.name }) }), linkCode, h('div', { class: 'row' }, copyBtn, shortBtn));
-  try {
-    $('qr').innerHTML = qrSvg(encodeQr(link, 'M'));
-    $('qr').querySelector('svg')?.setAttribute('aria-label', t('share.qr', { target: info.name }));
-    $('qr-cap').textContent = t('share.qr', { target: info.name });
-    fig.hidden = false;
-  } catch {
-    /* too long for a QR code */
-  }
-  const name = state.profileName.trim() || 'submorph';
-  const buttons = TARGETS.map((ti) => {
-    const url = subLink(state.server, ti.id, state.source, effectiveOptions(), state.serverInfo?.auth ? state.token : '');
-    const il = importLink(ti.id, url, name);
-    if (!il) return null;
-    return h(
-      'a',
-      { class: `btn small${ti.id === state.target ? ' cur' : ''}`, href: il.href, rel: 'noopener' },
-      t('share.importIn', { client: il.client }),
-      il.unofficial ? h('span', { class: 'tag', text: t('share.unofficial') }) : null,
-    );
-  }).filter((x): x is HTMLAnchorElement => !!x);
-  imports.append(h('h4', { class: 'eyebrow small', text: t('share.import') }), h('div', { class: 'imports' }, ...buttons));
-  if (!importLink(state.target, link, name)) imports.append(h('p', { class: 'note muted small', text: t('share.noScheme', { target: info.name }) }));
 }
 
-function renderOptions() {
-  const list = $('options-list');
-  const lang = getLang();
-  list.replaceChildren(
-    ...state.optionSpecs
-      .filter((s) => s.type !== 'map')
-      .map((s) => {
-        const id = `opt-${s.key}`;
-        const val = state.options[s.key] ?? s.default;
-        let control: HTMLElement;
-        if (s.type === 'bool') {
-          const c = h('input', { type: 'checkbox', role: 'switch', class: 'switch', id, 'aria-describedby': s.help ? `${id}-help` : undefined });
-          c.checked = val === true;
-          c.addEventListener('change', () => setOption(s.key, c.checked));
-          control = c;
-        } else if (s.type === 'enum') {
-          const c = h('select', { id }, ...(s.choices ?? []).map((ch) => h('option', { value: ch, text: ch })));
-          c.value = String(val);
-          c.addEventListener('change', () => setOption(s.key, c.value));
-          control = c;
-        } else {
-          const c = h('input', { type: 'text', id });
-          c.value = String(val);
-          c.addEventListener('change', () => setOption(s.key, c.value));
-          control = c;
-        }
-        return h(
-          'div',
-          { class: 'opt' },
-          control,
-          h('label', { for: id, text: s.label[lang] }),
-          s.help ? h('span', { class: 'help', id: `${id}-help`, text: s.help[lang] }) : null,
-        );
-      }),
-  );
+async function renderCompare() {
+  const { renderDiff } = await import('./ui/compare');
+  const r = state.result;
+  const target = state.target;
+  const pinned = state.pinned.get(target);
+  renderDiff({
+    before: pinned ?? state.baseline.get(target) ?? null,
+    after: r && state.resultTarget === target ? r.output : null,
+    pinned: pinned !== undefined,
+    view: state.diffView,
+    target: targetInfo(target).name,
+    onPin: () => {
+      if (pinned !== undefined) state.pinned.delete(target);
+      else if (r) state.pinned.set(target, r.output);
+      void renderCompare();
+    },
+    onView: (v) => {
+      state.diffView = v;
+      store.set('diffView', v);
+      void renderCompare();
+    },
+    onCount: (n) => ($('count-diff').textContent = n ? String(n) : ''),
+  });
+}
+
+async function renderShare() {
+  const m = await import('./ui/share');
+  m.renderShare({ toast, setupLink: await setupLink(), checkServer });
+}
+
+/* ---------- link detection in the input ---------- */
+async function renderLinkCard() {
+  const card = $('link-card');
+  const text = state.input.trim();
+  if (!looksLikeSubscriptionUrl(text) || state.extra.length) {
+    card.hidden = true;
+    return;
+  }
+  const { parseConverterLink } = await import('./ui/subconv');
+  if (state.input.trim() !== text) return;
+  const conv = parseConverterLink(text);
+  card.hidden = false;
+  if (conv) {
+    const imp = h('button', { type: 'button', class: 'btn small primary' }, t('input.urlImport'));
+    imp.addEventListener('click', () => void importConverterLink(text));
+    card.replaceChildren(h('p', { style: 'margin:0', text: t('input.urlConverter', { kind: conv.kind === 'submorph' ? 'submorph' : 'subconverter' }) }), h('div', { class: 'row' }, imp));
+  } else {
+    const go = h('button', { type: 'button', class: 'btn small primary' }, icon('link'), t('input.urlFetch'));
+    go.addEventListener('click', () => {
+      $<HTMLInputElement>('url').value = text;
+      void fetchUrl(text);
+    });
+    card.replaceChildren(h('p', { style: 'margin:0', text: t('input.urlDetected') }), h('div', { class: 'row' }, go));
+  }
+}
+
+async function importConverterLink(text: string) {
+  const { parseConverterLink } = await import('./ui/subconv');
+  const l = parseConverterLink(text);
+  if (!l) return;
+  const n = Object.keys(l.ops).length + Object.keys(l.options).length + (l.target ? 1 : 0) + (l.fileName ? 1 : 0);
+  state.ops = { ...state.ops, ...l.ops };
+  store.set('ops', JSON.stringify(state.ops));
+  Object.assign(state.options, l.options);
+  store.set('options', JSON.stringify(state.options));
+  if (l.fileName) setFileName(l.fileName);
+  if (l.target) {
+    state.target = l.target;
+    store.set('target', l.target);
+  }
+  state.source = l.sources.join('\n');
+  const src = document.getElementById('source') as HTMLTextAreaElement | null;
+  if (src) src.value = state.source;
+  $<HTMLInputElement>('url').value = l.sources[0] ?? '';
+  setInput('');
+  void renderProcessForm();
+  toast(t('input.imported', { n, m: l.sources.length }) + (l.ignored.length ? ` ${t('input.importIgnored', { list: l.ignored.join(', ') })}` : ''));
+  if (l.sources[0]) void fetchUrl(l.sources[0]);
+}
+
+/* ---------- dock (phones) ---------- */
+function renderDock() {
+  const r = state.result;
+  const dock = $('dock');
+  dock.hidden = !r;
+  if (!r) return;
+  const s = summarize(r);
+  $('dock-tally').replaceChildren(h('b', { text: `${s.total - s.dropped}/${s.total}` }), ` ${targetInfo(state.target).name}`);
+}
+
+/* ---------- processing form ---------- */
+async function renderProcessForm() {
+  const { renderProcess } = await import('./ui/process');
+  renderProcess($('process-form'), {
+    ops: state.ops,
+    options: state.options,
+    specs: state.optionSpecs,
+    fileName: state.fileName,
+    defaultFile: `submorph-${state.target}`,
+    protocols: [...new Set((state.result?.nodes ?? []).map((n) => n.protocol))].sort(),
+    onOps: (o, now) => {
+      state.ops = o;
+      store.set('ops', JSON.stringify(o));
+      renderCounts();
+      scheduleConvert(now ? 0 : 450);
+    },
+    onOption: (k, v) => setOption(k, v),
+    onFileName: setFileName,
+    onReset: () => {
+      state.ops = { ...DEFAULT_OPS, excludeTypes: [] };
+      store.set('ops', JSON.stringify(state.ops));
+      void renderProcessForm();
+      renderCounts();
+      runConvert();
+    },
+  });
+}
+
+/* ---------- tabs ---------- */
+function placeInk() {
+  const sel = $('tabs').querySelector<HTMLElement>('[aria-selected="true"]');
+  const ink = $('tab-ink');
+  if (!sel) return;
+  ink.style.setProperty('--x', `${sel.offsetLeft + 6}px`);
+  ink.style.setProperty('--w', `${sel.offsetWidth - 12}px`);
 }
 
 function renderTabs() {
@@ -592,47 +588,93 @@ function renderTabs() {
     b.tabIndex = on ? 0 : -1;
     $(b.getAttribute('aria-controls')!).hidden = !on;
   }
-}
-
-/* ---------- actions ---------- */
-function selectTarget(id: TargetId) {
-  state.target = id;
-  store.set('target', id);
-  runConvert();
-  if (state.tab === 'share') renderShare();
-}
-
-function setOption(key: string, v: boolean | string) {
-  state.options[key] = v;
-  store.set('options', JSON.stringify(state.options));
-  runConvert();
+  placeInk();
 }
 
 function setTab(tab: Tab, focus = false) {
   state.tab = tab;
   renderTabs();
-  if (tab === 'matrix') renderMatrix();
-  if (tab === 'share') renderShare();
+  if (tab === 'nodes') void renderNodes();
+  if (tab === 'diagnostics') void renderDiagnostics();
+  if (tab === 'matrix') void renderMatrix();
+  if (tab === 'compare') void renderCompare();
+  if (tab === 'share') void renderShare();
   if (focus) $(`tab-${tab}`).focus();
 }
 
-function setInput(text: string) {
+function setSourceTab(s: 'input' | 'process', focus = false) {
+  state.stab = s;
+  for (const b of $('source-tabs').querySelectorAll<HTMLButtonElement>('[role=tab]')) {
+    const on = b.dataset.stab === s;
+    b.setAttribute('aria-selected', String(on));
+    b.tabIndex = on ? 0 : -1;
+    $(b.getAttribute('aria-controls')!).hidden = !on;
+    if (on && focus) b.focus();
+  }
+  if (s === 'process') void renderProcessForm();
+}
+
+/* ---------- actions ---------- */
+export function selectTarget(id: TargetId) {
+  if (id === state.target) return;
+  state.target = id;
+  store.set('target', id);
+  renderRail();
+  runConvert();
+}
+
+function setOption(key: string, v: boolean | string) {
+  state.options[key] = v;
+  store.set('options', JSON.stringify(state.options));
+  if (state.stab === 'process') void renderProcessForm();
+  runConvert();
+}
+
+function setFileName(v: string) {
+  state.fileName = v.trim();
+  store.set('fileName', state.fileName);
+}
+
+function setInput(text: string, reveal = true) {
   const ta = $<HTMLTextAreaElement>('input');
   ta.value = text;
   state.input = text;
   runConvert();
+  // On phones the result is below the fold: bring it up once it is ready.
+  if (reveal && text && matchMedia('(max-width: 759px)').matches)
+    setTimeout(() => $('summary').hidden || $('summary').scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'start' }), 400);
 }
 
-function download() {
+function download(btn?: HTMLElement) {
   const r = state.result;
   if (!r) return;
   const info = targetInfo(state.target);
   const blob = new Blob([r.output], { type: `${info.mime};charset=utf-8` });
-  const a = h('a', { href: URL.createObjectURL(blob), download: `submorph-${info.id}.${r.fileExt}` });
+  const name = (state.fileName || `submorph-${info.id}`).replace(/\.[a-z0-9]+$/i, '');
+  const a = h('a', { href: URL.createObjectURL(blob), download: `${name}.${r.fileExt}` });
   document.body.append(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  if (btn) flashDone(btn, t('output.saved'));
+}
+
+async function copyOutput(btn?: HTMLElement) {
+  if (!state.result) return;
+  if (await copyText(state.result.output)) {
+    if (btn) flashDone(btn, t('output.copied'));
+    toast(t('output.copied'));
+  } else toast(t('copy.failed'));
+}
+
+async function pasteFromClipboard() {
+  try {
+    const text = await navigator.clipboard.readText();
+    if (text) setInput(text);
+  } catch {
+    toast(t('input.pasteDenied').replace('Ctrl', MOD));
+    $('input').focus();
+  }
 }
 
 async function readFile(f: File) {
@@ -643,14 +685,38 @@ async function readFile(f: File) {
   setInput(await f.text());
 }
 
+const darkMq = matchMedia('(prefers-color-scheme: dark)');
 function applyTheme(th: Theme) {
-  if (th === 'system') delete document.documentElement.dataset.theme;
-  else document.documentElement.dataset.theme = th;
+  document.documentElement.dataset.theme = th === 'system' ? (darkMq.matches ? 'dark' : 'light') : th;
   store.set('theme', th);
   for (const b of $('theme').querySelectorAll<HTMLButtonElement>('button')) b.setAttribute('aria-checked', String(b.dataset.themeChoice === th));
 }
+function cycleTheme() {
+  const order: Theme[] = ['system', 'light', 'dark'];
+  applyTheme(order[(order.indexOf((store.get('theme') as Theme) ?? 'system') + 1) % 3]);
+}
+async function toggleLang() {
+  const next = getLang() === 'zh' ? 'en' : 'zh';
+  await loadLang(next);
+  setLang(next);
+  applyI18n();
+  $('output-empty').dataset.lang = '';
+  renderAll();
+  renderTabs();
+  if (state.stab === 'process') void renderProcessForm();
+}
+
+async function setupLink(): Promise<string> {
+  const { encodeSetup } = await import('./ui/subconv');
+  return `${location.origin}${location.pathname}#${encodeSetup({ target: state.target, ops: state.ops, options: state.options })}`;
+}
+
+async function loadDemo() {
+  setInput((await import('./sample')).SAMPLE_INPUT);
+}
 
 async function fetchUrl(url: string) {
+  const { isHttpUrl, fetchViaServer } = await import('./serverClient');
   const msg = $('url-msg');
   msg.replaceChildren();
   delete msg.dataset.tone;
@@ -666,26 +732,123 @@ async function fetchUrl(url: string) {
     if (state.serverInfo && state.server.trim()) {
       try {
         setInput(await fetchViaServer(state.server, url, state.token));
-        msg.append(h('p', { style: 'margin:0', text: t('input.viaServer') }));
+        msg.append(h('p', { text: t('input.viaServer') }));
         msg.dataset.tone = 'ok';
         return;
       } catch (e) {
-        msg.append(h('p', { style: 'margin:0', text: t('input.serverFailed', { msg: e instanceof Error ? e.message : String(e) }) }));
+        msg.append(h('p', { text: t('input.serverFailed', { msg: e instanceof Error ? e.message : String(e) }) }));
         return;
       }
     }
-    const go = h('button', { type: 'button', class: 'btn small', text: t('input.toServer') });
+    const go = h('button', { type: 'button', class: 'btn small' }, t('input.toServer'));
     go.addEventListener('click', () => {
       state.source = url;
-      $<HTMLTextAreaElement>('source').value = url;
       setTab('share');
-      $(state.server ? 'source' : 'server').focus();
+      requestAnimationFrame(() => {
+        const s = document.getElementById('source') as HTMLTextAreaElement | null;
+        if (s) s.value = url;
+        $(state.server ? 'source' : 'server').focus();
+      });
     });
-    msg.append(h('p', { style: 'margin:0', text: t('input.cors') }), go);
+    msg.append(h('p', { text: t('input.cors') }), go);
   } finally {
     btn.disabled = false;
     btn.textContent = t('input.fetch');
   }
+}
+
+/* ---------- server mode ---------- */
+let healthTimer = 0;
+let healthSeq = 0;
+async function checkServer(delay = 400) {
+  const { isHttpUrl, detectServer } = await import('./serverClient');
+  clearTimeout(healthTimer);
+  const base = state.server.trim();
+  state.serverInfo = undefined;
+  if (!base || !isHttpUrl(base)) {
+    if (base) state.serverInfo = null;
+    if (state.tab === 'share') void renderShare();
+    return;
+  }
+  const seq = ++healthSeq;
+  healthTimer = window.setTimeout(async () => {
+    const info = await detectServer(base);
+    if (seq !== healthSeq) return;
+    state.serverInfo = info;
+    if (state.tab === 'share') void renderShare();
+  }, delay);
+}
+
+async function detectOwnServer() {
+  const { detectServer, pageBase } = await import('./serverClient');
+  const base = pageBase();
+  const info = await detectServer(base);
+  if (info) {
+    const badge = $('server-badge');
+    badge.dataset.version = info.version;
+    badge.textContent = t('server.badge', { version: info.version });
+    badge.hidden = false;
+    $('server-note').hidden = false;
+    if (!state.server.trim() || state.server.trim() === base) {
+      state.server = base;
+      state.serverIsSelf = true;
+      state.serverInfo = info;
+      if (state.tab === 'share') void renderShare();
+      return;
+    }
+  }
+  if (state.server.trim()) void checkServer(0);
+}
+
+/* ---------- sources (merge) ---------- */
+function renderSources() {
+  const box = $('sources');
+  if (!state.extra.length) {
+    box.replaceChildren();
+    return;
+  }
+  box.replaceChildren(
+    h('p', { class: 'note', text: t('sources.note') }),
+    ...state.extra.map((v, i) => {
+      const n = i + 2;
+      const ta = h('textarea', { spellcheck: 'false', 'aria-label': t('sources.label', { n }), placeholder: t('sources.placeholder') });
+      ta.value = v;
+      ta.addEventListener('input', () => {
+        state.extra[i] = ta.value;
+        renderCounts();
+        scheduleConvert();
+      });
+      const rm = h('button', { type: 'button', class: 'btn ghost small', 'aria-label': t('sources.remove', { n }) }, icon('x'));
+      rm.addEventListener('click', () => {
+        state.extra.splice(i, 1);
+        renderSources();
+        renderCounts();
+        runConvert();
+      });
+      return h('div', { class: 'src' }, h('div', { class: 'src-head' }, h('span', { class: 'eyebrow', text: t('sources.label', { n }) }), rm), ta);
+    }),
+  );
+}
+
+/* ---------- palette ---------- */
+async function openPalette() {
+  const { openCommands } = await import('./ui/palette');
+  openCommands($('palette') as HTMLDialogElement, {
+    mod: MOD,
+    selectTarget,
+    copy: () => copyOutput($('copy')),
+    download: () => download($('download')),
+    paste: pasteFromClipboard,
+    file: () => $<HTMLInputElement>('file').click(),
+    demo: loadDemo,
+    clear: () => setInput(''),
+    process: () => setSourceTab('process', true),
+    setup: async () => toast((await copyText(await setupLink())) ? t('output.copied') : t('copy.failed')),
+    tab: (tb) => setTab(tb, true),
+    theme: cycleTheme,
+    lang: () => toggleLang(),
+    option: (k, v) => setOption(k, v),
+  });
 }
 
 /* ---------- wiring ---------- */
@@ -693,50 +856,78 @@ function wire() {
   const ta = $<HTMLTextAreaElement>('input');
   ta.addEventListener('input', () => {
     state.input = ta.value;
-    $<HTMLElement>('char-count').textContent = state.input ? t('input.chars', { n: state.input.length.toLocaleString() }) : '';
-    scheduleConvert();
+    renderInputMeta();
+    if (!ta.value.trim()) runConvert();
+    else scheduleConvert(ta.value.length > 500_000 ? 450 : DEBOUNCE_MS);
   });
-  $('demo').addEventListener('click', () => setInput(SAMPLE_INPUT));
+  $('paste').addEventListener('click', pasteFromClipboard);
+  $('demo').addEventListener('click', loadDemo);
   $('clear').addEventListener('click', () => {
     setInput('');
     ta.focus();
   });
   $<HTMLInputElement>('file').addEventListener('change', (e) => {
     const f = (e.target as HTMLInputElement).files?.[0];
-    if (f) readFile(f);
+    if (f) void readFile(f);
     (e.target as HTMLInputElement).value = '';
   });
-  const drop = $('drop');
+  $('add-source').addEventListener('click', () => {
+    state.extra.push('');
+    renderSources();
+    ($('sources').querySelector('.src:last-child textarea') as HTMLElement | null)?.focus();
+  });
+
+  // Drop anywhere on the page.
   let depth = 0;
-  drop.addEventListener('dragenter', (e) => {
+  const hasFiles = (e: DragEvent) => [...(e.dataTransfer?.types ?? [])].some((x) => x === 'Files' || x === 'text/plain');
+  document.addEventListener('dragenter', (e) => {
+    if (!hasFiles(e)) return;
     e.preventDefault();
     depth++;
-    drop.classList.add('dragging');
+    document.body.classList.add('dragging');
   });
-  drop.addEventListener('dragover', (e) => e.preventDefault());
-  drop.addEventListener('dragleave', () => {
-    if (--depth <= 0) drop.classList.remove('dragging');
+  document.addEventListener('dragover', (e) => hasFiles(e) && e.preventDefault());
+  document.addEventListener('dragleave', () => {
+    if (--depth <= 0) {
+      depth = 0;
+      document.body.classList.remove('dragging');
+    }
   });
-  drop.addEventListener('drop', (e) => {
+  document.addEventListener('drop', (e) => {
+    if (!hasFiles(e)) return;
     e.preventDefault();
     depth = 0;
-    drop.classList.remove('dragging');
+    document.body.classList.remove('dragging');
     const f = e.dataTransfer?.files?.[0];
-    if (f) readFile(f);
+    if (f) void readFile(f);
     else {
       const text = e.dataTransfer?.getData('text/plain');
       if (text) setInput(text);
     }
   });
-  $('url-form').addEventListener('submit', (e) => {
-    e.preventDefault();
-    fetchUrl($<HTMLInputElement>('url').value.trim());
+  // Paste anywhere that is not a field loads the clipboard as input.
+  document.addEventListener('paste', (e) => {
+    const el = e.target as HTMLElement;
+    if (el.closest('input, textarea, select, [contenteditable], dialog')) return;
+    const text = e.clipboardData?.getData('text/plain');
+    if (text) {
+      e.preventDefault();
+      setInput(text);
+    }
   });
 
-  $('copy').addEventListener('click', async () => {
-    if (state.result && (await copyText(state.result.output))) toast(t('output.copied'));
+  $('url-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    void fetchUrl($<HTMLInputElement>('url').value.trim());
   });
-  $('download').addEventListener('click', download);
+
+  for (const [id, fn] of [
+    ['copy', copyOutput],
+    ['dock-copy', copyOutput],
+    ['download', download],
+    ['dock-download', download],
+  ] as const)
+    $(id).addEventListener('click', (e) => void fn(e.currentTarget as HTMLElement));
 
   const tabs = [...$('tabs').querySelectorAll<HTMLButtonElement>('[role=tab]')];
   tabs.forEach((b, i) => {
@@ -750,69 +941,54 @@ function wire() {
       }
     });
   });
+  const stabs = [...$('source-tabs').querySelectorAll<HTMLButtonElement>('[role=tab]')];
+  stabs.forEach((b) => {
+    b.addEventListener('click', () => setSourceTab(b.dataset.stab as 'input' | 'process'));
+    b.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'Home' || e.key === 'End') {
+        e.preventDefault();
+        setSourceTab(state.stab === 'input' ? 'process' : 'input', true);
+      }
+    });
+  });
+  window.addEventListener('resize', placeInk, { passive: true });
 
   $<HTMLInputElement>('node-search').addEventListener('input', (e) => {
     state.nodeQuery = (e.target as HTMLInputElement).value;
-    renderNodes();
+    void renderNodes();
   });
-  for (const b of $('node-filter').querySelectorAll<HTMLButtonElement>('button'))
-    b.addEventListener('click', () => {
-      state.nodeFilter = b.dataset.filter as State['nodeFilter'];
-      renderNodes();
-    });
   $<HTMLSelectElement>('node-proto').addEventListener('change', (e) => {
     state.nodeProto = (e.target as HTMLSelectElement).value;
-    renderNodes();
+    void renderNodes();
   });
 
-  const server = $<HTMLInputElement>('server');
-  const source = $<HTMLTextAreaElement>('source');
-  const pname = $<HTMLInputElement>('profile-name');
-  const token = $<HTMLInputElement>('server-token');
-  server.value = state.server;
-  pname.value = state.profileName;
-  token.value = state.token;
-  server.addEventListener('input', () => {
-    state.server = server.value;
-    state.serverIsSelf = false;
-    store.set('server', server.value.trim());
-    checkServer();
-    renderShare();
-  });
-  token.addEventListener('input', () => {
-    state.token = token.value;
-    sessionStorage.setItem('submorph.token', token.value);
-    renderShare();
-  });
-  source.addEventListener('input', () => {
-    state.source = source.value;
-    renderShare();
-  });
-  pname.addEventListener('input', () => {
-    state.profileName = pname.value;
-    renderShare();
-  });
-
-  $('lang').addEventListener('click', () => {
-    setLang(getLang() === 'zh' ? 'en' : 'zh');
-    applyI18n();
-    renderOptions();
-    renderAll();
-    renderTabs();
-  });
+  $('lang').addEventListener('click', () => void toggleLang());
   for (const b of $('theme').querySelectorAll<HTMLButtonElement>('button')) b.addEventListener('click', () => applyTheme(b.dataset.themeChoice as Theme));
+  darkMq.addEventListener('change', () => applyTheme((store.get('theme') as Theme) ?? 'system'));
+  $('palette-btn').addEventListener('click', () => void openPalette());
 
   document.addEventListener('keydown', (e) => {
     const mod = e.ctrlKey || e.metaKey;
+    const inField = !!(e.target as HTMLElement).closest('input, textarea, select, [contenteditable]');
     if (mod && e.key === 'Enter') {
       e.preventDefault();
       runConvert();
     } else if (mod && (e.key === 's' || e.key === 'S')) {
       e.preventDefault();
-      download();
-    } else if (e.key === '/' && !mod && !e.altKey) {
-      const el = e.target as HTMLElement;
-      if (el.closest('input, textarea, select, [contenteditable]')) return;
+      download($('download'));
+    } else if (mod && (e.key === 'k' || e.key === 'K')) {
+      e.preventDefault();
+      void openPalette();
+    } else if (e.altKey && !mod && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      e.preventDefault();
+      const i = TARGETS.findIndex((x) => x.id === state.target);
+      const j = (i + (e.key === 'ArrowDown' ? 1 : -1) + TARGETS.length) % TARGETS.length;
+      selectTarget(TARGETS[j].id);
+      $(`target-${TARGETS[j].id}`).focus();
+    } else if (e.altKey && !mod && /^Digit[1-6]$/.test(e.code)) {
+      e.preventDefault();
+      setTab(TABS[Number(e.code.slice(5)) - 1], true);
+    } else if (e.key === '/' && !mod && !e.altKey && !inField) {
       e.preventDefault();
       setTab('nodes');
       $('node-search').focus();
@@ -820,46 +996,41 @@ function wire() {
   });
 }
 
-/** Is this page served by `submorph serve`? Then server mode is on by default. */
-async function detectOwnServer() {
-  const base = pageBase();
-  const info = await detectServer(base);
-  if (info) {
-    const badge = $('server-badge');
-    badge.dataset.version = info.version;
-    badge.textContent = t('server.badge', { version: info.version });
-    badge.hidden = false;
-    $('server-note').hidden = false;
-    if (!state.server.trim() || state.server.trim() === base) {
-      state.server = base;
-      $<HTMLInputElement>('server').value = base;
-      state.serverIsSelf = true;
-      state.serverInfo = info;
-      renderServerStatus();
-      if (state.tab === 'share') renderShare();
-      return;
-    }
-  }
-  if (state.server.trim()) checkServer(0);
-  else renderServerStatus();
+async function applySetupFromHash() {
+  if (!location.hash.includes('setup=')) return;
+  const { decodeSetup } = await import('./ui/subconv');
+  const s = decodeSetup(location.hash);
+  if (!s) return;
+  if (s.target) state.target = s.target;
+  if (s.ops) state.ops = { ...DEFAULT_OPS, ...s.ops };
+  if (s.options) Object.assign(state.options, s.options);
+  store.set('target', state.target);
+  store.set('ops', JSON.stringify(state.ops));
+  store.set('options', JSON.stringify(state.options));
+  history.replaceState(null, '', location.pathname + location.search);
+  setTimeout(() => toast(t('setup.applied')), 300);
 }
 
 async function boot() {
-  initLang();
+  await loadLang(initLang());
   applyTheme((store.get('theme') as Theme) ?? 'system');
+  await applySetupFromHash();
   applyI18n();
   wire();
   renderTabs();
   renderAll();
+  const params = new URLSearchParams(location.search);
+  const tab = params.get('tab');
+  if (tab && (TABS as string[]).includes(tab)) setTab(tab as Tab);
+  if (params.get('process') !== null) setSourceTab('process');
   try {
     const info = await engine.info();
     state.engineKind = info.kind;
     state.engineVersion = info.version;
     state.optionSpecs = info.options;
     const badge = $('engine-badge');
-    badge.hidden = false;
+    badge.hidden = info.kind === 'wasm';
     badge.dataset.kind = info.kind;
-    badge.dataset.i18n = `engine.${info.kind}`;
     badge.textContent = t(`engine.${info.kind}` as Key);
     const note = $('mock-note');
     note.hidden = info.kind !== 'mock';
@@ -869,15 +1040,12 @@ async function boot() {
       note.title = info.fallbackReason;
     }
     $('engine-version').textContent = `submorph ${info.version}`;
-    renderOptions();
+    if (state.stab === 'process') void renderProcessForm();
   } catch {
-    /* engine failed to start; conversions will report it */
+    /* the engine failed to start; conversions will report it */
   }
   void detectOwnServer();
-  const params = new URLSearchParams(location.search);
-  if (params.has('demo')) setInput(SAMPLE_INPUT);
-  const tab = params.get('tab');
-  if (tab && ['output', 'nodes', 'matrix', 'diagnostics', 'share'].includes(tab)) setTab(tab as Tab);
+  if (params.has('demo')) void loadDemo();
   registerServiceWorker(() => toast(t('offline.ready')));
 }
 

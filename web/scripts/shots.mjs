@@ -1,15 +1,16 @@
-// Screenshots and load timing of the built page.
-// Usage: npx vite build && PLAYWRIGHT=/path/to/playwright/index.mjs node scripts/shots.mjs [outDir]
+// Screenshots of the built page in every state worth reviewing.
+// Usage: npx vite build && PLAYWRIGHT=/path/to/playwright/index.mjs node scripts/shots.mjs [outDir] [filter]
+// Set FONTCONFIG_FILE to a config with a colour emoji font so flags render.
 import { spawn } from 'node:child_process';
-import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
-import { gzipSync } from 'node:zlib';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 const { chromium } = await import(process.env.PLAYWRIGHT ?? 'playwright');
-const out = process.argv[2] ?? '../../web-shots';
+const out = process.argv[2] ?? '../../web-shots-v2';
+const only = process.argv[3] ? new RegExp(process.argv[3]) : null;
 mkdirSync(out, { recursive: true });
 
-const PORT = 4179;
+const PORT = 4181;
 const server = spawn('node_modules/.bin/vite', ['preview', '--port', String(PORT), '--strictPort'], { stdio: 'pipe' });
 await new Promise((res, rej) => {
   server.stdout.on('data', (d) => String(d).includes(String(PORT)) && res());
@@ -17,122 +18,193 @@ await new Promise((res, rej) => {
   setTimeout(() => rej(new Error('preview did not start')), 20000);
 });
 const base = `http://localhost:${PORT}/`;
-
 const browser = await chromium.launch();
+process.on('exit', () => server.kill());
+process.on('uncaughtException', (e) => {
+  console.error(e);
+  server.kill();
+  process.exit(2);
+});
 const errors = [];
-const timings = [];
-
-const loaded = new Set();
-async function page(viewport, scheme, mobile) {
-  const ctx = await browser.newContext({ viewport, colorScheme: scheme, deviceScaleFactor: mobile ? 2 : 1, isMobile: mobile, hasTouch: mobile, serviceWorkers: 'block' });
-  const p = await ctx.newPage();
-  p.on('request', (r) => r.url().startsWith(base) && loaded.add(new URL(r.url()).pathname.replace(/^\//, '') || 'index.html'));
-  // sub.example.com stands for a remote submorph server in the share shots.
-  await p.route('https://sub.example.com/**', (r) =>
-    r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ ok: true, name: 'submorph', version: '0.1.0', auth: true, shortLinks: true, maxUrls: 8, web: true }) }),
-  );
-  p.on('console', (m) => m.type() === 'error' && errors.push(`${scheme}/${viewport.width}: ${m.text()}`));
-  p.on('pageerror', (e) => errors.push(`${scheme}/${viewport.width}: ${e.message}`));
-  return { ctx, p };
-}
-
-async function shoot(name, viewport, scheme, mobile, setup) {
-  const { ctx, p } = await page(viewport, scheme, mobile);
-  const t0 = Date.now();
-  await p.goto(`${base}?demo`, { waitUntil: 'load' });
-  await p.waitForSelector('#code-inner .l', { timeout: 10000 });
-  const firstOutput = Date.now() - t0;
-  await p.waitForFunction(() => document.querySelector('.t-count')?.textContent !== '', null, { timeout: 10000 });
-  const nav = await p.evaluate(() => {
-    const n = performance.getEntriesByType('navigation')[0];
-    const fcp = performance.getEntriesByName('first-contentful-paint')[0];
-    return { dcl: Math.round(n.domContentLoadedEventEnd), load: Math.round(n.loadEventEnd), fcp: fcp ? Math.round(fcp.startTime) : null };
-  });
-  const engine = await p.evaluate(() => document.getElementById('engine-badge')?.dataset.kind ?? null);
-  timings.push({ name, engine, firstOutputMs: firstOutput, ...nav });
-  if (setup) await setup(p);
-  await p.waitForTimeout(250);
-  await p.screenshot({ path: join(out, `${name}.png`), fullPage: true });
-  await ctx.close();
-}
 
 const desktop = { width: 1440, height: 900 };
 const mobile = { width: 390, height: 844 };
+const tablet = { width: 900, height: 1100 };
 
-for (const scheme of ['light', 'dark']) {
-  await shoot(`desktop-${scheme}`, desktop, scheme, false);
-  await shoot(`mobile-${scheme}`, mobile, scheme, true);
-}
-await shoot('desktop-light-matrix', desktop, 'light', false, (p) => p.click('#tab-matrix'));
-await shoot('desktop-dark-diagnostics', desktop, 'dark', false, async (p) => {
-  await p.click('label[for="target-clash"]');
-  await p.click('#tab-diagnostics');
-});
-await shoot('desktop-light-nodes', desktop, 'light', false, async (p) => {
-  await p.click('label[for="target-quantumultx"]');
-  await p.click('#tab-nodes');
-  await p.click('[data-filter="dropped"]');
-});
-await shoot('desktop-light-share', desktop, 'light', false, async (p) => {
-  await p.click('#tab-share');
-  await p.fill('#server', 'https://sub.example.com');
-  await p.fill('#source', 'https://provider.example.com/api/v1/client/subscribe?token=demo');
-  await p.waitForSelector('#server-status[data-state="ok"]', { timeout: 10000 });
-});
-await shoot('desktop-light-share-static', desktop, 'light', false, (p) => p.click('#tab-share'));
-await shoot('mobile-light-matrix', mobile, 'light', true, (p) => p.click('#tab-matrix'));
-await shoot('mobile-dark-share', mobile, 'dark', true, async (p) => {
-  await p.click('#tab-share');
-  await p.fill('#server', 'https://sub.example.com');
-  await p.fill('#source', 'https://provider.example.com/api/v1/client/subscribe?token=demo');
-  await p.waitForSelector('#server-status[data-state="ok"]', { timeout: 10000 });
-});
-// Served by `submorph serve` (when SUBMORPH_BIN points at a build with the
-// server feature): server mode connects by itself.
-if (process.env.SUBMORPH_BIN) {
-  const { mkdtempSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
-  const SPORT = 4181;
-  const dir = mkdtempSync(join(tmpdir(), 'submorph-shots-'));
-  const srv = spawn(process.env.SUBMORPH_BIN, ['serve', '--listen', `127.0.0.1:${SPORT}`, '--web-root', 'dist', '--short-links', join(dir, 'short.jsonl'), '--quiet'], { stdio: 'pipe' });
-  await new Promise((res, rej) => {
-    srv.stderr.on('data', (d) => String(d).includes('listening') && res());
-    srv.on('exit', (c) => rej(new Error(`submorph serve exited ${c}`)));
-    setTimeout(() => rej(new Error('submorph serve did not start')), 20000);
-  });
-  const own = `http://127.0.0.1:${SPORT}/`;
-  for (const [name, scheme, vp, mob] of [
-    ['served-desktop-light-share', 'light', desktop, false],
-    ['served-mobile-dark-share', 'dark', mobile, true],
-  ]) {
-    const { ctx, p } = await page(vp, scheme, mob);
-    await p.goto(`${own}?demo`, { waitUntil: 'load' });
-    await p.waitForSelector('#server-badge:not([hidden])', { timeout: 10000 });
-    await p.click('#tab-share');
-    await p.fill('#source', 'https://provider.example.com/api/v1/client/subscribe?token=demo');
-    await p.waitForSelector('#server-status[data-state="ok"]', { timeout: 10000 });
-    await p.waitForTimeout(250);
-    await p.screenshot({ path: join(out, `${name}.png`), fullPage: true });
-    await ctx.close();
+/** A 5000-node base64 subscription of fake example.com servers. */
+export function bigInput(n = 5000) {
+  const lines = [];
+  for (let i = 0; i < n; i++) {
+    const r = ['HK', 'JP', 'SG', 'US', 'TW'][i % 5];
+    lines.push(`trojan://demo-only@${r.toLowerCase()}${i}.example.com:443?sni=${r.toLowerCase()}${i}.example.com#${r}%20${String(i).padStart(4, '0')}`);
   }
-  srv.kill();
+  return lines.join('\n');
 }
-await shoot('tablet-light', { width: 900, height: 1000 }, 'light', false);
-await shoot('desktop-light-zh', desktop, 'light', false, (p) => p.click('#lang'));
+
+async function shoot(name, { viewport = desktop, scheme = 'light', lang = 'en', url = '?demo', setup, full = false, wait = '.summary:not([hidden])' } = {}) {
+  if (only && !only.test(name)) return;
+  const isMobile = viewport.width < 600;
+  const ctx = await browser.newContext({ viewport, colorScheme: scheme, deviceScaleFactor: isMobile ? 2 : 1, isMobile, hasTouch: isMobile, serviceWorkers: 'block', reducedMotion: 'reduce' });
+  await ctx.addInitScript((l) => localStorage.setItem('submorph.lang', l), lang);
+  const p = await ctx.newPage();
+  await p.route('https://sub.example.com/**', (r) =>
+    r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ ok: true, name: 'submorph', version: '0.1.0', auth: false, shortLinks: true, maxUrls: 8, web: true }) }),
+  );
+  p.on('console', (m) => m.type() === 'error' && errors.push(`${name}: ${m.text()}`));
+  p.on('pageerror', (e) => errors.push(`${name}: ${e.message}`));
+  await p.goto(base + url, { waitUntil: 'load' });
+  if (wait) await p.waitForSelector(wait, { timeout: 15000 });
+  await p.waitForFunction(() => !document.querySelector('.result.busy'));
+  if (setup) await setup(p);
+  await p.waitForTimeout(350);
+  await p.screenshot({ path: join(out, `${name}.png`), fullPage: full });
+  await ctx.close();
+}
+
+const share = async (p) => {
+  await p.click('#tab-share');
+  await p.waitForSelector('#setup-link button');
+  await p.fill('#server', 'https://sub.example.com');
+  await p.fill('#source', 'https://provider.example.com/api/v1/client/subscribe?token=demo');
+  await p.waitForSelector('#qr-fig:not([hidden])');
+};
+const processOps = async (p) => {
+  await p.click('#stab-process');
+  await p.waitForSelector('.proc-sec');
+  await p.fill('.proc-sec[data-sec="filter"] input[type="text"] >> nth=1', 'Home');
+  await p.click('.proc-sec[data-sec="names"] summary');
+  await p.click('.proc-sec[data-sec="groups"] summary');
+  await p.check('.proc-sec[data-sec="groups"] input >> nth=0');
+  await p.check('.proc-sec[data-sec="groups"] input >> nth=1');
+  await p.waitForTimeout(800);
+};
+
+for (const scheme of ['light', 'dark'])
+  for (const lang of ['en', 'zh']) {
+    await shoot(`desktop-${scheme}-${lang}`, { scheme, lang });
+    await shoot(`mobile-${scheme}-${lang}`, { scheme, lang, viewport: mobile, full: true });
+  }
+await shoot('desktop-light-en-empty', { url: '', wait: '.empty-state h3' });
+await shoot('desktop-dark-zh-empty', { url: '', scheme: 'dark', lang: 'zh', wait: '.empty-state h3' });
+await shoot('mobile-light-en-empty', { url: '', viewport: mobile, wait: '.empty-state h3', full: true });
+await shoot('desktop-light-en-error', {
+  url: '',
+  wait: null,
+  setup: async (p) => {
+    await p.fill('#input', 'proxies:\n  - {name: broken, type: ss, server: [oops\n');
+    await p.waitForSelector('#error:not([hidden])');
+  },
+});
+await shoot('desktop-light-en-strict', {
+  setup: async (p) => {
+    await p.click('label[for="target-clash"]');
+    await p.click('#stab-process');
+    await p.click('.proc-sec[data-sec="output"] summary');
+    await p.check('#opt-strict');
+    await p.waitForSelector('#error:not([hidden])');
+  },
+  wait: '.summary',
+});
+await shoot('desktop-light-en-link', {
+  url: '',
+  wait: null,
+  setup: async (p) => {
+    await p.fill('#input', 'https://api.example.com/sub?target=clash&url=https%3A%2F%2Fprovider.example.com%2Fs&emoji=true&include=HK%7CJP&udp=true');
+    await p.waitForSelector('#link-card:not([hidden]) button');
+  },
+});
+await shoot('desktop-light-en-nodes', {
+  setup: async (p) => {
+    await p.click('label[for="target-quantumultx"]');
+    await p.waitForTimeout(300);
+    await p.click('#tab-nodes');
+    await p.waitForSelector('#node-rows tr');
+  },
+});
+await shoot('desktop-dark-en-report', {
+  scheme: 'dark',
+  setup: async (p) => {
+    await p.click('label[for="target-surge"]');
+    await p.waitForTimeout(300);
+    await p.click('#tab-diagnostics');
+    await p.waitForSelector('.rgroup');
+  },
+});
+await shoot('desktop-light-zh-report', {
+  lang: 'zh',
+  setup: async (p) => {
+    await p.click('label[for="target-clash"]');
+    await p.waitForTimeout(300);
+    await p.click('#tab-diagnostics');
+    await p.waitForSelector('.rgroup');
+  },
+});
+await shoot('desktop-light-en-changes', {
+  setup: async (p) => {
+    await p.click('#tab-compare');
+    await processOps(p);
+    await p.waitForSelector('.dl.add');
+  },
+});
+await shoot('desktop-dark-en-changes-split', {
+  scheme: 'dark',
+  setup: async (p) => {
+    await p.click('#tab-compare');
+    await processOps(p);
+    await p.click('#compare-bar [role="radio"] >> nth=1');
+    await p.waitForSelector('.split .dl');
+  },
+});
+await shoot('desktop-light-en-matrix', { setup: (p) => p.click('#tab-matrix') });
+await shoot('desktop-dark-zh-matrix', { scheme: 'dark', lang: 'zh', setup: (p) => p.click('#tab-matrix') });
+await shoot('desktop-light-en-share', { setup: share });
+await shoot('desktop-dark-zh-share', { scheme: 'dark', lang: 'zh', setup: share });
+await shoot('desktop-light-en-process', { setup: processOps });
+await shoot('desktop-dark-zh-process', { scheme: 'dark', lang: 'zh', setup: processOps });
+await shoot('desktop-light-en-palette', {
+  setup: async (p) => {
+    await p.keyboard.press('Control+k');
+    await p.keyboard.type('su');
+    await p.waitForSelector('.palette[open]');
+  },
+});
+await shoot('desktop-dark-en-palette', {
+  scheme: 'dark',
+  setup: async (p) => {
+    await p.click('#palette-btn');
+    await p.waitForSelector('.palette[open]');
+  },
+});
+await shoot('desktop-light-en-huge', {
+  url: '',
+  wait: null,
+  setup: async (p) => {
+    await p.evaluate((text) => {
+      const ta = document.getElementById('input');
+      ta.value = text;
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    }, bigInput());
+    await p.waitForSelector('.summary:not([hidden])', { timeout: 30000 });
+    await p.waitForFunction(() => document.querySelector('.t-count')?.textContent !== '', null, { timeout: 30000 });
+    await p.evaluate(() => (document.getElementById('code').scrollTop = 40000));
+  },
+});
+await shoot('mobile-dark-en-report', {
+  scheme: 'dark',
+  viewport: mobile,
+  setup: async (p) => {
+    await p.click('label[for="target-surge"]');
+    await p.click('#tab-diagnostics');
+    await p.waitForSelector('.rgroup');
+  },
+});
+await shoot('mobile-light-zh-matrix', { lang: 'zh', viewport: mobile, setup: (p) => p.click('#tab-matrix') });
+await shoot('mobile-light-en-share', { viewport: mobile, setup: share, full: true });
+await shoot('mobile-light-en-process', { viewport: mobile, setup: processOps, full: true });
+await shoot('tablet-light-en', { viewport: tablet });
+await shoot('tablet-dark-zh', { viewport: tablet, scheme: 'dark', lang: 'zh' });
 
 await browser.close();
 server.kill();
-
-// gzip size of every built file, and of what a first load actually requests
-// (the mock engine is only fetched when the wasm engine fails to load).
-const dist = 'dist';
-const files = ['index.html', ...readdirSync(join(dist, 'assets')).map((f) => `assets/${f}`)];
-const sizes = files.map((f) => {
-  const buf = readFileSync(join(dist, f));
-  return { file: f, raw: buf.length, gz: gzipSync(buf, { level: 9 }).length, loaded: loaded.has(f) };
-});
-const sum = (xs) => xs.reduce((a, s) => ({ raw: a.raw + s.raw, gz: a.gz + s.gz }), { raw: 0, gz: 0 });
-const total = sum(sizes);
-const firstLoad = sum(sizes.filter((s) => s.loaded));
-console.log(JSON.stringify({ timings, sizes, total, firstLoad, errors }, null, 2));
+console.log(JSON.stringify({ errors }, null, 2));
 process.exit(errors.length ? 1 : 0);

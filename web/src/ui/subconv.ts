@@ -6,7 +6,7 @@
  * into a shareable `#setup=` hash. Pure; tested.
  */
 import { resolveTarget, type TargetId } from '../engine';
-import { DEFAULT_OPS, normaliseOps, type Ops } from './pipeline';
+import { DEFAULT_OPS, normaliseOps, type Ops } from './ops';
 
 export interface ImportedLink {
   kind: 'subconverter' | 'submorph';

@@ -29,6 +29,8 @@ export interface VirtualOpts {
   threshold?: number;
   /** Offset of `body` from the top of `scroller`'s content (e.g. a sticky table header). */
   offset?: () => number;
+  /** Called with the first rendered row (0 when not virtual), e.g. to offset line numbers. */
+  onWindow?: (start: number) => void;
 }
 
 export class VirtualList {
@@ -52,6 +54,7 @@ export class VirtualList {
     this.count = count;
     this.win = { start: -1, end: -1 };
     if (!this.virtual) {
+      this.o.onWindow?.(0);
       const frag = document.createDocumentFragment();
       for (let i = 0; i < count; i++) frag.append(this.o.render(i));
       this.o.body.replaceChildren(frag);
@@ -80,6 +83,7 @@ export class VirtualList {
     const w = windowFor(top, scroller.clientHeight || 600, rowHeight, this.count);
     if (w.start === this.win.start && w.end === this.win.end) return;
     this.win = w;
+    this.o.onWindow?.(w.start);
     const frag = document.createDocumentFragment();
     frag.append(this.o.spacer(w.start * rowHeight));
     for (let i = w.start; i < w.end; i++) frag.append(this.o.render(i));
