@@ -1,0 +1,578 @@
+use super::*;
+use std::io::Write;
+use std::net::TcpListener;
+
+/// path, status, extra headers, body
+type Route = (&'static str, u16, Vec<(&'static str, String)>, Vec<u8>);
+
+/// A tiny upstream HTTP server on 127.0.0.1: path → (status, headers, body).
+pub(crate) fn upstream(routes: Vec<Route>) -> String {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let Ok(mut s) = s else { continue };
+            let mut buf = [0u8; 4096];
+            let n = s.read(&mut buf).unwrap_or(0);
+            let head = String::from_utf8_lossy(&buf[..n]).to_string();
+            let path = head.split_whitespace().nth(1).unwrap_or("/").to_string();
+            let r = routes.iter().find(|(p, ..)| *p == path);
+            let (status, hdrs, body) = match r {
+                Some((_, st, h, b)) => (*st, h.clone(), b.clone()),
+                None => (404, vec![], b"nope".to_vec()),
+            };
+            let mut out = format!(
+                "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n",
+                body.len()
+            );
+            for (k, v) in hdrs {
+                out.push_str(&format!("{k}: {v}\r\n"));
+            }
+            out.push_str("\r\n");
+            let _ = s.write_all(out.as_bytes());
+            let _ = s.write_all(&body);
+        }
+    });
+    format!("http://{addr}")
+}
+
+const LINKS: &str = "trojan://pw@hk.example.com:443?sni=hk.example.com#HK\nss://YWVzLTEyOC1nY206cGFzcw@jp.example.com:8388#JP\n";
+
+fn state(f: impl FnOnce(&mut Settings)) -> State {
+    let mut s = Settings {
+        quiet: true,
+        ..Settings::default()
+    };
+    f(&mut s);
+    State::new(s).unwrap()
+}
+
+fn get(st: &State, path_query: &str) -> Resp {
+    req(st, "GET", path_query, vec![], vec![])
+}
+
+fn req(
+    st: &State,
+    method: &str,
+    path_query: &str,
+    headers: Vec<(&str, &str)>,
+    body: Vec<u8>,
+) -> Resp {
+    let (path, query) = path_query.split_once('?').unwrap_or((path_query, ""));
+    handle(
+        st,
+        &Req {
+            method: method.into(),
+            path: path.into(),
+            query: query.into(),
+            headers: headers
+                .into_iter()
+                .map(|(k, v)| (k.into(), v.into()))
+                .collect(),
+            body,
+            ip: "203.0.113.9".parse().unwrap(),
+        },
+    )
+}
+
+fn enc(s: &str) -> String {
+    url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
+}
+
+fn body(r: &Resp) -> String {
+    String::from_utf8_lossy(&r.body).into_owned()
+}
+
+#[test]
+fn health_is_public_and_describes_the_server() {
+    let st = state(|s| s.token = Some("t0ken".into()));
+    let r = get(&st, "/api/health");
+    assert_eq!(r.status, 200);
+    let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+    assert_eq!(v["name"], "submorph");
+    assert_eq!(v["auth"], true);
+    assert_eq!(v["shortLinks"], false);
+    assert_eq!(r.get_header("Access-Control-Allow-Origin"), Some("*"));
+}
+
+#[test]
+fn ssrf_guard_blocks_loopback_private_and_metadata_targets() {
+    let up = upstream(vec![("/sub", 200, vec![], LINKS.as_bytes().to_vec())]);
+    let st = state(|_| {});
+    for u in [
+        format!("{up}/sub"),
+        "http://localhost:1/x".into(),
+        "http://169.254.169.254/latest/meta-data/".into(),
+        "http://[::1]:80/".into(),
+        "http://10.0.0.1/".into(),
+        "http://0x7f000001/".into(),
+    ] {
+        let r = get(&st, &format!("/sub?target=mihomo&url={}", enc(&u)));
+        assert_eq!(r.status, 403, "{u}: {}", body(&r));
+        assert!(
+            body(&r).contains("private or reserved"),
+            "{u}: {}",
+            body(&r)
+        );
+    }
+    for u in [
+        "file:///etc/passwd",
+        "gopher://example.com/",
+        "ftp://example.com/x",
+    ] {
+        let r = get(&st, &format!("/sub?target=mihomo&url={}", enc(u)));
+        assert_eq!(r.status, 400, "{u}");
+    }
+}
+
+#[test]
+fn redirects_to_private_addresses_are_blocked_even_when_allowed_hosts_redirect() {
+    // The first hop is private too here (the test has no public host), so
+    // check the hop logic directly: a redirect target is re-checked.
+    let up = upstream(vec![
+        (
+            "/r",
+            302,
+            vec![("Location", "file:///etc/passwd".into())],
+            vec![],
+        ),
+        ("/loop", 302, vec![("Location", "/loop".into())], vec![]),
+    ]);
+    let fo = FetchOptions {
+        block_private: false,
+        max_redirects: 3,
+        ..FetchOptions::default()
+    };
+    assert!(matches!(
+        fetch::fetch(&format!("{up}/r"), &fo),
+        Err(FetchError::BadUrl(_))
+    ));
+    assert_eq!(
+        fetch::fetch(&format!("{up}/loop"), &fo).unwrap_err(),
+        FetchError::TooManyRedirects
+    );
+}
+
+#[test]
+fn sub_fetches_converts_and_passes_headers_through() {
+    let up = upstream(vec![
+        (
+            "/a",
+            200,
+            vec![
+                (
+                    "subscription-userinfo",
+                    "upload=1; download=2; total=100; expire=2000".into(),
+                ),
+                (
+                    "Content-Disposition",
+                    "attachment; filename*=UTF-8''%E6%9C%BA%E5%9C%BA.yaml".into(),
+                ),
+                ("profile-update-interval", "12".into()),
+            ],
+            LINKS.as_bytes().to_vec(),
+        ),
+        (
+            "/b",
+            200,
+            vec![(
+                "subscription-userinfo",
+                "upload=10; download=20; total=50; expire=1000".into(),
+            )],
+            b"trojan://pw@us.example.com:443?sni=us.example.com#US\n".to_vec(),
+        ),
+    ]);
+    let st = state(|s| s.fetch.block_private = false);
+    let r = get(
+        &st,
+        &format!("/sub?target=mihomo&url={}", enc(&format!("{up}/a"))),
+    );
+    assert_eq!(r.status, 200, "{}", body(&r));
+    assert!(body(&r).contains("hk.example.com"));
+    assert_eq!(
+        r.get_header("Content-Type"),
+        Some("text/yaml; charset=utf-8")
+    );
+    assert_eq!(
+        r.get_header("subscription-userinfo"),
+        Some("upload=1; download=2; total=100; expire=2000")
+    );
+    assert_eq!(r.get_header("profile-update-interval"), Some("12"));
+    let cd = r.get_header("Content-Disposition").unwrap();
+    assert!(
+        cd.contains("filename*=UTF-8''%E6%9C%BA%E5%9C%BA.yaml"),
+        "{cd}"
+    );
+    assert_eq!(r.get_header("Cache-Control"), Some("no-store"));
+    // two sources: nodes merged, traffic summed, earliest expiry
+    let r = get(
+        &st,
+        &format!(
+            "/sub?target=sing-box&url={}&url={}&filename=mine",
+            enc(&format!("{up}/a")),
+            enc(&format!("{up}/b"))
+        ),
+    );
+    assert_eq!(r.status, 200, "{}", body(&r));
+    let out = body(&r);
+    assert!(out.contains("us.example.com") && out.contains("hk.example.com"));
+    assert_eq!(
+        r.get_header("subscription-userinfo"),
+        Some("upload=11; download=22; total=150; expire=1000")
+    );
+    assert!(
+        r.get_header("Content-Disposition")
+            .unwrap()
+            .contains("mine.json")
+    );
+    // upstream error and limits
+    let r = get(
+        &st,
+        &format!("/sub?target=mihomo&url={}", enc(&format!("{up}/missing"))),
+    );
+    assert_eq!(r.status, 502);
+    assert!(body(&r).contains("404"));
+    assert_eq!(get(&st, "/sub?target=mihomo").status, 400);
+    assert_eq!(
+        get(
+            &st,
+            &format!("/sub?target=nope&url={}", enc(&format!("{up}/a")))
+        )
+        .status,
+        400
+    );
+    let many: String = (0..9)
+        .map(|_| format!("&url={}", enc(&format!("{up}/a"))))
+        .collect();
+    assert_eq!(get(&st, &format!("/sub?target=uri{many}")).status, 400);
+}
+
+#[test]
+fn upstream_size_cap_is_enforced() {
+    let up = upstream(vec![("/big", 200, vec![], vec![b'a'; 4096])]);
+    let st = state(|s| {
+        s.fetch.block_private = false;
+        s.fetch.max_bytes = 1000;
+    });
+    let r = get(
+        &st,
+        &format!("/sub?target=mihomo&url={}", enc(&format!("{up}/big"))),
+    );
+    assert_eq!(r.status, 502);
+    assert!(body(&r).contains("limit"), "{}", body(&r));
+}
+
+#[test]
+fn strict_sub_fails_when_something_is_dropped() {
+    let up = upstream(vec![(
+        "/a",
+        200,
+        vec![],
+        b"vless://11111111-2222-3333-4444-555555555555@v.example.com:443?security=tls#V\n".to_vec(),
+    )]);
+    let st = state(|s| s.fetch.block_private = false);
+    let r = get(
+        &st,
+        &format!("/sub?target=clash&strict=1&url={}", enc(&format!("{up}/a"))),
+    );
+    assert_eq!(r.status, 422, "{}", body(&r));
+}
+
+#[test]
+fn token_is_required_everywhere_but_health_and_short_links() {
+    let st = state(|s| s.token = Some("s3cret".into()));
+    assert_eq!(
+        get(&st, "/sub?target=mihomo&url=https%3A%2F%2Fexample.com").status,
+        401
+    );
+    assert_eq!(
+        req(&st, "POST", "/convert?target=mihomo", vec![], LINKS.into()).status,
+        401
+    );
+    assert_eq!(
+        req(&st, "POST", "/api/convert", vec![], b"{}".to_vec()).status,
+        401
+    );
+    assert_eq!(
+        req(
+            &st,
+            "POST",
+            "/convert?target=mihomo&token=wrong",
+            vec![],
+            LINKS.into()
+        )
+        .status,
+        401
+    );
+    assert_eq!(
+        req(
+            &st,
+            "POST",
+            "/convert?target=mihomo&token=s3cret",
+            vec![],
+            LINKS.into()
+        )
+        .status,
+        200
+    );
+    assert_eq!(
+        req(
+            &st,
+            "POST",
+            "/convert?target=mihomo",
+            vec![("Authorization", "Bearer s3cret")],
+            LINKS.into()
+        )
+        .status,
+        200
+    );
+    assert_eq!(
+        req(
+            &st,
+            "POST",
+            "/convert?target=mihomo",
+            vec![("X-Submorph-Token", "s3cret")],
+            LINKS.into()
+        )
+        .status,
+        200
+    );
+}
+
+#[test]
+fn convert_endpoints_match_the_library() {
+    let st = state(|_| {});
+    let r = req(
+        &st,
+        "POST",
+        "/convert?target=sing-box",
+        vec![],
+        LINKS.into(),
+    );
+    assert_eq!(r.status, 200);
+    let lib = crate::convert(LINKS, "sing-box", &ConvertOptions::default()).unwrap();
+    assert_eq!(body(&r), lib.output);
+    assert!(
+        r.get_header("X-Submorph-Diagnostics")
+            .unwrap()
+            .starts_with("error=0")
+    );
+    assert_eq!(
+        req(
+            &st,
+            "POST",
+            "/convert?target=sing-box",
+            vec![],
+            b"<html>".to_vec()
+        )
+        .status,
+        422
+    );
+    let j =
+        serde_json::json!({"input": LINKS, "target": "surge", "options": {"add_defaults": false}});
+    let r = req(&st, "POST", "/api/convert", vec![], j.to_string().into());
+    let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+    assert_eq!(v["ok"], true);
+    let opts = ConvertOptions {
+        add_defaults: false,
+        ..Default::default()
+    };
+    assert_eq!(
+        v["result"]["output"],
+        crate::convert(LINKS, "surge", &opts).unwrap().output
+    );
+    let m = req(
+        &st,
+        "POST",
+        "/api/matrix",
+        vec![],
+        serde_json::json!({"input": LINKS}).to_string().into(),
+    );
+    let v: serde_json::Value = serde_json::from_slice(&m.body).unwrap();
+    assert_eq!(v["result"]["targets"].as_array().unwrap().len(), 12);
+    assert_eq!(
+        req(&st, "POST", "/api/convert", vec![], b"not json".to_vec()).status,
+        400
+    );
+    assert_eq!(get(&st, "/convert").status, 405);
+}
+
+#[test]
+fn short_links_round_trip_without_the_token_and_hide_the_query() {
+    let up = upstream(vec![("/a", 200, vec![], LINKS.as_bytes().to_vec())]);
+    let dir = std::env::temp_dir().join(format!("submorph-srv-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("short.jsonl");
+    let _ = std::fs::remove_file(&file);
+    let st = state(|s| {
+        s.fetch.block_private = false;
+        s.token = Some("tok".into());
+        s.short_links = Some(file.clone());
+    });
+    let link = format!(
+        "https://sub.example.com/sub?target=mihomo&token=tok&url={}",
+        enc(&format!("{up}/a"))
+    );
+    let r = req(
+        &st,
+        "POST",
+        "/api/short?token=tok",
+        vec![],
+        serde_json::json!({"link": link}).to_string().into(),
+    );
+    assert_eq!(r.status, 200, "{}", body(&r));
+    let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+    let path = v["path"].as_str().unwrap().to_string();
+    assert!(path.starts_with("/s/"));
+    // no token needed for the short link itself
+    let r = get(&st, &path);
+    assert_eq!(r.status, 200, "{}", body(&r));
+    assert!(body(&r).contains("hk.example.com"));
+    let stored = std::fs::read_to_string(&file).unwrap();
+    assert!(!stored.contains("127.0.0.1") && !stored.contains("tok"));
+    assert_eq!(get(&st, "/s/AAAAAAAAAAAAAAAAAAAAAA").status, 404);
+    // bad links are refused
+    let bad = req(
+        &st,
+        "POST",
+        "/api/short?token=tok",
+        vec![],
+        br#"{"link":"https://x/sub?target=nope&url=https%3A%2F%2Fa"}"#.to_vec(),
+    );
+    assert_eq!(bad.status, 400);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn rate_limit_answers_429_with_retry_after() {
+    let st = state(|s| s.rate_limit = 2);
+    assert_eq!(
+        req(&st, "POST", "/convert?target=uri", vec![], LINKS.into()).status,
+        200
+    );
+    assert_eq!(
+        req(&st, "POST", "/convert?target=uri", vec![], LINKS.into()).status,
+        200
+    );
+    let r = req(&st, "POST", "/convert?target=uri", vec![], LINKS.into());
+    assert_eq!(r.status, 429);
+    assert!(r.get_header("Retry-After").unwrap().parse::<u64>().unwrap() >= 1);
+    // health is never limited
+    assert_eq!(get(&st, "/api/health").status, 200);
+}
+
+#[test]
+fn static_files_are_served_safely() {
+    let dir = std::env::temp_dir().join(format!("submorph-web-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("assets")).unwrap();
+    std::fs::write(dir.join("index.html"), "<!doctype html>hi").unwrap();
+    std::fs::write(dir.join("assets/a-1.wasm"), [0, 97, 115, 109]).unwrap();
+    let st = state(|s| s.web_root = Some(dir.clone()));
+    let r = get(&st, "/");
+    assert_eq!(r.status, 200);
+    assert_eq!(
+        r.get_header("Content-Type"),
+        Some("text/html; charset=utf-8")
+    );
+    let r = get(&st, "/assets/a-1.wasm");
+    assert_eq!(r.get_header("Content-Type"), Some("application/wasm"));
+    assert!(r.get_header("Cache-Control").unwrap().contains("immutable"));
+    for p in [
+        "/../etc/passwd",
+        "/assets/../../x",
+        "/%2e%2e/x",
+        "/a\\b",
+        "/missing",
+    ] {
+        assert_eq!(get(&st, p).status, 404, "{p}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn trusted_proxy_headers_only_count_when_enabled() {
+    let peer: IpAddr = "127.0.0.1".parse().unwrap();
+    let h = vec![(
+        "X-Forwarded-For".to_string(),
+        "198.51.100.7, 203.0.113.5".to_string(),
+    )];
+    assert_eq!(client_ip(&state(|_| {}), peer, &h), peer);
+    let st = state(|s| s.trust_proxy = true);
+    assert_eq!(
+        client_ip(&st, peer, &h),
+        "203.0.113.5".parse::<IpAddr>().unwrap()
+    );
+}
+
+#[test]
+fn filenames_and_log_paths_are_sanitised() {
+    assert_eq!(
+        upstream_filename("attachment; filename=\"my sub.yaml\"").as_deref(),
+        Some("my sub")
+    );
+    assert_eq!(
+        upstream_filename("attachment; filename*=UTF-8''..%2F..%2Fetc.yaml").as_deref(),
+        Some("etc")
+    );
+    assert_eq!(clean_filename("../\u{0}"), None);
+    assert!(
+        content_disposition("机场", "yaml").contains("filename*=UTF-8''%E6%9C%BA%E5%9C%BA.yaml")
+    );
+    assert_eq!(log_path("/s/abcdef"), "/s/…");
+    assert!(utc_now().ends_with('Z'));
+}
+
+#[test]
+fn args_parse_with_safe_defaults() {
+    let s = parse_args(&["--web-root".into(), "none".into()])
+        .unwrap()
+        .unwrap();
+    assert_eq!(s.listen, "127.0.0.1:8787");
+    assert!(s.fetch.block_private);
+    assert!(s.web_root.is_none());
+    let s = parse_args(
+        &[
+            "--listen",
+            "0.0.0.0:9000",
+            "--rate-limit",
+            "0",
+            "--allow-private",
+            "--max-size",
+            "2M",
+            "--web-root",
+            "none",
+        ]
+        .map(String::from),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(s.listen, "0.0.0.0:9000");
+    assert_eq!(s.rate_limit, 0);
+    assert!(!s.fetch.block_private);
+    assert_eq!(s.fetch.max_bytes, 2 << 20);
+    assert!(parse_args(&["--bogus".into()]).is_err());
+    assert!(is_loopback_listen("127.0.0.1:1"));
+    assert!(!is_loopback_listen("0.0.0.0:1"));
+}
+
+#[test]
+fn real_http_server_answers() {
+    let st = Arc::new(state(|s| s.threads = 2));
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let addr = server.server_addr().to_ip().unwrap();
+    std::thread::spawn(move || run(server, st));
+    let base = format!("http://{addr}");
+    let r = ureq::get(&format!("{base}/api/health")).call().unwrap();
+    assert_eq!(r.header("x-content-type-options"), Some("nosniff"));
+    assert!(r.into_string().unwrap().contains("submorph"));
+    let r = ureq::post(&format!("{base}/convert?target=uri"))
+        .send_bytes(LINKS.as_bytes())
+        .unwrap();
+    assert!(r.into_string().unwrap().contains("trojan://"));
+    // oversized body
+    let big = vec![b'a'; (8 << 20) + 10];
+    match ureq::post(&format!("{base}/convert?target=uri")).send_bytes(&big) {
+        Err(ureq::Error::Status(413, _)) => {}
+        other => panic!("expected 413, got {other:?}"),
+    }
+}

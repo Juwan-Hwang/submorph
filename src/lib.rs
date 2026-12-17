@@ -14,10 +14,16 @@
 //! assert!(out.output.contains("\"type\": \"trojan\""));
 //! ```
 
+pub mod api;
 pub mod diag;
+#[cfg(feature = "fetch")]
+pub mod fetch;
 pub mod input;
+pub mod merge;
 pub mod model;
 pub mod output;
+#[cfg(feature = "server")]
+pub mod server;
 pub mod value;
 pub mod yaml;
 
@@ -99,6 +105,56 @@ pub fn convert_bytes(
 ) -> Result<Converted, ConvertError> {
     let t = target_by_id(target).ok_or_else(|| ConvertError::UnknownTarget(target.to_string()))?;
     let (mut cfg, mut d) = parse_bytes(input, &opts.parse).map_err(ConvertError::Parse)?;
+    apply_provider_contents(&mut cfg, opts, &mut d);
+    let output = t.render(&cfg, opts, &mut d);
+    Ok(Converted {
+        output,
+        diagnostics: d,
+        nodes_in: cfg.proxies.len(),
+    })
+}
+
+/// Converts several subscriptions merged into one (see [`merge::merge`]):
+/// the first is the base, later ones add their nodes. A source that cannot
+/// be parsed is skipped with a warning, unless every source fails.
+pub fn convert_sources(
+    inputs: &[&[u8]],
+    target: &str,
+    opts: &ConvertOptions,
+) -> Result<Converted, ConvertError> {
+    if inputs.len() == 1 {
+        return convert_bytes(inputs[0], target, opts);
+    }
+    let t = target_by_id(target).ok_or_else(|| ConvertError::UnknownTarget(target.to_string()))?;
+    let mut d = Diagnostics::default();
+    let mut cfgs = Vec::new();
+    let mut first_err = None;
+    for (i, input) in inputs.iter().enumerate() {
+        match parse_bytes(input, &opts.parse) {
+            Ok((c, sd)) => {
+                d.extend(sd);
+                cfgs.push(c);
+            }
+            Err(e) => {
+                d.error(
+                    Kind::Invalid,
+                    format!("source #{}", i + 1),
+                    None,
+                    format!("skipped: {}", e.message),
+                );
+                first_err.get_or_insert(e);
+            }
+        }
+    }
+    if cfgs.is_empty() {
+        return Err(ConvertError::Parse(first_err.unwrap_or_else(|| {
+            ParseError {
+                message: "no input".into(),
+                details: Vec::new(),
+            }
+        })));
+    }
+    let mut cfg = merge::merge(cfgs, &mut d);
     apply_provider_contents(&mut cfg, opts, &mut d);
     let output = t.render(&cfg, opts, &mut d);
     Ok(Converted {
