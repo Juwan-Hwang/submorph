@@ -602,8 +602,9 @@ pub fn proxy_map(p: &Proxy) -> Map {
             put_b(&mut m, "reduce-rtt", *zero_rtt);
             if let Some(h) = heartbeat
                 && let Some(ms) = duration_ms(h)
+                && let Ok(ms) = i64::try_from(ms)
             {
-                m.push(("heartbeat-interval".into(), Value::int(ms as i64)));
+                m.push(("heartbeat-interval".into(), Value::int(ms)));
             }
         }
         Protocol::AnyTls {
@@ -845,12 +846,12 @@ pub fn proxy_map(p: &Proxy) -> Map {
 fn duration_ms(s: &str) -> Option<u64> {
     let i = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
     let n: u64 = s[..i].parse().ok()?;
-    Some(match &s[i..] {
-        "ms" => n,
-        "" | "s" => n * 1000,
-        "m" => n * 60_000,
-        _ => return None,
-    })
+    match &s[i..] {
+        "ms" => Some(n),
+        "" | "s" => n.checked_mul(1000),
+        "m" => n.checked_mul(60_000),
+        _ => None,
+    }
 }
 
 fn group_map(g: &Group) -> Map {

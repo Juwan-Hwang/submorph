@@ -165,3 +165,33 @@ fn quanx_non_ascii_tls_alpn_is_dropped() {
         "{d:?}"
     );
 }
+
+/// Durations whose value overflows when scaled to seconds or milliseconds are
+/// treated as invalid rather than overflowing.
+#[test]
+fn huge_durations_do_not_overflow() {
+    let input = r#"{"outbounds":[
+        {"type":"tuic","tag":"t","server":"t.example","server_port":443,
+         "uuid":"33333333-4444-5555-6666-777777777777","password":"p",
+         "heartbeat":"18446744073709551615s","tls":{"enabled":true}},
+        {"type":"hysteria2","tag":"h","server":"h.example","server_port":443,
+         "password":"p","hop_interval":"18446744073709551615h","tls":{"enabled":true}},
+        {"type":"urltest","tag":"U","outbounds":["t","h"],"interval":"18446744073709551615m"}
+    ]}"#;
+    let opts = ConvertOptions::default();
+    for id in targets().iter().map(|t| t.id()) {
+        let c = convert_bytes(input.as_bytes(), id, &opts).unwrap();
+        let b = c.output.as_bytes();
+        let negative = (0..b.len()).any(|i| {
+            if !matches!(b[i], b':' | b'=') {
+                return false;
+            }
+            let mut j = i + 1;
+            while j < b.len() && b[j] == b' ' {
+                j += 1;
+            }
+            b.get(j) == Some(&b'-') && b.get(j + 1).is_some_and(u8::is_ascii_digit)
+        });
+        assert!(!negative, "{id}: negative duration in output");
+    }
+}
