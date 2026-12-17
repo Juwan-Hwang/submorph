@@ -1,0 +1,200 @@
+/**
+ * The engine contract between the web UI and a converter backend.
+ *
+ * Today the UI runs on the MOCK engine (src/mock/). The real engine — submorph
+ * compiled to WebAssembly — must implement {@link Engine} and is swapped in by
+ * {@link loadEngine}; nothing else in the UI changes.
+ */
+
+export type TargetId =
+  | 'mihomo'
+  | 'sing-box'
+  | 'stash'
+  | 'clash'
+  | 'surge'
+  | 'surfboard'
+  | 'quantumultx'
+  | 'loon'
+  | 'shadowrocket'
+  | 'egern'
+  | 'v2ray'
+  | 'uri';
+
+export type Syntax = 'yaml' | 'json' | 'ini' | 'text';
+
+export interface TargetInfo {
+  id: TargetId;
+  /** Display name. */
+  name: string;
+  /** Accepted aliases, matched case-insensitively (the CLI `-t` values). */
+  aliases: string[];
+  /** File extension of the output, without the dot. */
+  fileExt: string;
+  mime: string;
+  syntax: Syntax;
+}
+
+/** Formats the engine can read; `unknown` only appears on failure. */
+export type SourceFormat =
+  | 'clash'
+  | 'sing-box'
+  | 'surge'
+  | 'quantumultx'
+  | 'loon'
+  | 'uri'
+  | 'base64'
+  | 'unknown';
+
+export type Level = 'info' | 'warning' | 'error';
+
+/** Mirrors submorph::diag::Kind. */
+export type DiagnosticKind =
+  | 'repaired'
+  | 'invalid'
+  | 'unsupported'
+  | 'approximated'
+  | 'field-dropped'
+  | 'renamed';
+
+export interface Diagnostic {
+  /** info: repaired, meaning unchanged · warning: output differs · error: item dropped. */
+  level: Level;
+  kind?: DiagnosticKind;
+  /** Node name when the diagnostic is about one node. */
+  node?: string;
+  /** Where: `proxy "HK 01"`, `group "Auto"`, `rule #12`, `dns`, `input line 3`. */
+  location?: string;
+  field?: string;
+  message: string;
+}
+
+export interface NodeInfo {
+  name: string;
+  /** Lower-case protocol id: ss, ssr, vmess, vless, trojan, hysteria, hysteria2, tuic, anytls, wireguard, socks, http, snell… */
+  protocol: string;
+  server?: string;
+  port?: number;
+  /** Whether the node survives into this conversion's target. */
+  keptByTarget: boolean;
+}
+
+export type OptionValue = boolean | string | number | Record<string, string>;
+export type Options = Record<string, OptionValue>;
+
+export interface ConvertRequest {
+  input: string;
+  /** Target id or any alias. */
+  target: string;
+  options?: Options;
+}
+
+export interface ConvertResult {
+  output: string;
+  fileExt: string;
+  sourceFormat: SourceFormat;
+  nodes: NodeInfo[];
+  diagnostics: Diagnostic[];
+  /** Wall time of the conversion itself, in milliseconds. */
+  ms: number;
+}
+
+/** A generic option the engine exposes; the UI renders it without knowing it. */
+export interface OptionSpec {
+  key: string;
+  type: 'bool' | 'string' | 'enum' | 'map';
+  default: OptionValue;
+  choices?: string[];
+  label: { en: string; zh: string };
+  help?: { en: string; zh: string };
+}
+
+export type EngineErrorCode = 'parse' | 'unknown-target' | 'too-large' | 'empty' | 'strict' | 'internal';
+
+/** Thrown when a conversion produced nothing at all. */
+export class EngineError extends Error {
+  constructor(
+    public readonly code: EngineErrorCode,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'EngineError';
+  }
+}
+
+export interface Engine {
+  /** `mock` is fake data for UI development; `wasm` runs locally; `server` goes over HTTP. */
+  readonly kind: 'mock' | 'wasm' | 'server';
+  readonly version: string;
+  convert(req: ConvertRequest): Promise<ConvertResult>;
+  targets(): TargetInfo[];
+  options(): OptionSpec[];
+}
+
+/** The twelve targets, in the order the UI shows them. Same ids and aliases as the CLI. */
+export const TARGETS: readonly TargetInfo[] = [
+  { id: 'mihomo', name: 'mihomo', aliases: ['clash-meta', 'meta', 'clashmeta'], fileExt: 'yaml', mime: 'text/yaml', syntax: 'yaml' },
+  { id: 'sing-box', name: 'sing-box', aliases: ['singbox', 'sb'], fileExt: 'json', mime: 'application/json', syntax: 'json' },
+  { id: 'stash', name: 'Stash', aliases: [], fileExt: 'yaml', mime: 'text/yaml', syntax: 'yaml' },
+  { id: 'clash', name: 'Clash', aliases: ['clash-premium', 'clashpremium'], fileExt: 'yaml', mime: 'text/yaml', syntax: 'yaml' },
+  { id: 'surge', name: 'Surge', aliases: ['surge5', 'surge-mac'], fileExt: 'conf', mime: 'text/plain', syntax: 'ini' },
+  { id: 'surfboard', name: 'Surfboard', aliases: [], fileExt: 'conf', mime: 'text/plain', syntax: 'ini' },
+  { id: 'quantumultx', name: 'Quantumult X', aliases: ['quanx', 'qx'], fileExt: 'conf', mime: 'text/plain', syntax: 'ini' },
+  { id: 'loon', name: 'Loon', aliases: [], fileExt: 'conf', mime: 'text/plain', syntax: 'ini' },
+  { id: 'shadowrocket', name: 'Shadowrocket', aliases: ['sr'], fileExt: 'conf', mime: 'text/plain', syntax: 'ini' },
+  { id: 'egern', name: 'Egern', aliases: [], fileExt: 'yaml', mime: 'text/yaml', syntax: 'yaml' },
+  { id: 'v2ray', name: 'V2Ray', aliases: ['v2rayn', 'xray', 'base64'], fileExt: 'txt', mime: 'text/plain', syntax: 'text' },
+  { id: 'uri', name: 'URI', aliases: ['links'], fileExt: 'txt', mime: 'text/plain', syntax: 'text' },
+];
+
+/** Resolve a target id or alias (case-insensitive, trimmed). */
+export function resolveTarget(idOrAlias: string): TargetInfo | undefined {
+  const k = idOrAlias.trim().toLowerCase();
+  return TARGETS.find((t) => t.id === k || t.aliases.includes(k));
+}
+
+export function targetInfo(id: TargetId): TargetInfo {
+  const t = resolveTarget(id);
+  if (!t) throw new EngineError('unknown-target', id);
+  return t;
+}
+
+/** Options submorph's ConvertOptions understands today (see src/lib.rs). */
+export const DEFAULT_OPTION_SPECS: OptionSpec[] = [
+  {
+    key: 'add_defaults',
+    type: 'bool',
+    default: true,
+    label: { en: 'Complete bare node lists', zh: '补全纯节点列表' },
+    help: {
+      en: 'Add a selector group, a final rule and a listening port when the input has none, so the output works on its own.',
+      zh: '输入只有节点时，补上选择组、兜底规则和监听端口，使输出可直接使用。',
+    },
+  },
+  {
+    key: 'strict',
+    type: 'bool',
+    default: false,
+    label: { en: 'Strict: fail if anything is dropped', zh: '严格模式：有内容被丢弃即失败' },
+    help: { en: 'Same as the CLI --strict flag.', zh: '与命令行 --strict 相同。' },
+  },
+  {
+    key: 'providers',
+    type: 'map',
+    default: {},
+    label: { en: 'Inline rule providers', zh: '内联规则集' },
+    help: {
+      en: 'Provider name → rule list contents, inlined into the output (sing-box cannot read Clash lists remotely).',
+      zh: '规则集名称 → 规则内容，直接写入输出（sing-box 无法远程读取 Clash 规则列表）。',
+    },
+  },
+];
+
+/**
+ * Pick the engine. Order: real wasm (when built into the page) → mock.
+ * WASM PLACEHOLDER: once `pkg/submorph_wasm.js` exists, import it here and
+ * return a WasmEngine wrapping its `convert(input, target, optionsJson)`.
+ */
+export async function loadEngine(): Promise<Engine> {
+  const { MockEngine } = await import('./mock/engine');
+  return new MockEngine();
+}
