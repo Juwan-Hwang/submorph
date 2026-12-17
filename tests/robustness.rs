@@ -2,6 +2,8 @@
 //! many points and has bytes flipped; each variant is converted for every
 //! target and must return either an output or an error.
 
+mod fuzz_support;
+
 use submorph::{ConvertOptions, convert_bytes, targets};
 
 fn samples() -> Vec<Vec<u8>> {
@@ -164,6 +166,37 @@ fn quanx_non_ascii_tls_alpn_is_dropped() {
             .any(|i| i.field.as_deref() == Some("tls-alpn")),
         "{d:?}"
     );
+}
+
+/// A short, fixed-seed run of the mutation fuzzer from `tests/fuzz.rs`: every
+/// generated input is converted for every target and must neither panic nor
+/// blow up in size. Inputs are capped so the run stays quick in debug builds.
+#[test]
+fn quick_fixed_seed_fuzz() {
+    use std::time::Duration;
+    fuzz_support::install_hook();
+    let corpus = fuzz_support::corpus();
+    let ids = fuzz_support::target_ids();
+    let limits = fuzz_support::Limits {
+        slow: Duration::from_secs(60),
+    };
+    let mut rng = fuzz_support::Rng(0x0dd_ba11_cafe_f00d);
+    for i in 0..120 {
+        let mut input = fuzz_support::generate(&mut rng, &corpus);
+        input.truncate(16 * 1024);
+        let findings: Vec<_> = fuzz_support::check(&input, &ids, &limits)
+            .into_iter()
+            .filter(|f| f.kind != "slow")
+            .collect();
+        assert!(
+            findings.is_empty(),
+            "input {i}: {} [{}] {}; input: {:?}",
+            findings[0].kind,
+            findings[0].target,
+            findings[0].detail,
+            String::from_utf8_lossy(&findings[0].input)
+        );
+    }
 }
 
 /// Durations whose value overflows when scaled to seconds or milliseconds are
