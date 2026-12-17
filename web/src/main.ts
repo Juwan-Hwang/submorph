@@ -735,7 +735,13 @@ async function boot() {
     badge.dataset.kind = info.kind;
     badge.dataset.i18n = `engine.${info.kind}`;
     badge.textContent = t(`engine.${info.kind}` as Key);
-    $('mock-note').hidden = info.kind !== 'mock';
+    const note = $('mock-note');
+    note.hidden = info.kind !== 'mock';
+    if (info.fallbackReason) {
+      note.dataset.i18n = 'privacy.mockFallback';
+      note.textContent = t('privacy.mockFallback');
+      note.title = info.fallbackReason;
+    }
     $('engine-version').textContent = `submorph ${info.version}`;
     renderOptions();
   } catch {

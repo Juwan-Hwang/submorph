@@ -2,7 +2,7 @@
 
 一个纯静态、可离线的订阅转换页面。转换在浏览器的 Web Worker 中完成，粘贴的内容不会离开页面；需要让客户端「订阅」时，再切换到自己部署的 submorph 服务器（服务器模式）。
 
-> 现状：页面目前运行在**模拟引擎**（`web/src/mock/`）上，输出仅为示意、凭据一律写成 `<elided>`。真正的引擎是 submorph 编译成的 WebAssembly，实现 `web/src/engine.ts` 中的 `Engine` 接口后，在 `loadEngine()` 中替换即可，UI 无需改动。
+> 现状：页面运行的是**真正的 submorph 引擎**——Rust 核心编译成 WebAssembly（`crates/submorph-wasm`，前端封装在 `web/src/wasm/engine.ts`），在 Web Worker 中执行。对 `bench/samples/` 下全部 6 个样例 × 12 个目标，网页输出与命令行 `submorph -t <目标>` 的输出**逐字节相同**（`web/tests/wasm.test.ts`，设置 `SUBMORPH_BIN` 时运行；CI 中也运行）。只有当 wasm 模块缺失或加载失败时才退回**模拟引擎**（`web/src/mock/`），此时顶部徽标显示「模拟引擎」并提示加载失败原因。
 
 ## 竞品对比
 
@@ -39,7 +39,7 @@
 
 - **不用框架**：原生 TypeScript + DOM，运行时零依赖（jsQR 只用于测试）。首屏 JS 小、无 CDN、离线可用、审计简单。
 - **不碰第三方后端**：浏览器模式下订阅内容只在本机；服务器模式只指向用户自己的服务器，没有默认的公共后端。
-- **引擎契约先行**：`engine.ts` 把 `convert({input,target,options}) → {output,fileExt,sourceFormat,nodes,diagnostics,ms}`、`targets()`、`options()` 和 `EngineError` 固定下来；模拟引擎与将来的 wasm 引擎、服务器引擎实现同一接口。
+- **引擎契约先行**（已兑现：wasm 引擎实现同一接口，另提供一次解析算完 12 个目标的 `matrix()`）：`engine.ts` 把 `convert({input,target,options}) → {output,fileExt,sourceFormat,nodes,diagnostics,ms}`、`targets()`、`options()` 和 `EngineError` 固定下来；模拟引擎与将来的 wasm 引擎、服务器引擎实现同一接口。
 - **二维码自己写**：`src/qr.ts` 支持字节模式、1–40 版、L/M/Q/H 纠错和掩码评分，测试中用 jsQR 解码做往返校验。
 - **短链接**：`serverClient.shortLink()` 目前是桩，服务器提供接口后接入。
 
@@ -63,6 +63,7 @@ Surfboard、V2Ray（base64）和 URI 列表没有导入 scheme，页面提示复
 ```sh
 cd web
 npm ci
+sh scripts/build-wasm.sh   # 构建 wasm 引擎到 src/wasm/pkg/（需要 wasm32-unknown-unknown 目标与同版本 wasm-bindgen-cli；有 wasm-opt 时自动 -Oz）
 npm run dev        # 本地开发
 npm test           # vitest
 npm run typecheck  # tsc
@@ -71,21 +72,53 @@ npx vite build     # 输出到 web/dist
 ```
 
 - `?demo` 载入示例订阅（全部为 example.com 上的假数据），`?tab=matrix` 等直接打开对应标签页。
-- GitHub Pages 由 `.github/workflows/pages.yml` 构建 `web/` 并发布；其中的 wasm 构建步骤目前是占位。
+- 不构建 wasm 也能开发：`loadEngine()` 找不到模块时退回模拟引擎并显示徽标。
+- GitHub Pages 由 `.github/workflows/pages.yml` 发布：先安装 wasm32 目标、与 `Cargo.lock` 同版本的 wasm-bindgen-cli 和 binaryen，构建 wasm 与命令行，再做类型检查、lint、测试（含 wasm/命令行逐字节一致性测试）和 `vite build`。
 
 ## 体积与性能
 
-2026-12-17 测量（`npx vite build` 后运行 `scripts/shots.mjs`，本机 vite preview，headless Chromium，2 核机器且同时有 Rust 编译任务）：
+2026-12-17 测量：`scripts/build-wasm.sh`（`profile.wasm`：opt-level z、fat LTO、codegen-units 1、panic=abort；再 `wasm-opt -Oz`，binaryen 132）后 `npx vite build`，本机 vite preview，headless Chromium，2 核 arm64 机器。
+
+**wasm 模块**
+
+| 阶段 | 原始 | gzip -9 |
+| --- | --- | --- |
+| cargo 输出（未 wasm-bindgen / wasm-opt） | 2.11 MB | 没测 |
+| wasm-opt -Oz 后（实际发布） | 1.56 MB | 601 KB（`gzip -9`）/ 618 KB（Node zlib level 9） |
+
+- 体积大头：代码段约 1.08 MB、数据段约 0.48 MB（主要是 regex 的 Unicode 表）。
+- wasm 构建关闭 regex 的 `perf` 特性（核心 crate 新增默认开启的 `fast-regex` 特性，wasm 不启用）：匹配结果相同，只少了加速代码，体积由 699 KB gz 降到 601 KB gz。
+- 试过只保留部分 Unicode 表（去掉 age/bool/segment）：只省约 35 KB gz，但会让 `\p{Emoji}` 之类的分组过滤正则失效（Surge 的过滤正则支持它），没有采用。opt-level s 反而更大（725 KB gz）。
+
+**首次加载（实际请求的文件，模拟引擎不再加载）**
 
 | 文件 | 原始 | gzip -9 |
 | --- | --- | --- |
 | index.html | 12.4 KB | 3.3 KB |
-| 主程序 JS | 39.1 KB | 14.9 KB |
+| 主程序 JS | 39.7 KB | 15.1 KB |
 | CSS | 19.6 KB | 5.3 KB |
-| Worker | 3.3 KB | 1.6 KB |
-| 模拟引擎（将被 wasm 替换） | 15.6 KB | 5.6 KB |
-| **合计** | **90.1 KB** | **30.7 KB** |
+| Worker | 4.9 KB | 2.2 KB |
+| wasm 胶水 JS | 4.2 KB | 1.7 KB |
+| wasm | 1.56 MB | 618 KB |
+| **合计** | **1.64 MB** | **646 KB** |
 
-- 首次内容绘制（FCP）中位数约 194 ms，`load` 事件中位数约 119 ms。
-- 从开始导航到 `?demo` 示例的转换结果显示出来：中位数约 309 ms，最长 413 ms（12 次加载，含 Worker 启动与 12 个目标的兼容矩阵计算）。
-- 截图脚本：`PLAYWRIGHT=<playwright 的 index.mjs> node scripts/shots.mjs <输出目录>`，生成桌面/移动端、浅色/深色等截图并打印体积与耗时。
+- 模拟引擎（15.7 KB / 5.7 KB gz）仍在构建产物中，但只在 wasm 加载失败时才请求。
+- Service Worker 预缓存全部产物，第二次打开起不再下载 wasm。
+- `load` 事件中位数约 60 ms，FCP 中位数约 120 ms；从开始导航到 `?demo` 示例的转换结果显示（含 Worker 启动、下载并实例化 wasm、转换和 12 目标兼容矩阵）中位数约 210 ms，最长 361 ms（12 次加载，本机回环网络，未限速；慢速网络下以 618 KB 的下载为主，没测）。
+
+**浏览器内转换耗时**（`scripts/bench-wasm.mjs`，主线程直接调用 wasm，每项 7 次取中位数；Worker 中运行的是同一模块）
+
+| 输入 | 节点 | 单个目标转换 | 12 目标兼容矩阵（解析一次） |
+| --- | --- | --- | --- |
+| `bench/samples/full.yaml`（6 KB） | 17 | 1–17 ms | 7 ms |
+| 5000 节点 Clash YAML（假数据，1.1 MB，含 2000 条规则） | 5000 | 169–390 ms（mihomo 217，sing-box 274，Quantumult X 390） | 1226 ms |
+| 5000 条分享链接 Base64（假数据，1.07 MB） | 5000 | 137–313 ms | 822 ms |
+
+- wasm 下载（本机回环）+ 编译 + 实例化：40 ms（脚本输出 `initMs`）。
+- 若服务器/CDN 支持 Brotli（quality 11），wasm 传输约 461 KB；GitHub Pages 实际用哪种压缩没测。
+- 大输入的矩阵在 Worker 中计算，不阻塞输入；UI 每次改动会先出当前目标结果再算矩阵。
+
+**截图与测量脚本**
+
+- `PLAYWRIGHT=<playwright 的 index.mjs> node scripts/shots.mjs <输出目录>`：桌面/移动端、浅色/深色等截图，并打印首次加载实际请求的文件体积与耗时。
+- `PLAYWRIGHT=... node scripts/bench-wasm.mjs <文件>...`：浏览器内转换耗时。5000 节点假数据由 `bench/make_samples.py` 生成（`large.yaml`、`large.b64`，不入库）。

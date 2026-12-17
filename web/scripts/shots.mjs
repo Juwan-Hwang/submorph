@@ -22,9 +22,11 @@ const browser = await chromium.launch();
 const errors = [];
 const timings = [];
 
+const loaded = new Set();
 async function page(viewport, scheme, mobile) {
   const ctx = await browser.newContext({ viewport, colorScheme: scheme, deviceScaleFactor: mobile ? 2 : 1, isMobile: mobile, hasTouch: mobile, serviceWorkers: 'block' });
   const p = await ctx.newPage();
+  p.on('request', (r) => r.url().startsWith(base) && loaded.add(new URL(r.url()).pathname.replace(/^\//, '') || 'index.html'));
   p.on('console', (m) => m.type() === 'error' && errors.push(`${scheme}/${viewport.width}: ${m.text()}`));
   p.on('pageerror', (e) => errors.push(`${scheme}/${viewport.width}: ${e.message}`));
   return { ctx, p };
@@ -42,7 +44,8 @@ async function shoot(name, viewport, scheme, mobile, setup) {
     const fcp = performance.getEntriesByName('first-contentful-paint')[0];
     return { dcl: Math.round(n.domContentLoadedEventEnd), load: Math.round(n.loadEventEnd), fcp: fcp ? Math.round(fcp.startTime) : null };
   });
-  timings.push({ name, firstOutputMs: firstOutput, ...nav });
+  const engine = await p.evaluate(() => document.getElementById('engine-badge')?.dataset.kind ?? null);
+  timings.push({ name, engine, firstOutputMs: firstOutput, ...nav });
   if (setup) await setup(p);
   await p.waitForTimeout(250);
   await p.screenshot({ path: join(out, `${name}.png`), fullPage: true });
@@ -83,13 +86,16 @@ await shoot('desktop-light-zh', desktop, 'light', false, (p) => p.click('#lang')
 await browser.close();
 server.kill();
 
-// gzip size of what the page loads
+// gzip size of every built file, and of what a first load actually requests
+// (the mock engine is only fetched when the wasm engine fails to load).
 const dist = 'dist';
 const files = ['index.html', ...readdirSync(join(dist, 'assets')).map((f) => `assets/${f}`)];
 const sizes = files.map((f) => {
   const buf = readFileSync(join(dist, f));
-  return { file: f, raw: buf.length, gz: gzipSync(buf, { level: 9 }).length };
+  return { file: f, raw: buf.length, gz: gzipSync(buf, { level: 9 }).length, loaded: loaded.has(f) };
 });
-const total = sizes.reduce((a, s) => ({ raw: a.raw + s.raw, gz: a.gz + s.gz }), { raw: 0, gz: 0 });
-console.log(JSON.stringify({ timings, sizes, total, errors }, null, 2));
+const sum = (xs) => xs.reduce((a, s) => ({ raw: a.raw + s.raw, gz: a.gz + s.gz }), { raw: 0, gz: 0 });
+const total = sum(sizes);
+const firstLoad = sum(sizes.filter((s) => s.loaded));
+console.log(JSON.stringify({ timings, sizes, total, firstLoad, errors }, null, 2));
 process.exit(errors.length ? 1 : 0);

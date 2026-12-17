@@ -1,9 +1,9 @@
 /**
  * The engine contract between the web UI and a converter backend.
  *
- * Today the UI runs on the MOCK engine (src/mock/). The real engine — submorph
- * compiled to WebAssembly — must implement {@link Engine} and is swapped in by
- * {@link loadEngine}; nothing else in the UI changes.
+ * The UI runs on the real engine, submorph compiled to WebAssembly
+ * (src/wasm/). The MOCK engine (src/mock/) is only used when the wasm module
+ * is missing from the build or fails to load; the UI then shows a badge.
  */
 
 export type TargetId =
@@ -121,11 +121,23 @@ export class EngineError extends Error {
   }
 }
 
+export interface MatrixResult {
+  targets: TargetId[];
+  /** Kept node count per target, same order as `targets`. */
+  totals: number[];
+  /** One row per node; a cell is null when kept, else the drop reason. */
+  rows: { name: string; protocol: string; cells: (string | null)[] }[];
+}
+
 export interface Engine {
   /** `mock` is fake data for UI development; `wasm` runs locally; `server` goes over HTTP. */
   readonly kind: 'mock' | 'wasm' | 'server';
   readonly version: string;
+  /** Set on the mock engine when the wasm engine failed to load, with why. */
+  readonly fallbackReason?: string;
   convert(req: ConvertRequest): Promise<ConvertResult>;
+  /** Every target at once, parsing the input a single time (optional). */
+  matrix?(req: Omit<ConvertRequest, 'target'>): Promise<MatrixResult>;
   targets(): TargetInfo[];
   options(): OptionSpec[];
 }
@@ -190,11 +202,15 @@ export const DEFAULT_OPTION_SPECS: OptionSpec[] = [
 ];
 
 /**
- * Pick the engine. Order: real wasm (when built into the page) → mock.
- * WASM PLACEHOLDER: once `pkg/submorph_wasm.js` exists, import it here and
- * return a WasmEngine wrapping its `convert(input, target, optionsJson)`.
+ * Pick the engine: the wasm engine when it loads, else the mock engine with
+ * `fallbackReason` set so the UI can say why.
  */
 export async function loadEngine(): Promise<Engine> {
-  const { MockEngine } = await import('./mock/engine');
-  return new MockEngine();
+  try {
+    const { loadWasmEngine } = await import('./wasm/engine');
+    return await loadWasmEngine();
+  } catch (e) {
+    const { MockEngine } = await import('./mock/engine');
+    return new MockEngine(e instanceof Error ? e.message : String(e));
+  }
 }
