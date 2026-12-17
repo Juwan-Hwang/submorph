@@ -299,6 +299,7 @@ fn full_yaml_protocols() {
         ("Trojan gRPC", "trojan"),
         ("SOCKS5", "socks5"),
         ("HTTP TLS", "http"),
+        ("WireGuard", "wireguard"),
     ] {
         assert_eq!(s(o.proxy(name), "type"), Some(ty), "{name}");
     }
@@ -313,14 +314,13 @@ fn full_yaml_protocols() {
         ("Hysteria2 hop", "Clash has no hysteria2 proxy"),
         ("TUIC v5", "Clash has no tuic proxy"),
         ("AnyTLS", "Clash has no anytls proxy"),
-        ("WireGuard", "Clash has no wireguard proxy"),
         ("SSH", "Clash has no ssh proxy"),
     ] {
         assert!(!o.has_proxy(name));
         o.expect(Error, Unsupported, &p(name), None, why);
         assert!(o.diag(&p(name), None, why).message.contains(alt));
     }
-    assert_eq!(o.list("proxies").len(), 9);
+    assert_eq!(o.list("proxies").len(), 10);
     let ws = o.proxy("VMess WS TLS");
     assert_eq!(s(ws.get("ws-opts").unwrap(), "path"), Some("/vmws?ed=2048"));
     assert_eq!(s(ws, "servername"), Some("vm.example.com"));
@@ -498,7 +498,7 @@ fn full_yaml_groups_rules_providers_dns() {
         Approximated,
         "general",
         None,
-        "needs the Clash Premium core (rule-providers/RULE-SET, tun)",
+        "needs the Clash Premium core (rule-providers/RULE-SET, tun, wireguard)",
     );
 }
 
@@ -560,6 +560,7 @@ fn singbox_sample() {
         "SB VMess WS",
         "SB Trojan WS",
         "SB SOCKS",
+        "SB WireGuard",
     ] {
         assert!(o.has_proxy(n), "{n}");
     }
@@ -569,7 +570,6 @@ fn singbox_sample() {
         "SB Hysteria2",
         "SB TUIC",
         "SB AnyTLS",
-        "SB WireGuard",
     ] {
         assert!(!o.has_proxy(n), "{n}");
     }
@@ -617,6 +617,7 @@ fn share_links() {
         "Trojan TCP",
         "SOCKS5",
         "HTTPS proxy",
+        "WireGuard",
     ] {
         assert!(o.has_proxy(n), "{n} missing\n{}", o.text);
     }
@@ -631,7 +632,6 @@ fn share_links() {
         "HY2 short",
         "TUIC v5",
         "AnyTLS",
-        "WireGuard",
     ] {
         assert!(!o.has_proxy(n));
         assert!(
@@ -1427,6 +1427,8 @@ fn rules_split_and_drop() {
         "RULE-SET,geosite-google,n1",
         "DST-PORT,8080,n1",
         "DST-PORT,8443,n1",
+        // IN-PORT is INBOUND-PORT in original Clash
+        "INBOUND-PORT,7890,DIRECT",
         // the emptied group still exists (it falls back to DIRECT)
         "DOMAIN,e.com,gone",
         "SRC-IP-CIDR,10.1.0.0/16,DIRECT",
@@ -1519,10 +1521,8 @@ fn rules_split_and_drop() {
             "rule #12 (PROCESS-NAME-REGEX,.*chrome.*,n1)",
             "Clash has no PROCESS-NAME-REGEX rule",
         ),
-        (
-            "rule #13 (IN-PORT,7890,DIRECT)",
-            "Clash has no IN-PORT rule",
-        ),
+        // written as INBOUND-PORT, original Clash's name for it
+        ("rule #13 (IN-PORT,7890,DIRECT)", ""),
         ("rule #14 (NETWORK,UDP,n1)", "Clash has no NETWORK rule"),
         (
             "rule #15 (SUB-RULE,(NETWORK,tcp),sr1)",
@@ -1780,6 +1780,204 @@ fn open_source_core_needs_no_premium_note() {
         "{:#?}",
         o.diags
     );
+}
+
+// ------------------------------------------------------------ WireGuard
+
+const WIREGUARD: &str = r#"
+proxies:
+  - {name: wg-full, type: wireguard, server: wg.example.com, port: 51820, ip: 172.16.0.2, ipv6: "fd01::2", private-key: eCtXsJZ27+4PbhDkHnB923tkUn2Gj59wZw5wFA75MnU=, public-key: Cr8hWlKvtDt7nrvf+f0brNQQzabAqrjfBvas9pmowjo=, pre-shared-key: 31aIhAPwktDGpH4JDhA8GNvjFXEf/a6+UaQRyOAiyfM=, allowed-ips: ['0.0.0.0/0', '::/0'], mtu: 1280, dns: [1.1.1.1], remote-dns-resolve: true, udp: true}
+  - {name: wg-premium-psk, type: wireguard, server: wg.example.com, port: 51820, ip: 172.16.0.2, private-key: eCtXsJZ27+4PbhDkHnB923tkUn2Gj59wZw5wFA75MnU=, public-key: Cr8hWlKvtDt7nrvf+f0brNQQzabAqrjfBvas9pmowjo=, preshared-key: 31aIhAPwktDGpH4JDhA8GNvjFXEf/a6+UaQRyOAiyfM=}
+  - {name: wg-warp, type: wireguard, server: wg.example.com, port: 2408, ip: 172.16.0.2, private-key: eCtXsJZ27+4PbhDkHnB923tkUn2Gj59wZw5wFA75MnU=, public-key: Cr8hWlKvtDt7nrvf+f0brNQQzabAqrjfBvas9pmowjo=, allowed-ips: ['10.0.0.0/8'], reserved: [1, 2, 3], persistent-keepalive: 25}
+  - name: wg-peers
+    type: wireguard
+    server: a.example.com
+    port: 1
+    ip: 172.16.0.3
+    private-key: eCtXsJZ27+4PbhDkHnB923tkUn2Gj59wZw5wFA75MnU=
+    peers:
+      - {server: a.example.com, port: 1, public-key: Cr8hWlKvtDt7nrvf+f0brNQQzabAqrjfBvas9pmowjo=}
+      - {server: b.example.com, port: 2, public-key: Cr8hWlKvtDt7nrvf+f0brNQQzabAqrjfBvas9pmowjo=}
+  - {name: wg-amnezia, type: wireguard, server: c.example.com, port: 1, ip: 172.16.0.4, private-key: eCtXsJZ27+4PbhDkHnB923tkUn2Gj59wZw5wFA75MnU=, public-key: Cr8hWlKvtDt7nrvf+f0brNQQzabAqrjfBvas9pmowjo=, amnezia-wg-option: {jc: 4}}
+  - {name: wg-extra, type: wireguard, server: c.example.com, port: 1, ip: 172.16.0.5, private-key: eCtXsJZ27+4PbhDkHnB923tkUn2Gj59wZw5wFA75MnU=, public-key: Cr8hWlKvtDt7nrvf+f0brNQQzabAqrjfBvas9pmowjo=, refresh-server-ip-interval: 60}
+proxy-groups:
+  - {name: sel, type: select, proxies: [wg-full, wg-premium-psk, wg-warp, wg-peers, wg-extra]}
+rules:
+  - MATCH,sel
+"#;
+
+#[test]
+fn wireguard_premium_fields() {
+    let o = run(WIREGUARD);
+    assert_references_resolve(&o);
+    assert_nothing_silently_lost(WIREGUARD, &o);
+    let w = o.proxy("wg-full");
+    assert_eq!(s(w, "type"), Some("wireguard"));
+    // Premium spells it `preshared-key`
+    assert_eq!(
+        s(w, "preshared-key"),
+        Some("31aIhAPwktDGpH4JDhA8GNvjFXEf/a6+UaQRyOAiyfM=")
+    );
+    assert!(w.get("pre-shared-key").is_none() && w.get("allowed-ips").is_none());
+    for (k, v) in [
+        ("ip", "172.16.0.2"),
+        ("ipv6", "fd01::2"),
+        ("server", "wg.example.com"),
+    ] {
+        assert_eq!(s(w, k), Some(v), "{k}");
+    }
+    assert_eq!(w.get("mtu").and_then(Value::as_i64), Some(1280));
+    assert_eq!(
+        w.get("remote-dns-resolve").and_then(Value::as_bool),
+        Some(true)
+    );
+    assert_eq!(w.get("udp").and_then(Value::as_bool), Some(true));
+    assert_eq!(
+        w.get("dns").map(Value::as_str_list),
+        Some(vec!["1.1.1.1".to_string()])
+    );
+    // a full-tunnel allowed-ips needs no diagnostic
+    assert!(!o.diags.iter().any(|d| d.location == p("wg-full")));
+    // a Premium profile's own spelling is read back
+    assert_eq!(
+        s(o.proxy("wg-premium-psk"), "preshared-key"),
+        Some("31aIhAPwktDGpH4JDhA8GNvjFXEf/a6+UaQRyOAiyfM=")
+    );
+
+    let warp = o.proxy("wg-warp");
+    assert!(warp.get("reserved").is_none() && warp.get("persistent-keepalive").is_none());
+    o.expect(
+        Warning,
+        FieldDropped,
+        &p("wg-warp"),
+        Some("reserved"),
+        "no reserved bytes",
+    );
+    o.expect(
+        Info,
+        FieldDropped,
+        &p("wg-warp"),
+        Some("persistent-keepalive"),
+        "no keepalive",
+    );
+    o.expect(
+        Warning,
+        FieldDropped,
+        &p("wg-warp"),
+        Some("allowed-ips"),
+        "routes everything",
+    );
+
+    let peers = o.proxy("wg-peers");
+    assert!(peers.get("peers").is_none());
+    assert_eq!(s(peers, "server"), Some("a.example.com"));
+    assert_eq!(
+        s(peers, "public-key"),
+        Some("Cr8hWlKvtDt7nrvf+f0brNQQzabAqrjfBvas9pmowjo=")
+    );
+    o.expect(
+        Warning,
+        FieldDropped,
+        &p("wg-peers"),
+        Some("peers"),
+        "takes one peer",
+    );
+
+    assert!(!o.has_proxy("wg-amnezia"));
+    o.expect(
+        Error,
+        Unsupported,
+        &p("wg-amnezia"),
+        None,
+        "no AmneziaWG obfuscation",
+    );
+
+    assert!(
+        o.proxy("wg-extra")
+            .get("refresh-server-ip-interval")
+            .is_none()
+    );
+    o.expect(
+        Warning,
+        FieldDropped,
+        &p("wg-extra"),
+        Some("refresh-server-ip-interval"),
+        "no `refresh-server-ip-interval` option for wireguard",
+    );
+    o.expect(
+        Info,
+        Approximated,
+        "general",
+        None,
+        "needs the Clash Premium core (wireguard)",
+    );
+}
+
+#[test]
+fn inbound_port_and_dummy_cipher() {
+    let input = r#"
+proxies:
+  - {name: n1, type: trojan, server: a.example.com, port: 1, password: p}
+  - {name: ss-dummy, type: ss, server: a.example.com, port: 1, cipher: dummy, password: p}
+  - {name: ss-none, type: ss, server: a.example.com, port: 1, cipher: none, password: p}
+  - {name: ss-plain, type: ss, server: a.example.com, port: 1, cipher: plain, password: p}
+proxy-groups:
+  - {name: g, type: select, proxies: [n1, ss-dummy, ss-none, ss-plain]}
+rules:
+  - IN-PORT,7890,n1
+  - INBOUND-PORT,7891,DIRECT
+  - IN-PORT,7892/7893,g
+  - IN-PORT,8000-8010,g
+  - MATCH,g
+"#;
+    let o = run(input);
+    assert_references_resolve(&o);
+    assert_nothing_silently_lost(input, &o);
+    let rules = o.rules();
+    for r in [
+        "INBOUND-PORT,7890,n1",
+        "INBOUND-PORT,7891,DIRECT",
+        "INBOUND-PORT,7892,g",
+        "INBOUND-PORT,7893,g",
+    ] {
+        assert!(rules.contains(&r.to_string()), "{r} missing: {rules:?}");
+    }
+    assert!(!rules.iter().any(|r| r.starts_with("IN-PORT")));
+    // an exact rename needs no diagnostic
+    assert!(
+        !o.diags
+            .iter()
+            .any(|d| d.location.starts_with("rule #1 ") || d.location.starts_with("rule #2 "))
+    );
+    o.expect(
+        Warning,
+        Approximated,
+        "rule #3 (IN-PORT,7892/7893,g)",
+        None,
+        "split into 2 INBOUND-PORT rules",
+    );
+    o.expect(
+        Error,
+        Unsupported,
+        "rule #4 (IN-PORT,8000-8010,g)",
+        None,
+        "INBOUND-PORT takes single ports",
+    );
+
+    // Clash Premium and Clash 1.18 load `dummy` (no encryption) but refuse
+    // `none` and `plain`
+    assert_eq!(s(o.proxy("ss-dummy"), "cipher"), Some("dummy"));
+    assert!(!o.diags.iter().any(|d| d.location == p("ss-dummy")));
+    for n in ["ss-none", "ss-plain"] {
+        assert_eq!(s(o.proxy(n), "cipher"), Some("dummy"), "{n}");
+        o.expect(
+            Warning,
+            Approximated,
+            &p(n),
+            Some("cipher"),
+            "written as `dummy`",
+        );
+    }
 }
 
 #[test]

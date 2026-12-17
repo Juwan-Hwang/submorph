@@ -59,7 +59,7 @@ pub const STASH: Profile = Profile {
 /// Original Clash / Clash Premium profile for the shared renderer.
 pub const CLASH: Profile = Profile {
     prepare: Some(prepare_clash),
-    finish: None,
+    finish: Some(finish_clash),
 };
 
 /// Renders Stash YAML.
@@ -166,6 +166,13 @@ fn premium_note(cfg: &Config, d: &mut Diagnostics) {
     }
     if cfg.tun.is_some() {
         uses.push("tun");
+    }
+    if cfg
+        .proxies
+        .iter()
+        .any(|p| matches!(p.protocol, Protocol::WireGuard(_)))
+    {
+        uses.push("wireguard");
     }
     if !uses.is_empty() {
         d.info(
@@ -587,7 +594,19 @@ fn proxy(p: &mut Proxy, f: Flavor, d: &mut Diagnostics) -> Result<(), String> {
             udp_over_tcp_version,
             ..
         } => {
-            let ok = lc_in(cipher, SS_COMMON) || (stash && lc_in(cipher, SS_STASH_ONLY));
+            if !stash && lc_in(cipher, &["none", "plain"]) {
+                // Clash's name for the no-encryption cipher is `dummy`
+                d.warn(
+                    Kind::Approximated,
+                    &loc,
+                    Some("cipher"),
+                    format!("Clash has no cipher {cipher:?}; written as `dummy`, Clash's name for no encryption"),
+                );
+                *cipher = "dummy".into();
+            }
+            let ok = lc_in(cipher, SS_COMMON)
+                || (stash && lc_in(cipher, SS_STASH_ONLY))
+                || (!stash && cipher.eq_ignore_ascii_case("dummy"));
             if !ok {
                 return Err(format!(
                     "{client} does not support the Shadowsocks cipher {cipher:?}; use the {alt} target"
@@ -869,6 +888,59 @@ fn proxy(p: &mut Proxy, f: Flavor, d: &mut Diagnostics) -> Result<(), String> {
                 wg.extra_peers.clear();
             }
         }
+        Protocol::WireGuard(wg) => {
+            // Clash Premium: one peer with ip, ipv6, private-key,
+            // public-key, preshared-key, mtu, dns, remote-dns-resolve, udp
+            if p.extra.iter().any(|(k, _)| k.starts_with("amnezia")) {
+                return Err(
+                    "Clash Premium has no AmneziaWG obfuscation, so a plain WireGuard handshake would not reach the server; use the mihomo target".into(),
+                );
+            }
+            let full = wg
+                .allowed_ips
+                .iter()
+                .all(|a| a == "0.0.0.0/0" || a == "::/0");
+            if !full {
+                drop_field(
+                    d,
+                    &loc,
+                    "allowed-ips",
+                    "Clash Premium routes everything sent to a WireGuard proxy through it; use rules to choose what goes there",
+                );
+            }
+            wg.allowed_ips.clear();
+            if wg.reserved.take().is_some() {
+                drop_field(
+                    d,
+                    &loc,
+                    "reserved",
+                    "Clash Premium's WireGuard has no reserved bytes; servers that need them (such as Cloudflare WARP) may refuse it. Use the mihomo, Stash or sing-box target",
+                );
+            }
+            if wg.keepalive.take().is_some() {
+                drop_field_info(
+                    d,
+                    &loc,
+                    "persistent-keepalive",
+                    "Clash Premium's WireGuard has no keepalive setting",
+                );
+            }
+            if !wg.extra_peers.is_empty() {
+                if wg.public_key.is_empty() || no_server {
+                    return Err(
+                        "Clash Premium's WireGuard proxy takes one peer, set with server/port/public-key"
+                            .into(),
+                    );
+                }
+                drop_field(
+                    d,
+                    &loc,
+                    "peers",
+                    "Clash Premium's WireGuard proxy takes one peer; only the first was kept",
+                );
+                wg.extra_peers.clear();
+            }
+        }
         Protocol::Ssh { .. } if stash => {}
         Protocol::Mieru { transport, .. } if stash => {
             if transport.is_none() {
@@ -1093,6 +1165,8 @@ fn proxy_extra(p: &mut Proxy, f: Flavor, d: &mut Diagnostics) {
             "tuic" => &["ecn", "version"][..],
             _ => &[][..],
         });
+    } else if ty == "wireguard" {
+        allowed.extend(["dns", "remote-dns-resolve"]);
     }
     let client = f.client();
     p.extra.retain(|(k, _)| {
@@ -1828,6 +1902,19 @@ fn clash_matchers(m: &Matcher, src: bool, ctx: &mut RuleCtx) -> Result<Vec<Match
             }
             v.into_iter().map(DstPort).collect()
         }
+        InPort(p) => {
+            // original Clash's name for mihomo IN-PORT
+            let v = split_ports(p, "INBOUND-PORT")?;
+            if v.len() > 1 {
+                ctx.notes.push(format!(
+                    "split into {} INBOUND-PORT rules (one port each)",
+                    v.len()
+                ));
+            }
+            v.into_iter()
+                .map(|x| Other("INBOUND-PORT".into(), x))
+                .collect()
+        }
         SrcPort(p) => {
             let v = split_ports(p, "SRC-PORT")?;
             if v.len() > 1 {
@@ -2352,6 +2439,16 @@ fn finish_stash(cfg: &Config, m: &mut Map) {
             {
                 // Stash infers remote/local from url and path
                 take(pm, "type");
+            }
+        }
+    }
+}
+
+fn finish_clash(cfg: &Config, m: &mut Map) {
+    if let Some(Value::Seq(ps)) = m.iter_mut().find(|(k, _)| k == "proxies").map(|(_, v)| v) {
+        for (pv, p) in ps.iter_mut().zip(&cfg.proxies) {
+            if let (Value::Map(pm), Protocol::WireGuard(_)) = (pv, &p.protocol) {
+                rename(pm, "pre-shared-key", "preshared-key");
             }
         }
     }

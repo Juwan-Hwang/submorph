@@ -406,7 +406,7 @@ pub fn parse_proxy(mut m: Map, d: &mut Diagnostics) -> Result<Proxy, String> {
             let mut wg = WireGuard {
                 private_key: s(&mut m, "private-key").ok_or("missing `private-key`")?,
                 public_key: s(&mut m, "public-key").unwrap_or_default(),
-                pre_shared_key: s(&mut m, "pre-shared-key"),
+                pre_shared_key: s(&mut m, "pre-shared-key").or_else(|| s(&mut m, "preshared-key")),
                 ip: s(&mut m, "ip"),
                 ipv6: s(&mut m, "ipv6"),
                 allowed_ips: list(&mut m, "allowed-ips"),
@@ -927,7 +927,8 @@ fn make_matcher(ty: &str, p: String) -> Result<Matcher, String> {
         "IP-SUFFIX" => Matcher::IpSuffix(p),
         "DST-PORT" | "DEST-PORT" => Matcher::DstPort(p),
         "SRC-PORT" => Matcher::SrcPort(p),
-        "IN-PORT" => Matcher::InPort(p),
+        // original Clash spells it INBOUND-PORT
+        "IN-PORT" | "INBOUND-PORT" => Matcher::InPort(p),
         "IN-TYPE" => Matcher::InType(p),
         "IN-USER" => Matcher::InUser(p),
         "IN-NAME" => Matcher::InName(p),
