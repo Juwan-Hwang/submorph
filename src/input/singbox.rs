@@ -41,13 +41,13 @@ fn secs(o: &J, k: &str) -> Option<u64> {
     let s = st(o, k)?;
     let (num, unit) = s.split_at(s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len()));
     let n: u64 = num.parse().ok()?;
-    Some(match unit {
-        "" | "s" => n,
-        "m" => n * 60,
-        "h" => n * 3600,
-        "ms" => n.div_ceil(1000),
-        _ => return None,
-    })
+    match unit {
+        "" | "s" => Some(n),
+        "m" => n.checked_mul(60),
+        "h" => n.checked_mul(3600),
+        "ms" => Some(n.div_ceil(1000)),
+        _ => None,
+    }
 }
 
 /// Builds a [`Config`] from a sing-box JSON document.

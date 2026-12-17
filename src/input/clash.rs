@@ -115,6 +115,7 @@ fn port_of(v: Option<Value>) -> Option<u16> {
 /// renaming duplicates.
 pub fn parse_proxies(v: &Value, d: &mut Diagnostics) -> Vec<Proxy> {
     let mut out: Vec<Proxy> = Vec::new();
+    let mut names = UniqueNames::default();
     let Some(items) = v.as_seq() else {
         if !v.is_null() {
             d.error(Kind::Invalid, "proxies", None, "`proxies` is not a list");
@@ -132,7 +133,7 @@ pub fn parse_proxies(v: &Value, d: &mut Diagnostics) -> Vec<Proxy> {
             continue;
         };
         match parse_proxy(m.clone(), d) {
-            Ok(p) => push_unique(&mut out, p, d),
+            Ok(p) => names.push(&mut out, p, d),
             Err(e) => {
                 let name = get(m, "name")
                     .and_then(Value::as_string)
@@ -144,14 +145,71 @@ pub fn parse_proxies(v: &Value, d: &mut Diagnostics) -> Vec<Proxy> {
     out
 }
 
+/// Renames duplicate proxy names in constant time per node, for parsers that
+/// fill a proxy list in one loop (share-link lists, the Clash `proxies` list).
+/// Gives the same names as [`push_unique`]: `"<name> <n>"` with the smallest
+/// free `n >= 2`.
+#[derive(Default)]
+pub struct UniqueNames {
+    taken: std::collections::HashSet<String>,
+    /// Per base name, the suffix below which every candidate is taken.
+    next: std::collections::HashMap<String, usize>,
+}
+
+impl UniqueNames {
+    /// Adds `p` to `out` (which must only be filled through this index).
+    pub fn push(&mut self, out: &mut Vec<Proxy>, mut p: Proxy, d: &mut Diagnostics) {
+        if self.taken.contains(&p.name) {
+            let base = p.name.clone();
+            let n = self.next.entry(base.clone()).or_insert(2);
+            while self.taken.contains(&format!("{base} {n}")) {
+                *n += 1;
+            }
+            p.name = format!("{base} {n}");
+            *n += 1;
+            d.warn(
+                Kind::Renamed,
+                proxy_loc(&base),
+                Some("name"),
+                format!("duplicate name, renamed to {:?}", p.name),
+            );
+        }
+        self.taken.insert(p.name.clone());
+        out.push(p);
+    }
+}
+
 /// Adds a proxy, renaming it when the name is already taken.
+///
+/// The new name is `"<name> <n>"` with the smallest free `n >= 2`. Finding it
+/// takes one pass over the list (collecting the suffixes already used for this
+/// name), so a list of many copies of one node stays quadratic at worst
+/// instead of formatting and comparing every candidate against every node.
 pub fn push_unique(out: &mut Vec<Proxy>, mut p: Proxy, d: &mut Diagnostics) {
     if out.iter().any(|q| q.name == p.name) {
         let base = p.name.clone();
-        let mut n = 2;
-        while out.iter().any(|q| q.name == format!("{base} {n}")) {
-            n += 1;
+        // The smallest free suffix is at most `out.len() + 2`, so a bitmap of
+        // that size is enough; larger suffixes cannot block it.
+        let mut used = vec![false; out.len() + 3];
+        for q in out.iter() {
+            let Some(rest) = q
+                .name
+                .strip_prefix(base.as_str())
+                .and_then(|r| r.strip_prefix(' '))
+            else {
+                continue;
+            };
+            if rest.is_empty() || rest.starts_with('0') || !rest.bytes().all(|b| b.is_ascii_digit())
+            {
+                continue;
+            }
+            if let Ok(k) = rest.parse::<usize>()
+                && k < used.len()
+            {
+                used[k] = true;
+            }
         }
+        let n = (2..used.len()).find(|&k| !used[k]).unwrap_or(used.len());
         p.name = format!("{base} {n}");
         d.warn(
             Kind::Renamed,

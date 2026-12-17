@@ -130,7 +130,8 @@ pub fn alpn_from_hex(h: &str) -> Option<Vec<String>> {
         .chars()
         .filter(|c| *c != ':' && !c.is_whitespace())
         .collect();
-    if h.len() % 2 != 0 {
+    // Slicing below assumes one byte per character.
+    if h.len() % 2 != 0 || !h.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let bytes: Option<Vec<u8>> = (0..h.len())
@@ -1124,6 +1125,9 @@ mod tests {
             vec!["h2".to_string(), "http/1.1".to_string()]
         );
         assert!(alpn_from_hex("0568").is_none());
+        // non-ASCII must not be sliced inside a character
+        assert!(alpn_from_hex("0é6").is_none());
+        assert!(alpn_from_hex("+168").is_none());
     }
 
     #[test]
