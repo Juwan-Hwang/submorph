@@ -1,0 +1,553 @@
+/**
+ * Node processing: filter, rename, sort, set properties, add groups and rule
+ * presets, merge several sources. Runs on the engine's own sing-box JSON (a
+ * structured, lossless form for every protocol sing-box can hold): the UI
+ * asks the engine for sing-box, edits the JSON here, and hands the result back
+ * to the engine for the chosen target. Pure; tested.
+ */
+import type { Diagnostic } from '../engine';
+import { flagCode, flagOf, regionOf, regionRank, stripFlags } from './regions';
+
+export type Tri = 'keep' | 'on' | 'off';
+export type RulePreset = 'keep' | 'minimal' | 'balanced' | 'full';
+
+export interface Ops {
+  /** Keep only nodes whose name matches (regex, case-insensitive; `|` separates alternatives). */
+  include: string;
+  /** Drop nodes whose name matches. */
+  exclude: string;
+  /** Protocol ids to drop (ss, vmess, hysteria2…). */
+  excludeTypes: string[];
+  /** Drop "info" pseudo-nodes (traffic left, expiry, website) and placeholder servers. */
+  dropInfo: boolean;
+  /** Drop nodes with the same type, server, port and credential as an earlier one. */
+  dedupe: boolean;
+  /** Rename rules, one per line: `pattern => replacement` (or subconverter's `pattern@replacement`). */
+  rename: string;
+  prefix: string;
+  flag: 'keep' | 'add' | 'remove';
+  /** Prefix names with the protocol, like subconverter's append_type: `[SS] name`. */
+  appendType: boolean;
+  sort: 'none' | 'name' | 'region';
+  udp: Tri;
+  tfo: Tri;
+  /** Skip certificate verification. */
+  scv: Tri;
+  /** Add a url-test group of every node. */
+  autoGroup: boolean;
+  /** Add a url-test group per region. */
+  regionGroups: boolean;
+  rules: RulePreset;
+  /** Clash-style rule lines placed before every other rule: `DOMAIN-SUFFIX,example.com,Proxy`. */
+  customRules: string;
+  /** Output nodes only: no groups, rules or DNS. */
+  nodesOnly: boolean;
+}
+
+export const DEFAULT_OPS: Ops = {
+  include: '',
+  exclude: '',
+  excludeTypes: [],
+  dropInfo: false,
+  dedupe: false,
+  rename: '',
+  prefix: '',
+  flag: 'keep',
+  appendType: false,
+  sort: 'none',
+  udp: 'keep',
+  tfo: 'keep',
+  scv: 'keep',
+  autoGroup: false,
+  regionGroups: false,
+  rules: 'keep',
+  customRules: '',
+  nodesOnly: false,
+};
+
+/** Keys whose value differs from the default. */
+export function activeOps(o: Ops): (keyof Ops)[] {
+  return (Object.keys(DEFAULT_OPS) as (keyof Ops)[]).filter((k) => JSON.stringify(o[k]) !== JSON.stringify(DEFAULT_OPS[k]));
+}
+
+export function normaliseOps(raw: unknown): Ops {
+  const o: Ops = { ...DEFAULT_OPS, excludeTypes: [] };
+  if (!raw || typeof raw !== 'object') return o;
+  const r = raw as Record<string, unknown>;
+  for (const k of Object.keys(DEFAULT_OPS) as (keyof Ops)[]) {
+    const v = r[k];
+    const d = DEFAULT_OPS[k];
+    if (Array.isArray(d)) {
+      if (Array.isArray(v)) (o as unknown as Record<string, unknown>)[k] = v.filter((x) => typeof x === 'string');
+    } else if (typeof v === typeof d) (o as unknown as Record<string, unknown>)[k] = v;
+  }
+  return o;
+}
+
+/* ---------- sing-box JSON shapes (only what we touch) ---------- */
+export interface Outbound {
+  type: string;
+  tag: string;
+  outbounds?: string[];
+  default?: string;
+  server?: string;
+  server_port?: number;
+  network?: string;
+  tcp_fast_open?: boolean;
+  tls?: { enabled?: boolean; insecure?: boolean; [k: string]: unknown };
+  detour?: string;
+  [k: string]: unknown;
+}
+export interface Rule {
+  outbound?: string;
+  action?: string;
+  rule_set?: string[];
+  [k: string]: unknown;
+}
+export interface SingBox {
+  outbounds?: Outbound[];
+  endpoints?: Outbound[];
+  route?: { rules?: Rule[]; rule_set?: { tag: string; [k: string]: unknown }[]; final?: string; [k: string]: unknown };
+  dns?: { servers?: { detour?: string; [k: string]: unknown }[]; [k: string]: unknown };
+  [k: string]: unknown;
+}
+
+const GROUP_TYPES = new Set(['selector', 'urltest']);
+const SPECIAL_TYPES = new Set(['selector', 'urltest', 'direct', 'block', 'dns']);
+const TLS_ALWAYS = new Set(['hysteria', 'hysteria2', 'tuic']);
+
+/** sing-box type → the UI's protocol id (the one NodeInfo uses). */
+export function protoId(type: string): string {
+  return type === 'shadowsocks' ? 'ss' : type === 'shadowsocksr' ? 'ssr' : type;
+}
+
+const LABEL: Record<string, string> = {
+  ss: 'SS',
+  ssr: 'SSR',
+  vmess: 'VMess',
+  vless: 'VLESS',
+  trojan: 'Trojan',
+  hysteria: 'Hysteria',
+  hysteria2: 'Hy2',
+  tuic: 'TUIC',
+  anytls: 'AnyTLS',
+  wireguard: 'WG',
+  socks: 'SOCKS',
+  http: 'HTTP',
+  ssh: 'SSH',
+  shadowtls: 'ShadowTLS',
+};
+
+export const isNode = (o: Outbound) => !SPECIAL_TYPES.has(o.type);
+
+/** Every node: outbounds that are not groups or built-ins, then endpoints (WireGuard). */
+export function nodesOf(cfg: SingBox): Outbound[] {
+  return [...(cfg.outbounds ?? []).filter(isNode), ...(cfg.endpoints ?? [])];
+}
+
+/* ---------- regex helpers ---------- */
+export function safeRegex(src: string, notes?: Diagnostic[], what = 'pattern'): RegExp | null {
+  const s = src.trim();
+  if (!s) return null;
+  try {
+    return new RegExp(s, 'iu');
+  } catch {
+    notes?.push({ level: 'warning', kind: 'approximated', location: 'node processing', field: what, message: `"${s}" is not a valid regular expression; matched as plain text` });
+    return new RegExp(s.replace(/[.*+?^${}()[\]\\]/g, '\\$&'), 'iu');
+  }
+}
+
+export interface RenameRule {
+  re: RegExp;
+  to: string;
+}
+
+export function parseRenames(text: string, notes?: Diagnostic[]): RenameRule[] {
+  const out: RenameRule[] = [];
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    let i = line.indexOf('=>');
+    let len = 2;
+    if (i < 0) {
+      i = line.lastIndexOf('@');
+      len = 1;
+    }
+    const from = i < 0 ? line : line.slice(0, i);
+    const to = i < 0 ? '' : line.slice(i + len);
+    const re = safeRegex(from.trim(), notes, 'rename');
+    if (re) out.push({ re: new RegExp(re.source, 'giu'), to: to.trim() });
+  }
+  return out;
+}
+
+const INFO_RE = /(剩余|流量|到期|过期|有效期|官网|网址|套餐|重置|距离下次|客服|群组|频道|expire|traffic|remaining|days? left|website|reset|official|telegram group)/iu;
+
+function credential(o: Outbound): string {
+  return String(o.password ?? o.uuid ?? o.private_key ?? o.username ?? '');
+}
+
+/* ---------- groups & rules ---------- */
+const AUTO = '♻️ Auto';
+const TEST_URL = 'https://www.gstatic.com/generate_204';
+
+const geosite = (n: string) => `https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-${n}.srs`;
+const geoip = (n: string) => `https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-${n}.srs`;
+
+interface Category {
+  id: string;
+  /** Group name written into the config; null routes straight to DIRECT / reject. */
+  group: string | null;
+  sites: string[];
+  ips?: string[];
+  /** Where it goes: a selectable group whose first member is proxy or direct, or a fixed action. */
+  via: 'proxy' | 'direct' | 'reject';
+  presets: RulePreset[];
+}
+
+export const CATEGORIES: Category[] = [
+  { id: 'ads', group: null, sites: ['category-ads-all'], via: 'reject', presets: ['balanced', 'full'] },
+  { id: 'private', group: null, sites: ['private'], ips: ['private'], via: 'direct', presets: ['minimal', 'balanced', 'full'] },
+  { id: 'ai', group: '🤖 AI', sites: ['openai', 'anthropic', 'google-gemini'], via: 'proxy', presets: ['balanced', 'full'] },
+  { id: 'youtube', group: '📹 YouTube', sites: ['youtube'], via: 'proxy', presets: ['balanced', 'full'] },
+  { id: 'google', group: '🔍 Google', sites: ['google'], via: 'proxy', presets: ['balanced', 'full'] },
+  { id: 'telegram', group: '📲 Telegram', sites: ['telegram'], ips: ['telegram'], via: 'proxy', presets: ['balanced', 'full'] },
+  { id: 'github', group: '🐱 GitHub', sites: ['github'], via: 'proxy', presets: ['balanced', 'full'] },
+  { id: 'streaming', group: '🎬 Streaming', sites: ['netflix', 'disney', 'primevideo', 'hbo', 'spotify'], via: 'proxy', presets: ['balanced', 'full'] },
+  { id: 'social', group: '🌐 Social', sites: ['twitter', 'facebook', 'instagram', 'tiktok', 'reddit', 'discord'], via: 'proxy', presets: ['full'] },
+  { id: 'games', group: '🎮 Games', sites: ['steam', 'epicgames', 'nintendo', 'playstation', 'xbox'], via: 'proxy', presets: ['full'] },
+  { id: 'microsoft', group: 'Ⓜ️ Microsoft', sites: ['microsoft'], via: 'direct', presets: ['balanced', 'full'] },
+  { id: 'apple', group: '🍏 Apple', sites: ['apple'], via: 'direct', presets: ['balanced', 'full'] },
+  { id: 'bilibili', group: '📺 Bilibili', sites: ['bilibili'], via: 'direct', presets: ['full'] },
+  { id: 'cn', group: null, sites: ['cn'], ips: ['cn'], via: 'direct', presets: ['minimal', 'balanced', 'full'] },
+];
+
+/* ---------- the transform ---------- */
+export interface OpsResult {
+  cfg: SingBox;
+  notes: Diagnostic[];
+  /** Nodes removed by filters, by name, with the reason. */
+  removed: { name: string; protocol: string; reason: string }[];
+}
+
+const note = (notes: Diagnostic[], level: Diagnostic['level'], message: string, extra: Partial<Diagnostic> = {}) =>
+  notes.push({ level, kind: level === 'error' ? 'unsupported' : 'approximated', location: 'node processing', message, ...extra });
+
+/** Rewrites every reference to a tag (groups, rules, final, DNS and node detours). */
+function retag(cfg: SingBox, map: Map<string, string | null>) {
+  if (!map.size) return;
+  const fix = (t: string | undefined) => (t !== undefined && map.has(t) ? map.get(t) : t);
+  for (const o of [...(cfg.outbounds ?? []), ...(cfg.endpoints ?? [])]) {
+    if (o.outbounds) o.outbounds = o.outbounds.map(fix).filter((x): x is string => typeof x === 'string');
+    if (o.default !== undefined) {
+      const d = fix(o.default);
+      if (d) o.default = d;
+      else delete o.default;
+    }
+    if (o.detour !== undefined) {
+      const d = fix(o.detour);
+      if (d) o.detour = d;
+      else delete o.detour;
+    }
+  }
+  for (const r of cfg.route?.rules ?? []) if (r.outbound !== undefined) r.outbound = fix(r.outbound) ?? undefined;
+  if (cfg.route) cfg.route.rules = (cfg.route.rules ?? []).filter((r) => r.outbound !== undefined || r.action !== undefined);
+  if (cfg.route?.final !== undefined) cfg.route.final = fix(cfg.route.final) ?? undefined;
+  for (const s of cfg.dns?.servers ?? []) if (s.detour !== undefined) s.detour = fix(s.detour) ?? undefined;
+}
+
+function ensureDirect(cfg: SingBox): string {
+  const d = (cfg.outbounds ?? []).find((o) => o.type === 'direct');
+  if (d) return d.tag;
+  (cfg.outbounds ??= []).push({ type: 'direct', tag: 'DIRECT' });
+  return 'DIRECT';
+}
+
+function uniqueTag(want: string, taken: Set<string>): string {
+  let t = want;
+  for (let i = 2; taken.has(t); i++) t = `${want} ${i}`;
+  taken.add(t);
+  return t;
+}
+
+/** The main selector: the route's final group if it is a selector, else the first selector; created when missing. */
+function mainSelector(cfg: SingBox, nodes: string[]): Outbound {
+  const outs = (cfg.outbounds ??= []);
+  const fin = outs.find((o) => o.tag === cfg.route?.final && o.type === 'selector');
+  const sel = fin ?? outs.find((o) => o.type === 'selector');
+  if (sel) return sel;
+  const taken = new Set(outs.map((o) => o.tag));
+  const created: Outbound = { type: 'selector', tag: uniqueTag('Proxy', taken), outbounds: [...nodes] };
+  outs.unshift(created);
+  cfg.route ??= {};
+  cfg.route.final ??= created.tag;
+  return created;
+}
+
+export function applyOps(input: SingBox, o: Ops): OpsResult {
+  const cfg = structuredClone(input) as SingBox;
+  const notes: Diagnostic[] = [];
+  const removed: OpsResult['removed'] = [];
+  const drop = new Map<string, string | null>();
+  const remove = (n: Outbound, reason: string) => {
+    removed.push({ name: n.tag, protocol: protoId(n.type), reason });
+    drop.set(n.tag, null);
+  };
+
+  // 1. filters
+  const inc = safeRegex(o.include, notes, 'include');
+  const exc = safeRegex(o.exclude, notes, 'exclude');
+  const types = new Set(o.excludeTypes);
+  const seen = new Set<string>();
+  for (const n of nodesOf(cfg)) {
+    const p = protoId(n.type);
+    if (types.has(p)) remove(n, `protocol ${LABEL[p] ?? p} is excluded`);
+    else if (inc && !inc.test(n.tag)) remove(n, `name does not match the include pattern`);
+    else if (exc && exc.test(n.tag)) remove(n, `name matches the exclude pattern`);
+    else if (o.dropInfo && (INFO_RE.test(n.tag) || !n.server || /^(127\.|0\.0\.0\.0$|localhost$)/.test(String(n.server)) || n.server_port === 0))
+      remove(n, `looks like an information entry, not a server`);
+    else if (o.dedupe) {
+      const key = `${n.type}|${n.server}|${n.server_port}|${credential(n)}`;
+      if (seen.has(key)) remove(n, `duplicate of an earlier node with the same server and credentials`);
+      seen.add(key);
+    }
+  }
+  if (drop.size) {
+    cfg.outbounds = (cfg.outbounds ?? []).filter((x) => !drop.has(x.tag) || !isNode(x));
+    if (cfg.endpoints) cfg.endpoints = cfg.endpoints.filter((x) => !drop.has(x.tag));
+    retag(cfg, drop);
+  }
+
+  // 2. names
+  const renames = parseRenames(o.rename, notes);
+  const prefix = o.prefix;
+  if (renames.length || prefix || o.flag !== 'keep' || o.appendType) {
+    const taken = new Set((cfg.outbounds ?? []).filter((x) => !isNode(x)).map((x) => x.tag));
+    const map = new Map<string, string | null>();
+    for (const n of nodesOf(cfg)) {
+      let name = n.tag;
+      for (const r of renames) name = name.replace(r.re, r.to);
+      name = name.trim() || n.tag;
+      if (o.flag === 'remove') name = stripFlags(name) || name;
+      if (o.appendType) name = `[${LABEL[protoId(n.type)] ?? n.type}] ${name}`;
+      if (prefix) name = prefix + name;
+      if (o.flag === 'add') {
+        const r = regionOf(n.tag);
+        if (r && !flagCode(name)) name = `${flagOf(r.code)} ${name}`;
+      }
+      const final = uniqueTag(name, taken);
+      if (final !== n.tag) {
+        map.set(n.tag, final);
+        n.tag = final;
+      }
+    }
+    retag(cfg, map);
+  }
+
+  // 3. properties
+  for (const n of nodesOf(cfg)) {
+    if (o.udp === 'on' && n.network === 'tcp') delete n.network;
+    if (o.udp === 'off' && n.type !== 'wireguard' && !TLS_ALWAYS.has(n.type)) n.network = 'tcp';
+    if (o.tfo !== 'keep') n.tcp_fast_open = o.tfo === 'on';
+    if (o.scv !== 'keep' && (n.tls || TLS_ALWAYS.has(n.type))) n.tls = { enabled: true, ...n.tls, insecure: o.scv === 'on' };
+  }
+
+  // 4. order
+  if (o.sort !== 'none') {
+    const coll = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+    const key = (n: Outbound) => (o.sort === 'region' ? regionRank(regionOf(n.tag)?.code) : 0);
+    const cmp = (a: Outbound, b: Outbound) => key(a) - key(b) || coll.compare(stripFlags(a.tag), stripFlags(b.tag));
+    const sorted = nodesOf(cfg).sort(cmp);
+    const rank = new Map(sorted.map((n, i) => [n.tag, i]));
+    const nodeSet = new Set(rank.keys());
+    let k = 0;
+    const outs = cfg.outbounds ?? [];
+    const nodeIdx = outs.map((x, i) => (isNode(x) ? i : -1)).filter((i) => i >= 0);
+    const sortedOut = outs.filter(isNode).sort(cmp);
+    for (const i of nodeIdx) outs[i] = sortedOut[k++];
+    for (const g of outs) {
+      if (!g.outbounds) continue;
+      const members = g.outbounds.filter((m) => nodeSet.has(m)).sort((a, b) => rank.get(a)! - rank.get(b)!);
+      let j = 0;
+      g.outbounds = g.outbounds.map((m) => (nodeSet.has(m) ? members[j++] : m));
+    }
+  }
+
+  // 5. nodes only
+  if (o.nodesOnly) {
+    cfg.outbounds = (cfg.outbounds ?? []).filter(isNode);
+    for (const k of Object.keys(cfg)) if (k !== 'outbounds' && k !== 'endpoints') delete cfg[k];
+    return finish(cfg, notes, removed);
+  }
+
+  // 6. groups
+  const nodeTags = nodesOf(cfg).map((n) => n.tag);
+  const taken = new Set([...(cfg.outbounds ?? []), ...(cfg.endpoints ?? [])].map((x) => x.tag));
+  const extra: string[] = [];
+  const added: Outbound[] = [];
+  if (o.autoGroup && nodeTags.length) {
+    const tag = uniqueTag(AUTO, taken);
+    added.push({ type: 'urltest', tag, outbounds: [...nodeTags], url: TEST_URL, interval: '5m', tolerance: 50 });
+    extra.push(tag);
+  }
+  if (o.regionGroups && nodeTags.length) {
+    const by = new Map<string, string[]>();
+    for (const t of nodeTags) {
+      const r = regionOf(t);
+      if (!r) continue;
+      if (!by.has(r.code)) by.set(r.code, []);
+      by.get(r.code)!.push(t);
+    }
+    for (const [code, members] of [...by.entries()].sort((a, b) => regionRank(a[0]) - regionRank(b[0]))) {
+      const tag = uniqueTag(`${flagOf(code)} ${code}`, taken);
+      added.push({ type: 'urltest', tag, outbounds: members, url: TEST_URL, interval: '5m', tolerance: 50 });
+      extra.push(tag);
+    }
+    if (!by.size) note(notes, 'info', 'no region could be read from the node names, so no region groups were added');
+  }
+  const needsMain = extra.length > 0 || o.rules !== 'keep' || o.customRules.trim() !== '';
+  const main = needsMain ? mainSelector(cfg, nodeTags) : null;
+  if (main && extra.length) {
+    main.outbounds = [...extra, ...(main.outbounds ?? []).filter((m) => !extra.includes(m))];
+  }
+  if (added.length) {
+    const outs = cfg.outbounds!;
+    const at = outs.indexOf(main!) + 1;
+    outs.splice(at, 0, ...added);
+  }
+
+  // 7. rules
+  if (main && (o.rules !== 'keep' || o.customRules.trim())) {
+    cfg.route ??= {};
+    const route = cfg.route;
+    const rules: Rule[] = [];
+    const direct = ensureDirect(cfg);
+    rules.push(...customRules(o.customRules, cfg, main.tag, direct, notes));
+    if (o.rules !== 'keep') {
+      const sets = new Map((route.rule_set ?? []).map((s) => [s.tag, s]));
+      const addSet = (tag: string, url: string) => sets.set(tag, { tag, type: 'remote', format: 'binary', url, download_detour: direct });
+      const choices = [main.tag, direct, ...extra];
+      const groups: Outbound[] = [];
+      for (const c of CATEGORIES.filter((c) => c.presets.includes(o.rules))) {
+        const setTags = [...c.sites.map((s) => `geosite-${s}`), ...(c.ips ?? []).map((s) => `geoip-${s}`)];
+        c.sites.forEach((s) => addSet(`geosite-${s}`, geosite(s)));
+        (c.ips ?? []).forEach((s) => addSet(`geoip-${s}`, geoip(s)));
+        if (c.via === 'reject') {
+          rules.push({ rule_set: setTags, action: 'reject' });
+          continue;
+        }
+        let out = c.via === 'direct' ? direct : main.tag;
+        if (c.group) {
+          const tag = uniqueTag(c.group, taken);
+          const first = c.via === 'direct' ? [direct, main.tag] : [main.tag, direct];
+          groups.push({ type: 'selector', tag, outbounds: [...first, ...choices.filter((x) => !first.includes(x))] });
+          out = tag;
+        }
+        rules.push({ rule_set: setTags, outbound: out });
+      }
+      route.rule_set = [...sets.values()];
+      const outs = cfg.outbounds!;
+      outs.splice(outs.indexOf(main) + 1 + added.length, 0, ...groups);
+      route.final = main.tag;
+      route.rules = rules;
+    } else {
+      route.rules = [...rules, ...(route.rules ?? [])];
+    }
+  }
+  return finish(cfg, notes, removed);
+}
+
+function finish(cfg: SingBox, notes: Diagnostic[], removed: OpsResult['removed']): OpsResult {
+  // Groups emptied by filters would be invalid in every client.
+  for (const g of cfg.outbounds ?? []) {
+    if (GROUP_TYPES.has(g.type) && g.outbounds && g.outbounds.length === 0) {
+      g.outbounds = [ensureDirect(cfg)];
+      note(notes, 'warning', `group "${g.tag}" lost all its members to the filters; it now holds DIRECT`, { location: `group "${g.tag}"` });
+    }
+  }
+  return { cfg, notes, removed };
+}
+
+const RULE_KEY: Record<string, string> = {
+  DOMAIN: 'domain',
+  'DOMAIN-SUFFIX': 'domain_suffix',
+  'DOMAIN-KEYWORD': 'domain_keyword',
+  'DOMAIN-REGEX': 'domain_regex',
+  'IP-CIDR': 'ip_cidr',
+  'IP-CIDR6': 'ip_cidr',
+  'SRC-IP-CIDR': 'source_ip_cidr',
+  'PROCESS-NAME': 'process_name',
+  'DST-PORT': 'port',
+  'DEST-PORT': 'port',
+};
+
+/** Clash-style lines → sing-box rules. Unknown policies go to the main group, with a note. */
+export function customRules(text: string, cfg: SingBox, mainTag: string, direct: string, notes: Diagnostic[]): Rule[] {
+  const tags = new Set([...(cfg.outbounds ?? []), ...(cfg.endpoints ?? [])].map((x) => x.tag));
+  const out: Rule[] = [];
+  text.split('\n').forEach((raw, i) => {
+    const line = raw.trim();
+    if (!line || line.startsWith('#') || line.startsWith('//')) return;
+    const [type, value, policy] = line.split(',').map((s) => s.trim());
+    const T = (type ?? '').toUpperCase();
+    const loc = `custom rule #${i + 1}`;
+    if (!value) return note(notes, 'error', `"${line}" needs TYPE,VALUE,POLICY`, { location: loc });
+    let rule: Rule;
+    if (T === 'GEOSITE' || T === 'GEOIP') {
+      const n = value.toLowerCase();
+      const tag = `${T.toLowerCase()}-${n}`;
+      cfg.route ??= {};
+      const sets = (cfg.route.rule_set ??= []);
+      if (!sets.some((s) => s.tag === tag)) sets.push({ tag, type: 'remote', format: 'binary', url: T === 'GEOSITE' ? geosite(n) : geoip(n), download_detour: direct });
+      rule = { rule_set: [tag] };
+    } else if (RULE_KEY[T]) {
+      const key = RULE_KEY[T];
+      rule = { [key]: key === 'port' ? [Number(value)] : [value] };
+    } else return note(notes, 'error', `rule type ${type} is not supported in custom rules`, { location: loc });
+    const P = (policy ?? '').trim();
+    if (/^(REJECT|REJECT-DROP|BLOCK)$/i.test(P)) rule.action = 'reject';
+    else if (/^DIRECT$/i.test(P)) rule.outbound = direct;
+    else if (tags.has(P)) rule.outbound = P;
+    else {
+      if (P && !/^(PROXY)$/i.test(P)) note(notes, 'warning', `no group named "${P}"; sent to "${mainTag}"`, { location: loc });
+      rule.outbound = mainTag;
+    }
+    out.push(rule);
+  });
+  return out;
+}
+
+/**
+ * Merges several configs: the first is the base (its groups, rules and DNS
+ * stay); later ones add their nodes. Clashing names get a number; added nodes
+ * join every base group that already listed every base node.
+ */
+export function mergeConfigs(cfgs: SingBox[]): { cfg: SingBox; notes: Diagnostic[] } {
+  const notes: Diagnostic[] = [];
+  const base = structuredClone(cfgs[0] ?? {}) as SingBox;
+  const baseNodes = new Set(nodesOf(base).map((n) => n.tag));
+  const allGroups = (base.outbounds ?? []).filter((g) => GROUP_TYPES.has(g.type) && baseNodes.size > 0 && [...baseNodes].every((n) => g.outbounds?.includes(n)));
+  const taken = new Set([...(base.outbounds ?? []), ...(base.endpoints ?? [])].map((x) => x.tag));
+  const added: string[] = [];
+  cfgs.slice(1).forEach((src, k) => {
+    const label = `source #${k + 2}`;
+    const groups = (src.outbounds ?? []).filter((g) => GROUP_TYPES.has(g.type)).length;
+    const rules = src.route?.rules?.length ?? 0;
+    if (groups || rules)
+      note(notes, 'warning', `only nodes are merged from later sources: ${groups} group(s) and ${rules} rule(s) of this source were not used; put the subscription whose groups and rules you want first`, { location: label });
+    for (const n of nodesOf(src)) {
+      const c = structuredClone(n);
+      const tag = uniqueTag(n.tag, taken);
+      if (tag !== n.tag) note(notes, 'info', `name already taken; renamed to "${tag}"`, { kind: 'renamed', node: tag, location: `proxy "${n.tag}" (${label})` });
+      c.tag = tag;
+      if (c.detour && !taken.has(c.detour)) delete c.detour;
+      if (n.type === 'wireguard' && src.endpoints?.includes(n)) (base.endpoints ??= []).push(c);
+      else (base.outbounds ??= []).push(c);
+      added.push(tag);
+    }
+  });
+  if (added.length && !allGroups.length && (base.outbounds ?? []).some((g) => GROUP_TYPES.has(g.type)))
+    note(notes, 'warning', 'no group of the first source lists all of its nodes, so the merged nodes were not added to any group', { location: 'merge' });
+  for (const g of allGroups) g.outbounds = [...(g.outbounds ?? []), ...added];
+  return { cfg: base, notes };
+}
