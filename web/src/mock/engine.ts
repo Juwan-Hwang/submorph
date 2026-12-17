@@ -149,7 +149,7 @@ export function convertSync(req: ConvertRequest): ConvertResult {
     }
     const why = dropReason(target, n);
     if (why) {
-      diagnostics.push({ level: 'error', kind: 'unsupported', node: name, location: `proxy "${name}"`, message: `dropped: ${why}` });
+      diagnostics.push({ level: 'error', kind: 'unsupported', node: name, location: `proxy "${name}"`, message: why });
     } else {
       kept.push({ ...n, name });
       if (n.protocol === 'hysteria2' && (target.id === 'surge' || target.id === 'loon'))

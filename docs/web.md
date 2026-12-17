@@ -75,4 +75,17 @@ npx vite build     # 输出到 web/dist
 
 ## 体积与性能
 
-见文末「测量」一节（由截图脚本生成时记录）。
+2026-12-17 测量（`npx vite build` 后运行 `scripts/shots.mjs`，本机 vite preview，headless Chromium，2 核机器且同时有 Rust 编译任务）：
+
+| 文件 | 原始 | gzip -9 |
+| --- | --- | --- |
+| index.html | 12.4 KB | 3.3 KB |
+| 主程序 JS | 39.1 KB | 14.9 KB |
+| CSS | 19.6 KB | 5.3 KB |
+| Worker | 3.3 KB | 1.6 KB |
+| 模拟引擎（将被 wasm 替换） | 15.6 KB | 5.6 KB |
+| **合计** | **90.1 KB** | **30.7 KB** |
+
+- 首次内容绘制（FCP）中位数约 194 ms，`load` 事件中位数约 119 ms。
+- 从开始导航到 `?demo` 示例的转换结果显示出来：中位数约 309 ms，最长 413 ms（12 次加载，含 Worker 启动与 12 个目标的兼容矩阵计算）。
+- 截图脚本：`PLAYWRIGHT=<playwright 的 index.mjs> node scripts/shots.mjs <输出目录>`，生成桌面/移动端、浅色/深色等截图并打印体积与耗时。

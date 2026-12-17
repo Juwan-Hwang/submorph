@@ -305,7 +305,7 @@ export function qrSvg(qr: QrCode, border = 4): string {
       if (dark) d += `M${x + border},${y + border}h1v1h-1z`;
     }),
   );
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n} ${n}" shape-rendering="crispEdges" role="img"><rect width="${n}" height="${n}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n} ${n}" shape-rendering="crispEdges" role="img"><rect width="${n}" height="${n}" fill="#fff" stroke="none"/><path d="${d}" fill="#000" stroke="none"/></svg>`;
 }
 
 /** RGBA pixels (for tests and canvas): `scale` px per module, white quiet zone. */
