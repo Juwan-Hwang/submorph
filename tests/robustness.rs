@@ -96,3 +96,56 @@ fn pathological_inputs_never_panic() {
         }
     }
 }
+
+/// Thousands of copies of one node (a subscription that repeats a line, or a
+/// fuzzer that duplicates one) used to take cubic time to rename: every copy
+/// formatted and compared every candidate suffix against every node.
+#[test]
+fn many_duplicate_names_convert_quickly() {
+    use std::time::{Duration, Instant};
+    let link = "trojan://p@t.example:443?sni=t.example#dup\n";
+    let yaml = {
+        let mut y = String::from("proxies:\n");
+        for _ in 0..1500 {
+            y.push_str("  - {name: dup, type: ss, server: s.example, port: 8388, cipher: aes-128-gcm, password: p}\n");
+        }
+        y
+    };
+    let surge = format!(
+        "[Proxy]\n{}[Rule]\nFINAL,DIRECT\n",
+        "dup = trojan, t.example, 443, password=p\n".repeat(1500)
+    );
+    let opts = ConvertOptions::default();
+    for (what, input) in [
+        ("links", link.repeat(1500)),
+        ("clash", yaml),
+        ("surge", surge),
+    ] {
+        let started = Instant::now();
+        let (cfg, _) = submorph::parse(&input, &submorph::ParseOptions::default()).unwrap();
+        assert_eq!(cfg.proxies.len(), 1500, "{what}");
+        let mut names: Vec<&str> = cfg.proxies.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names[0], "dup");
+        assert_eq!(names[1], "dup 2");
+        assert_eq!(names[1499], "dup 1500");
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), 1500, "{what}: renamed names must be unique");
+        for id in ["mihomo", "sing-box", "surge"] {
+            convert_bytes(input.as_bytes(), id, &opts).unwrap();
+        }
+        // Generous bound for an unoptimised build on a loaded machine; the
+        // cubic renaming took tens of seconds here.
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(10), "{what}: {took:?}");
+    }
+}
+
+/// Renaming picks the smallest free suffix, skipping names already taken.
+#[test]
+fn duplicate_rename_skips_taken_suffixes() {
+    let input = "proxies:\n  - {name: a, type: socks5, server: s.example, port: 1}\n  - {name: a 2, type: socks5, server: s.example, port: 2}\n  - {name: a 02, type: socks5, server: s.example, port: 3}\n  - {name: a, type: socks5, server: s.example, port: 4}\n  - {name: a, type: socks5, server: s.example, port: 5}\n";
+    let (cfg, _) = submorph::parse(input, &submorph::ParseOptions::default()).unwrap();
+    let names: Vec<&str> = cfg.proxies.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["a", "a 2", "a 02", "a 3", "a 4"]);
+}
