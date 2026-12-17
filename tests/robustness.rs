@@ -149,3 +149,19 @@ fn duplicate_rename_skips_taken_suffixes() {
     let names: Vec<&str> = cfg.proxies.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(names, ["a", "a 2", "a 02", "a 3", "a 4"]);
 }
+
+/// A Quantumult X `tls-alpn` value with non-ASCII characters is dropped with
+/// a diagnostic instead of being sliced inside a character.
+#[test]
+fn quanx_non_ascii_tls_alpn_is_dropped() {
+    let input =
+        "[server_local]\ntrojan=t.example:443, password=p, over-tls=true, tls-alpn=0é6, tag=A\n";
+    let (cfg, d) = submorph::parse(input, &submorph::ParseOptions::default()).unwrap();
+    assert_eq!(cfg.proxies.len(), 1);
+    assert!(
+        d.items
+            .iter()
+            .any(|i| i.field.as_deref() == Some("tls-alpn")),
+        "{d:?}"
+    );
+}
