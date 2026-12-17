@@ -4,7 +4,7 @@ import { highlight, escapeHtml, HIGHLIGHT_LIMIT } from './highlight';
 import { getLang, initLang, setLang, t, type Key } from './i18n';
 import { encodeQr, qrSvg } from './qr';
 import { importLink } from './schemes';
-import { ServerLinkError, isHttpUrl, shortLink, subLink } from './serverClient';
+import { ServerLinkError, detectServer, fetchViaServer, isHttpUrl, pageBase, shortLink, subLink, type ServerInfo } from './serverClient';
 import { SAMPLE_INPUT, SAMPLE_URL } from './sample';
 import { EngineClient } from './workerClient';
 import type { MatrixResult } from './workerProtocol';
@@ -65,6 +65,11 @@ interface State {
   server: string;
   source: string;
   profileName: string;
+  /** Health of `server`: undefined = not checked yet, null = none there. */
+  serverInfo: ServerInfo | null | undefined;
+  /** Whether `server` is the server that serves this page. */
+  serverIsSelf: boolean;
+  token: string;
 }
 
 const state: State = {
@@ -86,6 +91,9 @@ const state: State = {
   server: store.get('server') ?? '',
   source: '',
   profileName: 'submorph',
+  serverInfo: undefined,
+  serverIsSelf: false,
+  token: sessionStorage.getItem('submorph.token') ?? '',
 };
 
 const engine = new EngineClient();
@@ -181,8 +189,11 @@ function applyI18n() {
   $<HTMLTextAreaElement>('input').placeholder = t('input.placeholder');
   $<HTMLInputElement>('url').placeholder = t('input.urlPlaceholder');
   $<HTMLInputElement>('server').placeholder = t('share.serverPlaceholder');
-  $<HTMLInputElement>('source').placeholder = SAMPLE_URL;
+  $<HTMLTextAreaElement>('source').placeholder = SAMPLE_URL;
   $<HTMLInputElement>('node-search').placeholder = t('nodes.search');
+  const badge = $('server-badge');
+  if (badge.dataset.version) badge.textContent = t('server.badge', { version: badge.dataset.version });
+  if (document.getElementById('server-status')) renderServerStatus();
 }
 
 /* ---------- rendering ---------- */
@@ -410,6 +421,56 @@ function renderDiagnostics() {
   );
 }
 
+function renderServerStatus() {
+  const el = $('server-status');
+  const si = state.serverInfo;
+  const needToken = !!si?.auth;
+  for (const id of ['server-token', 'server-token-label', 'server-token-hint']) $(id).hidden = !needToken;
+  if (!state.server.trim()) {
+    el.dataset.state = 'none';
+    el.textContent = t('share.static');
+    return;
+  }
+  if (si === undefined) {
+    el.dataset.state = 'none';
+    el.textContent = t('share.checking');
+    return;
+  }
+  if (si === null) {
+    el.dataset.state = 'bad';
+    el.textContent = t('share.unreachable');
+    return;
+  }
+  el.dataset.state = 'ok';
+  const parts = [t(state.serverIsSelf ? 'share.connectedSelf' : 'share.connectedRemote', { version: si.version })];
+  if (si.auth) parts.push(t('share.authNeeded'));
+  if (!si.shortLinks) parts.push(t('share.shortOff'));
+  el.textContent = parts.join(' ');
+}
+
+let healthTimer = 0;
+let healthSeq = 0;
+/** Re-checks `state.server` (debounced) and re-renders the share tab. */
+function checkServer(delay = 400) {
+  clearTimeout(healthTimer);
+  const base = state.server.trim();
+  state.serverInfo = undefined;
+  renderServerStatus();
+  if (!base || !isHttpUrl(base)) {
+    if (base) state.serverInfo = null;
+    renderServerStatus();
+    return;
+  }
+  const seq = ++healthSeq;
+  healthTimer = window.setTimeout(async () => {
+    const info = await detectServer(base);
+    if (seq !== healthSeq) return;
+    state.serverInfo = info;
+    renderServerStatus();
+    if (state.tab === 'share') renderShare();
+  }, delay);
+}
+
 function renderShare() {
   const out = $('share-out');
   const fig = $('qr-fig');
@@ -418,13 +479,14 @@ function renderShare() {
   out.replaceChildren();
   imports.replaceChildren();
   fig.hidden = true;
+  renderServerStatus();
   if (!state.server.trim() || !state.source.trim()) {
     out.append(h('p', { class: 'note', text: t('share.fill') }));
     return;
   }
   let link: string;
   try {
-    link = subLink(state.server, state.target, state.source, effectiveOptions());
+    link = subLink(state.server, state.target, state.source, effectiveOptions(), state.serverInfo?.auth ? state.token : '');
   } catch (e) {
     const code = e instanceof ServerLinkError ? e.code : 'bad-base';
     out.append(h('p', { class: 'bad', role: 'alert', text: t(code === 'bad-source' ? 'share.bad-source' : 'share.bad-base') }));
@@ -433,16 +495,35 @@ function renderShare() {
   const copyBtn = h('button', { type: 'button', class: 'btn small primary', text: t('share.copyLink') });
   copyBtn.addEventListener('click', async () => toast((await copyText(link)) ? t('output.copied') : link));
   const shortBtn = h('button', { type: 'button', class: 'btn small', text: t('share.short') });
+  shortBtn.hidden = state.serverInfo !== undefined && !state.serverInfo?.shortLinks;
+  const linkCode = h('code', { text: link });
   shortBtn.addEventListener('click', async () => {
+    shortBtn.disabled = true;
     try {
-      const s = await shortLink(state.server, link);
-      await copyText(s);
-      toast(t('output.copied'));
-    } catch {
-      toast(t('share.shortUnavailable'));
+      const s = await shortLink(state.server, link, state.token);
+      linkCode.textContent = s;
+      link = s;
+      toast((await copyText(s)) ? t('output.copied') : s);
+      try {
+        $('qr').innerHTML = qrSvg(encodeQr(s, 'M'));
+        $('qr').querySelector('svg')?.setAttribute('aria-label', t('share.qr', { target: info.name }));
+      } catch {
+        /* keep the old code */
+      }
+    } catch (e) {
+      const code = e instanceof ServerLinkError ? e.code : 'failed';
+      toast(
+        code === 'unavailable'
+          ? t('share.shortUnavailable')
+          : code === 'auth'
+            ? t('share.shortAuth')
+            : t('share.shortFailed', { msg: e instanceof Error ? e.message : String(e) }),
+      );
+    } finally {
+      shortBtn.disabled = false;
     }
   });
-  out.append(h('label', { class: 'note', text: t('share.link', { target: info.name }) }), h('code', { text: link }), h('div', { class: 'row' }, copyBtn, shortBtn));
+  out.append(h('label', { class: 'note', text: t('share.link', { target: info.name }) }), linkCode, h('div', { class: 'row' }, copyBtn, shortBtn));
   try {
     $('qr').innerHTML = qrSvg(encodeQr(link, 'M'));
     $('qr').querySelector('svg')?.setAttribute('aria-label', t('share.qr', { target: info.name }));
@@ -453,7 +534,7 @@ function renderShare() {
   }
   const name = state.profileName.trim() || 'submorph';
   const buttons = TARGETS.map((ti) => {
-    const url = subLink(state.server, ti.id, state.source, effectiveOptions());
+    const url = subLink(state.server, ti.id, state.source, effectiveOptions(), state.serverInfo?.auth ? state.token : '');
     const il = importLink(ti.id, url, name);
     if (!il) return null;
     return h(
@@ -572,6 +653,7 @@ function applyTheme(th: Theme) {
 async function fetchUrl(url: string) {
   const msg = $('url-msg');
   msg.replaceChildren();
+  delete msg.dataset.tone;
   if (!isHttpUrl(url)) return;
   const btn = $<HTMLButtonElement>('fetch');
   btn.disabled = true;
@@ -581,10 +663,21 @@ async function fetchUrl(url: string) {
     if (!res.ok) throw new Error(String(res.status));
     setInput(await res.text());
   } catch {
+    if (state.serverInfo && state.server.trim()) {
+      try {
+        setInput(await fetchViaServer(state.server, url, state.token));
+        msg.append(h('p', { style: 'margin:0', text: t('input.viaServer') }));
+        msg.dataset.tone = 'ok';
+        return;
+      } catch (e) {
+        msg.append(h('p', { style: 'margin:0', text: t('input.serverFailed', { msg: e instanceof Error ? e.message : String(e) }) }));
+        return;
+      }
+    }
     const go = h('button', { type: 'button', class: 'btn small', text: t('input.toServer') });
     go.addEventListener('click', () => {
       state.source = url;
-      $<HTMLInputElement>('source').value = url;
+      $<HTMLTextAreaElement>('source').value = url;
       setTab('share');
       $(state.server ? 'source' : 'server').focus();
     });
@@ -673,13 +766,22 @@ function wire() {
   });
 
   const server = $<HTMLInputElement>('server');
-  const source = $<HTMLInputElement>('source');
+  const source = $<HTMLTextAreaElement>('source');
   const pname = $<HTMLInputElement>('profile-name');
+  const token = $<HTMLInputElement>('server-token');
   server.value = state.server;
   pname.value = state.profileName;
+  token.value = state.token;
   server.addEventListener('input', () => {
     state.server = server.value;
+    state.serverIsSelf = false;
     store.set('server', server.value.trim());
+    checkServer();
+    renderShare();
+  });
+  token.addEventListener('input', () => {
+    state.token = token.value;
+    sessionStorage.setItem('submorph.token', token.value);
     renderShare();
   });
   source.addEventListener('input', () => {
@@ -718,6 +820,30 @@ function wire() {
   });
 }
 
+/** Is this page served by `submorph serve`? Then server mode is on by default. */
+async function detectOwnServer() {
+  const base = pageBase();
+  const info = await detectServer(base);
+  if (info) {
+    const badge = $('server-badge');
+    badge.dataset.version = info.version;
+    badge.textContent = t('server.badge', { version: info.version });
+    badge.hidden = false;
+    $('server-note').hidden = false;
+    if (!state.server.trim() || state.server.trim() === base) {
+      state.server = base;
+      $<HTMLInputElement>('server').value = base;
+      state.serverIsSelf = true;
+      state.serverInfo = info;
+      renderServerStatus();
+      if (state.tab === 'share') renderShare();
+      return;
+    }
+  }
+  if (state.server.trim()) checkServer(0);
+  else renderServerStatus();
+}
+
 async function boot() {
   initLang();
   applyTheme((store.get('theme') as Theme) ?? 'system');
@@ -747,6 +873,7 @@ async function boot() {
   } catch {
     /* engine failed to start; conversions will report it */
   }
+  void detectOwnServer();
   const params = new URLSearchParams(location.search);
   if (params.has('demo')) setInput(SAMPLE_INPUT);
   const tab = params.get('tab');

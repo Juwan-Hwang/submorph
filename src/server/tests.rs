@@ -248,6 +248,42 @@ fn sub_fetches_converts_and_passes_headers_through() {
 }
 
 #[test]
+fn api_fetch_returns_the_raw_body_with_the_same_guard() {
+    let up = upstream(vec![(
+        "/a",
+        200,
+        vec![(
+            "subscription-userinfo",
+            "upload=1; download=2; total=3".into(),
+        )],
+        LINKS.as_bytes().to_vec(),
+    )]);
+    let guarded = state(|_| {});
+    assert_eq!(
+        get(
+            &guarded,
+            &format!("/api/fetch?url={}", enc(&format!("{up}/a")))
+        )
+        .status,
+        403
+    );
+    let st = state(|s| s.fetch.block_private = false);
+    let r = get(&st, &format!("/api/fetch?url={}", enc(&format!("{up}/a"))));
+    assert_eq!(r.status, 200);
+    assert_eq!(body(&r), LINKS);
+    assert_eq!(
+        r.get_header("subscription-userinfo"),
+        Some("upload=1; download=2; total=3")
+    );
+    assert_eq!(get(&st, "/api/fetch").status, 400);
+    let tok = state(|s| s.token = Some("t".into()));
+    assert_eq!(
+        get(&tok, "/api/fetch?url=https%3A%2F%2Fexample.com").status,
+        401
+    );
+}
+
+#[test]
 fn upstream_size_cap_is_enforced() {
     let up = upstream(vec![("/big", 200, vec![], vec![b'a'; 4096])]);
     let st = state(|s| {

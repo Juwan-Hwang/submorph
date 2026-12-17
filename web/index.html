@@ -36,6 +36,7 @@
       </div>
       <div class="top-actions">
         <span id="engine-badge" class="engine" hidden></span>
+        <span id="server-badge" class="engine" data-kind="server" hidden></span>
         <button id="lang" class="btn ghost small" type="button">中文</button>
         <div class="theme" role="radiogroup" id="theme" data-i18n-label="theme.label" aria-label="Theme">
           <button type="button" role="radio" data-theme-choice="system" aria-checked="true" data-i18n-title="theme.system">
@@ -58,6 +59,7 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>
       <span data-i18n="privacy.local">Runs entirely in your browser. Nothing you paste leaves this page.</span>
       <span id="mock-note" class="mock-note" data-i18n="privacy.mock" hidden></span>
+      <span id="server-note" class="server-note" data-i18n="server.note" hidden></span>
     </div>
 
     <main class="layout">
@@ -167,12 +169,17 @@
         <div class="panel share" role="tabpanel" id="panel-share" aria-labelledby="tab-share" hidden>
           <h3 class="share-title" data-i18n="share.title">Server mode</h3>
           <p class="muted" data-i18n="share.intro"></p>
+          <p class="server-status" id="server-status" role="status" aria-live="polite"></p>
           <div class="share-grid">
             <div class="share-form">
               <label for="server" data-i18n="share.server">Your submorph server</label>
               <input type="url" id="server" inputmode="url" autocomplete="url" spellcheck="false" />
+              <label for="server-token" id="server-token-label" data-i18n="share.token" hidden>Server token</label>
+              <input type="password" id="server-token" autocomplete="off" spellcheck="false" aria-describedby="server-token-hint" hidden />
+              <small class="muted" id="server-token-hint" data-i18n="share.tokenHint" hidden></small>
               <label for="source" data-i18n="share.source">Subscription URL to convert</label>
-              <input type="url" id="source" inputmode="url" autocomplete="off" spellcheck="false" />
+              <textarea id="source" rows="2" inputmode="url" autocomplete="off" spellcheck="false" aria-describedby="source-hint"></textarea>
+              <small class="muted" id="source-hint" data-i18n="share.sourceHint"></small>
               <label for="profile-name" data-i18n="share.name">Profile name</label>
               <input type="text" id="profile-name" autocomplete="off" />
               <div class="share-out" id="share-out"></div>

@@ -1,13 +1,16 @@
 /**
- * Server mode: links to a self-hosted `submorph serve` instance.
- * The browser never fetches remote subscriptions itself (CORS); a server you
- * run does, and clients subscribe to its /sub endpoint.
+ * Server mode: a `submorph serve` instance, either the one serving this page
+ * (detected through same-origin /api/health) or one the user hosts elsewhere.
+ * Clients subscribe to its /sub links, which it refreshes on every update;
+ * the page also uses it to fetch subscriptions that block browsers (CORS).
+ * Conversion itself always stays local (wasm) — the server is never needed
+ * for converting what is pasted.
  */
 import type { Options, TargetId } from './engine';
 
 export class ServerLinkError extends Error {
   constructor(
-    public readonly code: 'bad-base' | 'bad-source' | 'unavailable',
+    public readonly code: 'bad-base' | 'bad-source' | 'unavailable' | 'auth' | 'failed',
     message: string,
   ) {
     super(message);
@@ -15,7 +18,18 @@ export class ServerLinkError extends Error {
   }
 }
 
-function normaliseBase(base: string): URL {
+/** What GET /api/health reports. */
+export interface ServerInfo {
+  name: 'submorph';
+  version: string;
+  /** Whether /sub and /api/* need a token. */
+  auth: boolean;
+  shortLinks: boolean;
+  maxUrls: number;
+  web: boolean;
+}
+
+export function normaliseBase(base: string): URL {
   let u: URL;
   try {
     u = new URL(base.trim());
@@ -38,21 +52,108 @@ export function isHttpUrl(s: string): boolean {
   }
 }
 
-/** `<base>/sub?target=<id>&url=<source>` plus boolean options that differ from defaults. */
-export function subLink(base: string, target: TargetId, source: string, options: Options = {}): string {
-  if (!isHttpUrl(source)) throw new ServerLinkError('bad-source', 'subscription must be an http(s) URL');
-  const u = new URL('sub', normaliseBase(base));
-  u.searchParams.set('target', target);
-  u.searchParams.set('url', source.trim());
-  if (options.strict === true) u.searchParams.set('strict', '1');
-  if (options.add_defaults === false) u.searchParams.set('add_defaults', '0');
-  return u.toString();
+/** The directory this page is served from, as a server base URL. */
+export function pageBase(loc: { href: string } = location): string {
+  return normaliseBase(new URL('./', loc.href).toString()).toString();
 }
 
 /**
- * SHORT-LINK STUB. The server has no short-link endpoint yet; this keeps the
- * call site stable and reports unavailability until it does.
+ * Asks `base` (default: this page's own server) whether it is a submorph
+ * server. Resolves to null for static hosting (404, HTML, network error).
  */
-export async function shortLink(_base: string, _long: string): Promise<string> {
-  throw new ServerLinkError('unavailable', 'short links are not available on this server yet');
+export async function detectServer(base: string = pageBase(), timeoutMs = 3000): Promise<ServerInfo | null> {
+  let url: URL;
+  try {
+    url = new URL('api/health', normaliseBase(base));
+  } catch {
+    return null;
+  }
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { credentials: 'omit', cache: 'no-store', signal: ctl.signal });
+    if (!res.ok || !(res.headers.get('content-type') ?? '').includes('json')) return null;
+    const j = (await res.json()) as Partial<ServerInfo> & { ok?: boolean };
+    if (j.name !== 'submorph' || typeof j.version !== 'string') return null;
+    return {
+      name: 'submorph',
+      version: j.version,
+      auth: !!j.auth,
+      shortLinks: !!j.shortLinks,
+      maxUrls: typeof j.maxUrls === 'number' ? j.maxUrls : 1,
+      web: !!j.web,
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Subscription URLs, one per line (or `|`-separated), in order. */
+export function splitSources(source: string): string[] {
+  return source
+    .split(/[\n|]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/**
+ * `<base>/sub?target=<id>&url=<source>[&url=...]` plus options that differ
+ * from the defaults, and the token when the server needs one.
+ */
+export function subLink(base: string, target: TargetId, source: string, options: Options = {}, token = ''): string {
+  const sources = splitSources(source);
+  if (!sources.length || !sources.every(isHttpUrl)) throw new ServerLinkError('bad-source', 'subscription must be an http(s) URL');
+  const u = new URL('sub', normaliseBase(base));
+  u.searchParams.set('target', target);
+  for (const s of sources) u.searchParams.append('url', s);
+  if (options.strict === true) u.searchParams.set('strict', '1');
+  if (options.add_defaults === false) u.searchParams.set('add_defaults', '0');
+  if (token.trim()) u.searchParams.set('token', token.trim());
+  return u.toString();
+}
+
+function authHeaders(token: string): Record<string, string> {
+  return token.trim() ? { Authorization: `Bearer ${token.trim()}` } : {};
+}
+
+/**
+ * Creates a short link on the server (`POST /api/short`). The short link
+ * works without the token, and the server stores it encrypted.
+ */
+export async function shortLink(base: string, long: string, token = ''): Promise<string> {
+  const b = normaliseBase(base);
+  let res: Response;
+  try {
+    res = await fetch(new URL('api/short', b), {
+      method: 'POST',
+      credentials: 'omit',
+      headers: { 'Content-Type': 'application/json', ...authHeaders(token) },
+      body: JSON.stringify({ link: long }),
+    });
+  } catch (e) {
+    throw new ServerLinkError('failed', e instanceof Error ? e.message : String(e));
+  }
+  if (res.status === 401) throw new ServerLinkError('auth', 'the server needs a valid token');
+  if (res.status === 404) throw new ServerLinkError('unavailable', 'short links are not enabled on this server');
+  const j = (await res.json().catch(() => ({}))) as { ok?: boolean; path?: string; message?: string };
+  if (!res.ok || !j.ok || !j.path) throw new ServerLinkError('failed', j.message ?? `HTTP ${res.status}`);
+  return new URL(j.path.replace(/^\//, ''), b).toString();
+}
+
+/** Fetches a subscription through the server (`GET /api/fetch`), unconverted. */
+export async function fetchViaServer(base: string, source: string, token = ''): Promise<string> {
+  const u = new URL('api/fetch', normaliseBase(base));
+  u.searchParams.set('url', source.trim());
+  let res: Response;
+  try {
+    res = await fetch(u, { credentials: 'omit', cache: 'no-store', headers: authHeaders(token) });
+  } catch (e) {
+    throw new ServerLinkError('failed', e instanceof Error ? e.message : String(e));
+  }
+  if (res.status === 401) throw new ServerLinkError('auth', 'the server needs a valid token');
+  const text = await res.text();
+  if (!res.ok) throw new ServerLinkError('failed', text.trim() || `HTTP ${res.status}`);
+  return text;
 }

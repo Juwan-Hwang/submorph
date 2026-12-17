@@ -13,6 +13,8 @@
 //! - `POST /convert?target=ID` — raw subscription body in, config out.
 //! - `POST /api/convert`, `POST /api/matrix` — the web UI's JSON contract.
 //! - `POST /api/short` — `{"link": "<a /sub link or its query>"}`.
+//! - `GET /api/fetch?url=URL` — the raw subscription, for the web UI to
+//!   convert locally when the provider blocks browsers (CORS).
 //! - anything else: files of the built web UI (`--web-root`).
 //!
 //! Outbound fetches only reach public addresses unless `--allow-private`.
@@ -477,13 +479,19 @@ fn route(st: &State, rq: &Req) -> Resp {
             }
             convert_raw(rq)
         }
+        ("GET", "/api/fetch") => {
+            if !authorized(st, rq) {
+                return unauthorized();
+            }
+            raw_fetch(st, rq)
+        }
         ("POST", "/api/convert" | "/api/matrix" | "/api/short") => {
             if !authorized(st, rq) {
                 return unauthorized();
             }
             api_post(st, rq)
         }
-        (_, "/sub" | "/convert" | "/api/convert" | "/api/matrix" | "/api/short") => {
+        (_, "/sub" | "/convert" | "/api/convert" | "/api/matrix" | "/api/short" | "/api/fetch") => {
             Resp::text(405, "method not allowed")
         }
         ("GET" | "HEAD", _) => static_file(st, path),
@@ -743,6 +751,44 @@ fn sub(st: &State, query: &str) -> Resp {
         }
     }
     r
+}
+
+/// `GET /api/fetch?url=`: the upstream body unchanged (same guard and limits
+/// as `/sub`), with its subscription-userinfo.
+fn raw_fetch(st: &State, rq: &Req) -> Resp {
+    let params = rq.params();
+    let Some(u) = params
+        .iter()
+        .find(|(k, _)| k == "url")
+        .map(|(_, v)| v.as_str())
+    else {
+        return Resp::text(400, "missing ?url=");
+    };
+    let mut fo = st.settings.fetch.clone();
+    if let Some((_, ua)) = params.iter().find(|(k, v)| {
+        k == "ua" && !v.is_empty() && v.len() <= 256 && !v.chars().any(char::is_control)
+    }) {
+        fo.user_agent = ua.clone();
+    }
+    match fetch::fetch(u, &fo) {
+        Ok(f) => {
+            let mut r = Resp::new(200, "text/plain; charset=utf-8", f.body);
+            if let Some(v) = f.userinfo.as_deref().and_then(UserInfo::parse) {
+                r = r
+                    .header("subscription-userinfo", v.header_value())
+                    .header("Access-Control-Expose-Headers", "subscription-userinfo");
+            }
+            r
+        }
+        Err(e) => {
+            let status = match e {
+                FetchError::Blocked(_) => 403,
+                FetchError::BadUrl(_) => 400,
+                _ => 502,
+            };
+            Resp::text(status, format!("subscription: {e}"))
+        }
+    }
 }
 
 /// `POST /convert?target=`: raw body in, config out.

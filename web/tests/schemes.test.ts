@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TARGETS } from '../src/engine';
 import {
   b64urlNoPad,
@@ -12,7 +12,7 @@ import {
   stashLink,
   surgeLink,
 } from '../src/schemes';
-import { ServerLinkError, shortLink, subLink } from '../src/serverClient';
+import { ServerLinkError, detectServer, fetchViaServer, pageBase, shortLink, splitSources, subLink } from '../src/serverClient';
 
 const URL_ = 'https://sub.example.com/sub?target=surge&url=https%3A%2F%2Fa.example.com%2Fs%3Ftoken%3Ddemo';
 
@@ -64,7 +64,54 @@ describe('server links', () => {
     expect(() => subLink('ftp://s.example.com', 'surge', 'https://a.example.com/')).toThrow(ServerLinkError);
     expect(() => subLink('https://s.example.com', 'surge', 'javascript:alert(1)')).toThrow(ServerLinkError);
   });
-  it('short link stub reports unavailable', async () => {
+  it('merges several sources and carries the token when asked', () => {
+    const l = new URL(subLink('https://s.example.com', 'uri', 'https://a.example.com/1\n https://b.example.com/2 |https://c.example.com/3', {}, ' tok '));
+    expect(l.searchParams.getAll('url')).toEqual(['https://a.example.com/1', 'https://b.example.com/2', 'https://c.example.com/3']);
+    expect(l.searchParams.get('token')).toBe('tok');
+    expect(splitSources('\n\n')).toEqual([]);
+    expect(() => subLink('https://s.example.com', 'uri', 'https://a.example.com/\nfile:///x')).toThrow(ServerLinkError);
+  });
+  it('derives the page base', () => {
+    expect(pageBase({ href: 'https://h.example.com/sub/app/index.html?demo#x' })).toBe('https://h.example.com/sub/app/');
+  });
+});
+
+describe('server API calls', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const json = (status: number, body: unknown) =>
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+  it('detects a submorph server and ignores static hosting', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json(200, { ok: true, name: 'submorph', version: '0.1.0', auth: true, shortLinks: false, maxUrls: 8, web: true })));
+    expect(await detectServer('https://s.example.com')).toMatchObject({ version: '0.1.0', auth: true, shortLinks: false });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('<!doctype html>', { status: 200, headers: { 'content-type': 'text/html' } })));
+    expect(await detectServer('https://s.example.com')).toBeNull();
+    vi.stubGlobal('fetch', vi.fn(async () => json(404, {})));
+    expect(await detectServer('https://s.example.com')).toBeNull();
+    vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new TypeError('offline'))));
+    expect(await detectServer('https://s.example.com')).toBeNull();
+  });
+
+  it('creates short links with the token and maps errors', async () => {
+    const f = vi.fn(async () => json(200, { ok: true, path: '/s/abc' }));
+    vi.stubGlobal('fetch', f);
+    expect(await shortLink('https://s.example.com/app/', URL_, 'tok')).toBe('https://s.example.com/app/s/abc');
+    const [url, init] = f.mock.calls[0] as unknown as [URL, RequestInit];
+    expect(String(url)).toBe('https://s.example.com/app/api/short');
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer tok');
+    expect(JSON.parse(String(init.body))).toEqual({ link: URL_ });
+    vi.stubGlobal('fetch', vi.fn(async () => json(404, { ok: false })));
     await expect(shortLink('https://s.example.com', URL_)).rejects.toMatchObject({ code: 'unavailable' });
+    vi.stubGlobal('fetch', vi.fn(async () => json(401, { ok: false })));
+    await expect(shortLink('https://s.example.com', URL_)).rejects.toMatchObject({ code: 'auth' });
+  });
+
+  it('fetches through the server', async () => {
+    const f = vi.fn(async () => new Response('trojan://x@a.example.com:443#A', { status: 200 }));
+    vi.stubGlobal('fetch', f);
+    expect(await fetchViaServer('https://s.example.com', 'https://p.example.com/sub?t=1')).toContain('trojan://');
+    expect(String((f.mock.calls[0] as unknown as [URL])[0])).toBe('https://s.example.com/api/fetch?url=https%3A%2F%2Fp.example.com%2Fsub%3Ft%3D1');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('subscription: blocked: private', { status: 403 })));
+    await expect(fetchViaServer('https://s.example.com', 'http://10.0.0.1/')).rejects.toMatchObject({ code: 'failed', message: 'subscription: blocked: private' });
   });
 });
