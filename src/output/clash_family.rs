@@ -594,7 +594,19 @@ fn proxy(p: &mut Proxy, f: Flavor, d: &mut Diagnostics) -> Result<(), String> {
             udp_over_tcp_version,
             ..
         } => {
-            let ok = lc_in(cipher, SS_COMMON) || (stash && lc_in(cipher, SS_STASH_ONLY));
+            if !stash && lc_in(cipher, &["none", "plain"]) {
+                // Clash's name for the no-encryption cipher is `dummy`
+                d.warn(
+                    Kind::Approximated,
+                    &loc,
+                    Some("cipher"),
+                    format!("Clash has no cipher {cipher:?}; written as `dummy`, Clash's name for no encryption"),
+                );
+                *cipher = "dummy".into();
+            }
+            let ok = lc_in(cipher, SS_COMMON)
+                || (stash && lc_in(cipher, SS_STASH_ONLY))
+                || (!stash && cipher.eq_ignore_ascii_case("dummy"));
             if !ok {
                 return Err(format!(
                     "{client} does not support the Shadowsocks cipher {cipher:?}; use the {alt} target"
@@ -1889,6 +1901,19 @@ fn clash_matchers(m: &Matcher, src: bool, ctx: &mut RuleCtx) -> Result<Vec<Match
                 ));
             }
             v.into_iter().map(DstPort).collect()
+        }
+        InPort(p) => {
+            // original Clash's name for mihomo IN-PORT
+            let v = split_ports(p, "INBOUND-PORT")?;
+            if v.len() > 1 {
+                ctx.notes.push(format!(
+                    "split into {} INBOUND-PORT rules (one port each)",
+                    v.len()
+                ));
+            }
+            v.into_iter()
+                .map(|x| Other("INBOUND-PORT".into(), x))
+                .collect()
         }
         SrcPort(p) => {
             let v = split_ports(p, "SRC-PORT")?;

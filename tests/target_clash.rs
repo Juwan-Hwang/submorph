@@ -1427,6 +1427,8 @@ fn rules_split_and_drop() {
         "RULE-SET,geosite-google,n1",
         "DST-PORT,8080,n1",
         "DST-PORT,8443,n1",
+        // IN-PORT is INBOUND-PORT in original Clash
+        "INBOUND-PORT,7890,DIRECT",
         // the emptied group still exists (it falls back to DIRECT)
         "DOMAIN,e.com,gone",
         "SRC-IP-CIDR,10.1.0.0/16,DIRECT",
@@ -1519,10 +1521,8 @@ fn rules_split_and_drop() {
             "rule #12 (PROCESS-NAME-REGEX,.*chrome.*,n1)",
             "Clash has no PROCESS-NAME-REGEX rule",
         ),
-        (
-            "rule #13 (IN-PORT,7890,DIRECT)",
-            "Clash has no IN-PORT rule",
-        ),
+        // written as INBOUND-PORT, original Clash's name for it
+        ("rule #13 (IN-PORT,7890,DIRECT)", ""),
         ("rule #14 (NETWORK,UDP,n1)", "Clash has no NETWORK rule"),
         (
             "rule #15 (SUB-RULE,(NETWORK,tcp),sr1)",
@@ -1911,6 +1911,73 @@ fn wireguard_premium_fields() {
         None,
         "needs the Clash Premium core (wireguard)",
     );
+}
+
+#[test]
+fn inbound_port_and_dummy_cipher() {
+    let input = r#"
+proxies:
+  - {name: n1, type: trojan, server: a.example.com, port: 1, password: p}
+  - {name: ss-dummy, type: ss, server: a.example.com, port: 1, cipher: dummy, password: p}
+  - {name: ss-none, type: ss, server: a.example.com, port: 1, cipher: none, password: p}
+  - {name: ss-plain, type: ss, server: a.example.com, port: 1, cipher: plain, password: p}
+proxy-groups:
+  - {name: g, type: select, proxies: [n1, ss-dummy, ss-none, ss-plain]}
+rules:
+  - IN-PORT,7890,n1
+  - INBOUND-PORT,7891,DIRECT
+  - IN-PORT,7892/7893,g
+  - IN-PORT,8000-8010,g
+  - MATCH,g
+"#;
+    let o = run(input);
+    assert_references_resolve(&o);
+    assert_nothing_silently_lost(input, &o);
+    let rules = o.rules();
+    for r in [
+        "INBOUND-PORT,7890,n1",
+        "INBOUND-PORT,7891,DIRECT",
+        "INBOUND-PORT,7892,g",
+        "INBOUND-PORT,7893,g",
+    ] {
+        assert!(rules.contains(&r.to_string()), "{r} missing: {rules:?}");
+    }
+    assert!(!rules.iter().any(|r| r.starts_with("IN-PORT")));
+    // an exact rename needs no diagnostic
+    assert!(
+        !o.diags
+            .iter()
+            .any(|d| d.location.starts_with("rule #1 ") || d.location.starts_with("rule #2 "))
+    );
+    o.expect(
+        Warning,
+        Approximated,
+        "rule #3 (IN-PORT,7892/7893,g)",
+        None,
+        "split into 2 INBOUND-PORT rules",
+    );
+    o.expect(
+        Error,
+        Unsupported,
+        "rule #4 (IN-PORT,8000-8010,g)",
+        None,
+        "INBOUND-PORT takes single ports",
+    );
+
+    // Clash Premium and Clash 1.18 load `dummy` (no encryption) but refuse
+    // `none` and `plain`
+    assert_eq!(s(o.proxy("ss-dummy"), "cipher"), Some("dummy"));
+    assert!(!o.diags.iter().any(|d| d.location == p("ss-dummy")));
+    for n in ["ss-none", "ss-plain"] {
+        assert_eq!(s(o.proxy(n), "cipher"), Some("dummy"), "{n}");
+        o.expect(
+            Warning,
+            Approximated,
+            &p(n),
+            Some("cipher"),
+            "written as `dummy`",
+        );
+    }
 }
 
 #[test]

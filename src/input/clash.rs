@@ -927,7 +927,8 @@ fn make_matcher(ty: &str, p: String) -> Result<Matcher, String> {
         "IP-SUFFIX" => Matcher::IpSuffix(p),
         "DST-PORT" | "DEST-PORT" => Matcher::DstPort(p),
         "SRC-PORT" => Matcher::SrcPort(p),
-        "IN-PORT" => Matcher::InPort(p),
+        // original Clash spells it INBOUND-PORT
+        "IN-PORT" | "INBOUND-PORT" => Matcher::InPort(p),
         "IN-TYPE" => Matcher::InType(p),
         "IN-USER" => Matcher::InUser(p),
         "IN-NAME" => Matcher::InName(p),
