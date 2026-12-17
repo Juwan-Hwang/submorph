@@ -21,7 +21,10 @@ that fit its `behavior`. The list contents are dummies, so a real list
 holding rule types Premium lacks (GEOSITE, AND...) is not tested.
 
 For each sample and tool: generate the original-Clash output, count its
-proxies, load it in both cores, keep the first error line.
+proxies, load it in both cores, keep the first error line, and count the
+proxies that load in Premium one at a time (a config that fails as a whole
+can still hold usable nodes). CLASH_TOOLS=a,b reruns only those tools and
+keeps the other rows of bench/out/clash.json.
 
   python3 bench/clash_load.py           (fetches the mmdb, then reruns itself
                                          offline in `unshare -rn`)
@@ -195,13 +198,19 @@ def count_proxies(text):
 
 
 def nodes_accepted(core, text):
-    """How many of the output's proxies load in the core one at a time."""
+    """How many of the output's proxies load in the core one at a time
+    (each alone in a config with `MATCH,DIRECT`), and the first error of
+    each one that does not."""
+    from concurrent.futures import ThreadPoolExecutor
     d = load_yaml(text)
     if not isinstance(d, dict):
         return 0, []
+    ps = [p for p in d.get('proxies') or []]
+    cfgs = [json.dumps({'proxies': [p], 'rules': ['MATCH,DIRECT']}, ensure_ascii=False) for p in ps]
+    with ThreadPoolExecutor(int(os.environ.get('CLASH_JOBS') or 3)) as ex:
+        res = list(ex.map(lambda c: check(core, c), cfgs))
     ok, bad = 0, []
-    for p in d.get('proxies') or []:
-        good, msg = check(core, json.dumps({'proxies': [p], 'rules': ['MATCH,DIRECT']}, ensure_ascii=False))
+    for p, (good, msg) in zip(ps, res):
         if good:
             ok += 1
         else:
@@ -222,9 +231,14 @@ def main():
     servers = run.SubconverterServers()
     for t in run.SC_PORTS:
         servers.start(t)
-    rows = {}
+    path = os.path.join(HERE, 'out', 'clash.json')
+    only = [t for t in (os.environ.get('CLASH_TOOLS') or '').split(',') if t]
+    # CLASH_TOOLS=a,b reruns those tools only and keeps the other rows
+    rows = json.load(open(path)) if only and os.path.exists(path) else {}
     try:
         for tool, arg in TOOLS.items():
+            if only and tool not in only:
+                continue
             d = os.path.join(OUT, tool)
             os.makedirs(d, exist_ok=True)
             for sample in run.CONTENT_SAMPLES:
@@ -240,23 +254,28 @@ def main():
                 else:
                     for core in CORES:
                         r[core], r[core + '_error'] = check(core, text)
+                    r['premium_nodes_ok'], r['premium_nodes_bad'] = nodes_accepted('premium', text)
                 rows[f'{tool}|{sample}'] = r
                 print(tool, sample, r, flush=True)
     finally:
         servers.stop_all()
-    json.dump(rows, open(os.path.join(HERE, 'out', 'clash.json'), 'w'), indent=1, ensure_ascii=False)
+    json.dump(rows, open(path, 'w'), indent=1, ensure_ascii=False)
     report(rows)
 
 
 def cell(r, core):
     if r['rc'] != 0 or not r.get('nodes') and core not in r:
         return 'no output'
-    return f"{r['nodes']} · {'ok' if r[core] else 'FAIL'}"
+    c = f"{r['nodes']} · {'ok' if r[core] else 'FAIL'}"
+    if core == 'premium' and 'premium_nodes_ok' in r:
+        c += f" · {r['premium_nodes_ok']}"
+    return c
 
 
 def report(rows):
     lines = ['# Original Clash target in the original cores', '',
-             'Cell: proxies in the output · loads in the core (`-t`, providers served locally).', '']
+             'Cell: proxies in the output · loads in the core (`-t`, providers served locally)'
+             ' · (Premium only) proxies that load alone in Premium.', '']
     for core, title in (('premium', 'Clash Premium 2023.08.17'), ('clash', 'Clash v1.18.0')):
         lines += [f'## {title}', '', '| tool | ' + ' | '.join(run.CONTENT_SAMPLES) + ' |', '|---' * (len(run.CONTENT_SAMPLES) + 1) + '|']
         for tool in TOOLS:
@@ -269,6 +288,10 @@ def report(rows):
                 lines.append(f'- {k} {core}: `{r[core + "_error"]}`')
         if r.get('error'):
             lines.append(f'- {k}: no output: `{r["error"][:160]}`')
+    lines += ['', '## Proxies Premium refuses one at a time', '']
+    for k, r in rows.items():
+        for b in r.get('premium_nodes_bad') or []:
+            lines.append(f'- {k}: `{b[:200]}`')
     open(os.path.join(HERE, 'out', 'clash.md'), 'w').write('\n'.join(lines) + '\n')
     print('wrote bench/out/clash.md')
 
