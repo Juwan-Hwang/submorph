@@ -108,7 +108,7 @@ export interface OptionSpec {
   help?: { en: string; zh: string };
 }
 
-export type EngineErrorCode = 'parse' | 'unknown-target' | 'too-large' | 'empty' | 'internal';
+export type EngineErrorCode = 'parse' | 'unknown-target' | 'too-large' | 'empty' | 'strict' | 'internal';
 
 /** Thrown when a conversion produced nothing at all. */
 export class EngineError extends Error {

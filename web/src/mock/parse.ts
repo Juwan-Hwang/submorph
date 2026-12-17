@@ -12,6 +12,10 @@ export interface RawNode {
   port?: number;
   /** Original share link, when the input had one. */
   uri?: string;
+  /** Shadowsocks cipher, when visible (SS-2022 support differs per client). */
+  cipher?: string;
+  /** Transport: tcp, ws, grpc, h2, http, quic… when visible. */
+  network?: string;
 }
 
 export interface Scan {
@@ -40,6 +44,7 @@ const SCHEMES: Record<string, string> = {
   http: 'http',
   https: 'http',
   snell: 'snell',
+  ssh: 'ssh',
 };
 
 const URI_RE = /^([a-z0-9]+):\/\//i;
@@ -79,8 +84,8 @@ export function parseUri(line: string): RawNode | null {
     const json = b64decode(rest.split('#')[0]);
     if (json) {
       try {
-        const v = JSON.parse(json) as { ps?: string; add?: string; port?: string | number };
-        return { name: v.ps || v.add || 'vmess', protocol, server: v.add, port: Number(v.port) || undefined, uri: line };
+        const v = JSON.parse(json) as { ps?: string; add?: string; port?: string | number; net?: string };
+        return { name: v.ps || v.add || 'vmess', protocol, server: v.add, port: Number(v.port) || undefined, uri: line, network: v.net };
       } catch {
         /* fall through to URL form */
       }
@@ -95,7 +100,13 @@ export function parseUri(line: string): RawNode | null {
   }
   const at = body.lastIndexOf('@');
   const hp = hostPort(at >= 0 ? body.slice(at + 1) : body);
-  return { name: name || hp.server || protocol, protocol, ...hp, uri: line };
+  let cipher: string | undefined;
+  if (protocol === 'ss' && at > 0) {
+    const user = safeDecode(body.slice(0, at));
+    cipher = (user.includes(':') ? user : (b64decode(user) ?? '')).split(':')[0] || undefined;
+  }
+  const network = /[?&]type=([a-z0-9]+)/i.exec(body)?.[1];
+  return { name: name || hp.server || protocol, protocol, ...hp, uri: line, cipher, network };
 }
 
 function scanClashYaml(text: string): RawNode[] {
@@ -113,7 +124,8 @@ function scanClashYaml(text: string): RawNode[] {
         return [kv.slice(0, i).trim(), kv.slice(i + 1).trim().replace(/^["']|["']$/g, '')];
       }),
     );
-    if (f.name && f.type) nodes.push({ name: f.name, protocol: f.type, server: f.server, port: Number(f.port) || undefined });
+    if (f.name && f.type)
+      nodes.push({ name: f.name, protocol: f.type, server: f.server, port: Number(f.port) || undefined, cipher: f.cipher, network: f.network });
   }
   // block style
   for (const item of block.split(/^\s*-\s+(?=[\w-]+\s*:)/m).slice(1)) {
@@ -121,7 +133,8 @@ function scanClashYaml(text: string): RawNode[] {
     const get = (k: string) => new RegExp(`^\\s*${k}\\s*:\\s*["']?([^"'\\n]*?)["']?\\s*$`, 'm').exec(item)?.[1];
     const name = get('name');
     const type = get('type');
-    if (name && type) nodes.push({ name, protocol: type, server: get('server'), port: Number(get('port')) || undefined });
+    if (name && type)
+      nodes.push({ name, protocol: type, server: get('server'), port: Number(get('port')) || undefined, cipher: get('cipher'), network: get('network') });
   }
   return nodes;
 }
