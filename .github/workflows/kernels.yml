@@ -126,7 +126,7 @@ jobs:
           rustup default stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: submorph
           path: target/release/submorph
@@ -172,7 +172,7 @@ jobs:
       - name: Convert every sample and load it in the kernel
         run: python3 scripts/kernel-check.py --no-roundtrip --out kernel-check --summary "$RUNNER_TEMP/summary.md"
       - if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: kernel-check-${{ matrix.kernel }}-${{ matrix.version }}
           path: kernel-check
@@ -214,7 +214,7 @@ jobs:
           SUBMORPH_BIN: ${{ runner.temp }}/bin/submorph
         run: python3 scripts/kernel-check.py --out kernel-check
       - if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: kernel-check-roundtrip
           path: kernel-check
