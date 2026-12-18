@@ -104,8 +104,26 @@ function field(label: string, id: string, control: HTMLElement, ...extra: (HTMLE
   return h('div', { class: 'field' }, h('label', { for: id, text: label }), control, ...extra);
 }
 
+/** Clients with an official icon in public/clients/ (sources in public/clients/SOURCES.md). */
+const LOGOS = new Set<TargetId>(['mihomo', 'sing-box', 'stash', 'clash', 'surge', 'surfboard', 'quantumultx', 'loon', 'shadowrocket', 'egern', 'v2ray']);
+
 function mark(id: TargetId) {
   const [txt, bg] = MARKS[id];
+  if (LOGOS.has(id)) {
+    const m = h('span', { class: 'al-mark al-logo', 'aria-hidden': 'true' });
+    // The monogram shows until the icon has loaded, and stays if it fails.
+    m.style.background = bg;
+    m.textContent = txt;
+    const img = new Image(26, 26);
+    img.alt = '';
+    img.decoding = 'async';
+    img.onload = () => {
+      m.style.background = '';
+      m.replaceChildren(img);
+    };
+    img.src = new URL(`clients/${id}.png`, document.baseURI).href;
+    return m;
+  }
   const m = h('span', { class: 'al-mark', 'aria-hidden': 'true', text: txt });
   m.style.background = bg;
   return m;

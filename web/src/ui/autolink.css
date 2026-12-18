@@ -307,6 +307,15 @@
   letter-spacing: -0.02em;
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14);
 }
+.al-logo:has(img) {
+  overflow: hidden;
+  box-shadow: 0 0 0 1px var(--al-hair);
+}
+.al-logo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
 .al-menu {
   position: fixed;
   inset: auto;
