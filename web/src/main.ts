@@ -1,15 +1,13 @@
 import './styles.css';
 import { EngineError, TARGETS, type ConvertResult, type Diagnostic, type NodeInfo, type TargetId } from './engine';
-import { highlight, escapeHtml, HIGHLIGHT_LIMIT } from './highlight';
-import { getLang, initLang, loadLang, setLang, t, type Key } from './i18n';
+import { getLang, has, initLang, loadLang, loadMore, moreLoaded, setLang, t, type Key } from './i18n';
 import { EngineClient } from './workerClient';
 import { registerServiceWorker } from './sw-register';
 import { $, copyText, h, icon, reducedMotion, store } from './ui/dom';
 import { countLines, formatBytes, formatMs, looksLikeSubscriptionUrl, utf8Length } from './ui/format';
 import { DEFAULT_OPS, activeOps } from './ui/ops';
 import type { SingBox } from './ui/pipeline';
-import { summarize } from './ui/summary';
-import { VirtualList } from './ui/virtual';
+import type { VirtualList } from './ui/virtual';
 import { TABS, effectiveOptions, state, type NodeFilter, type Removed, type Tab, type Theme } from './state';
 
 const MAX_FILE = 8 * 1024 * 1024;
@@ -42,6 +40,14 @@ function flashDone(btn: HTMLElement, label?: string) {
   }, 1400);
 }
 
+/** Loads an on-demand view together with its strings. */
+async function withStrings<T>(mod: Promise<T>): Promise<T> {
+  const first = !moreLoaded();
+  const [m] = await Promise.all([mod, loadMore()]);
+  if (first) applyI18n();
+  return m;
+}
+
 /* ---------- node processing pipeline ---------- */
 interface Prepared {
   input: string;
@@ -66,7 +72,7 @@ const needsPipeline = () => activeOps(state.ops).length > 0 || sources().length 
 async function prepare(): Promise<Prepared> {
   const srcs = sources();
   if (!needsPipeline()) return { input: srcs[0], notes: [], lost: [], removed: [] };
-  const [{ applyOps, mergeConfigs }, pivots] = await Promise.all([import('./ui/pipeline'), Promise.all(srcs.map(pivot))]);
+  const [{ applyOps, mergeConfigs }, pivots] = await Promise.all([withStrings(import('./ui/pipeline')), Promise.all(srcs.map(pivot))]);
   const notes: Diagnostic[] = [];
   const lost: NodeInfo[] = [];
   pivots.forEach((p, i) => {
@@ -85,6 +91,12 @@ async function prepare(): Promise<Prepared> {
 }
 
 /* ---------- conversion ---------- */
+// The result view (highlighter, virtual list, summary) loads alongside the first conversion,
+// so the empty page does not pay for it. `V` is set before any result is rendered.
+let V: typeof import('./ui/view');
+let viewP: Promise<unknown> | null = null;
+const loadView = () => (viewP ??= import('./ui/view').then((m) => (V = m)));
+
 let convertSeq = 0;
 let debounceTimer = 0;
 let busyTimer = 0;
@@ -112,12 +124,13 @@ async function runConvert() {
     return;
   }
   setBusy(true);
+  const view = loadView();
   const target = state.target;
   const options = effectiveOptions();
   let prepared: Prepared;
   try {
     prepared = await prepare();
-    const r = await engine.convert({ input: prepared.input, target, options });
+    const [r] = await Promise.all([engine.convert({ input: prepared.input, target, options }), view]);
     if (seq !== convertSeq) return;
     if (state.result && state.resultTarget === target && state.result.output !== r.output) state.baseline.set(target, state.result.output);
     state.result = { ...r, diagnostics: [...prepared.notes, ...r.diagnostics], nodes: [...r.nodes, ...prepared.lost] };
@@ -157,16 +170,16 @@ function scheduleConvert(ms = DEBOUNCE_MS) {
 /* ---------- i18n ---------- */
 function applyI18n() {
   document.documentElement.lang = getLang() === 'zh' ? 'zh-CN' : 'en';
-  for (const el of document.querySelectorAll<HTMLElement>('[data-i18n]')) el.textContent = t(el.dataset.i18n as Key);
-  for (const el of document.querySelectorAll<HTMLElement>('[data-i18n-label]')) el.setAttribute('aria-label', t(el.dataset.i18nLabel as Key));
-  for (const el of document.querySelectorAll<HTMLElement>('[data-i18n-title]')) el.title = t(el.dataset.i18nTitle as Key);
+  // Keys of the on-demand views fill in once their strings have loaded (see `withStrings`).
+  for (const el of document.querySelectorAll<HTMLElement>('[data-i18n]')) if (has(el.dataset.i18n as Key)) el.textContent = t(el.dataset.i18n as Key);
+  for (const el of document.querySelectorAll<HTMLElement>('[data-i18n-label]')) if (has(el.dataset.i18nLabel as Key)) el.setAttribute('aria-label', t(el.dataset.i18nLabel as Key));
+  for (const el of document.querySelectorAll<HTMLElement>('[data-i18n-title]')) if (has(el.dataset.i18nTitle as Key)) el.title = t(el.dataset.i18nTitle as Key);
   $('lang').textContent = t('lang.toggle');
   $('lang').setAttribute('aria-label', `${t('lang.toggle')} — ${t('lang.label')}`);
   $('dock').setAttribute('aria-label', t('dock.label'));
   $<HTMLTextAreaElement>('input').placeholder = t('input.placeholder');
   $<HTMLInputElement>('url').placeholder = t('input.urlPlaceholder');
   $<HTMLInputElement>('node-search').placeholder = t('nodes.search');
-  $('palette-btn').querySelector('kbd')!.textContent = `${MOD === '⌘' ? '⌘' : 'Ctrl '}K`;
   const badge = $('server-badge');
   if (badge.dataset.version) badge.textContent = t('server.badge', { version: badge.dataset.version });
   const eb = $('engine-badge');
@@ -190,6 +203,7 @@ function renderKeys() {
 /* ---------- rendering ---------- */
 function renderAll(fresh = false) {
   $('app').classList.toggle('is-empty', !state.result && !state.error);
+  if (state.result || state.error) document.documentElement.classList.remove('boot-filled');
   renderRail();
   renderStatus();
   renderSummary(fresh);
@@ -214,21 +228,10 @@ function renderRail() {
   const list = $('targets');
   const m = state.matrix;
   const total = m?.rows.length ?? 0;
-  if (!list.childElementCount) {
-    for (const info of TARGETS) {
-      const input = h('input', { type: 'radio', name: 'target', value: info.id, id: `target-${info.id}` });
-      input.addEventListener('change', () => selectTarget(info.id));
-      list.append(
-        h(
-          'label',
-          { class: 'target', for: `target-${info.id}`, 'data-id': info.id },
-          input,
-          h('span', { class: 't-name', text: info.name }),
-          h('span', { class: 't-count' }),
-          h('span', { class: 't-meter', 'aria-hidden': 'true' }, h('i')),
-        ),
-      );
-    }
+  // The labels are in index.html so the rail has its size before any script runs.
+  if (!list.dataset.wired) {
+    list.dataset.wired = '1';
+    for (const input of list.querySelectorAll<HTMLInputElement>('input')) input.addEventListener('change', () => selectTarget(input.value as TargetId));
   }
   for (const lab of list.querySelectorAll<HTMLLabelElement>('.target')) {
     const id = lab.dataset.id as TargetId;
@@ -294,9 +297,9 @@ function renderSummary(fresh = false) {
   box.classList.toggle('idle', !r);
   if (!r) {
     // The band keeps its place before there is a result, so nothing shifts when one arrives.
-    $('tally-kept').textContent = '–';
+    $('tally-kept').textContent = '0';
     delete $('tally-kept').dataset.v;
-    $('tally-total').textContent = '–';
+    $('tally-total').textContent = '0';
     $('route-from').textContent = state.error ? t('error.titleOther') : t('source.none');
     $('route-to').textContent = targetInfo(state.target).name;
     for (const c of ['k', 'a', 'd']) $('segbar').querySelector<HTMLElement>(`.${c}`)!.style.setProperty('--w', '0%');
@@ -306,7 +309,7 @@ function renderSummary(fresh = false) {
     );
     return;
   }
-  const s = summarize(r);
+  const s = V.summarize(r);
   const info = targetInfo(state.target);
   $('route-from').textContent = t(`source.${r.sourceFormat}` as Key);
   $('route-to').textContent = info.name;
@@ -354,7 +357,7 @@ function codeLine(i: number): HTMLElement {
   const el = h('span', { class: 'l' });
   let html = hlCache.get(i);
   if (html === undefined) {
-    html = codeSyntax === 'text' ? escapeHtml(codeLines[i]) : highlight(codeLines[i], codeSyntax);
+    html = codeSyntax === 'text' ? V.escapeHtml(codeLines[i]) : V.highlight(codeLines[i], codeSyntax);
     if (hlCache.size > 4000) hlCache.clear();
     hlCache.set(i, html);
   }
@@ -380,11 +383,11 @@ function renderOutput() {
     return;
   }
   const syntax = targetInfo(state.target).syntax;
-  codeSyntax = r.output.length > HIGHLIGHT_LIMIT ? 'text' : syntax;
+  codeSyntax = r.output.length > V.HIGHLIGHT_LIMIT ? 'text' : syntax;
   codeLines = r.output.replace(/\n$/, '').split('\n');
   hlCache.clear();
   if (!codeList)
-    codeList = new VirtualList({
+    codeList = new V.VirtualList({
       scroller: code,
       body: $('code-inner'),
       rowHeight: 20,
@@ -396,13 +399,14 @@ function renderOutput() {
   if (codeLines.length <= VIRTUAL_LINES) {
     // One innerHTML write is the fastest way to show a normal-size config.
     codeList.set(0);
-    $('code-inner').innerHTML = codeLines.map((l) => `<span class="l">${(codeSyntax === 'text' ? escapeHtml(l) : highlight(l, codeSyntax)) || ' '}</span>`).join('');
+    $('code-inner').innerHTML = codeLines.map((l) => `<span class="l">${(codeSyntax === 'text' ? V.escapeHtml(l) : V.highlight(l, codeSyntax)) || ' '}</span>`).join('');
   } else codeList.set(codeLines.length);
 }
 
 function renderEmpty() {
   const el = $('output-empty');
-  if (el.dataset.lang === getLang() && el.childElementCount) return;
+  // index.html carries a copy of the English empty state so the page has its final size on first paint.
+  if (el.dataset.lang === getLang()) return;
   el.dataset.lang = getLang();
   const btn = (key: Key, ic: string, fn: () => void, primary = false) => {
     const b = h('button', { type: 'button', class: `btn${primary ? ' primary' : ''}` }, icon(ic), h('span', { text: t(key) }));
@@ -453,7 +457,7 @@ async function renderMatrix() {
 }
 
 async function renderDiagnostics() {
-  const { renderReport } = await import('./ui/report');
+  const { renderReport } = await withStrings(import('./ui/report'));
   renderReport({
     result: state.result,
     removed: state.removed,
@@ -469,7 +473,7 @@ async function renderDiagnostics() {
 }
 
 async function renderCompare() {
-  const { renderDiff } = await import('./ui/compare');
+  const { renderDiff } = await withStrings(import('./ui/compare'));
   const r = state.result;
   const target = state.target;
   const pinned = state.pinned.get(target);
@@ -494,7 +498,7 @@ async function renderCompare() {
 }
 
 async function renderShare() {
-  const m = await import('./ui/share');
+  const m = await withStrings(import('./ui/share'));
   m.renderShare({ toast, setupLink: await setupLink(), checkServer });
 }
 
@@ -554,13 +558,13 @@ function renderDock() {
   const dock = $('dock');
   dock.hidden = !r;
   if (!r) return;
-  const s = summarize(r);
+  const s = V.summarize(r);
   $('dock-tally').replaceChildren(h('b', { text: `${s.total - s.dropped}/${s.total}` }), ` ${targetInfo(state.target).name}`);
 }
 
 /* ---------- processing form ---------- */
 async function renderProcessForm() {
-  const { renderProcess } = await import('./ui/process');
+  const { renderProcess } = await withStrings(import('./ui/process'));
   renderProcess($('process-form'), {
     ops: state.ops,
     options: state.options,
@@ -711,7 +715,7 @@ function cycleTheme() {
 }
 async function toggleLang() {
   const next = getLang() === 'zh' ? 'en' : 'zh';
-  await loadLang(next);
+  await Promise.all([loadLang(next), moreLoaded() ? loadMore(next) : null]);
   setLang(next);
   applyI18n();
   $('output-empty').dataset.lang = '';
@@ -794,9 +798,10 @@ async function checkServer(delay = 400) {
 }
 
 async function detectOwnServer() {
-  const { detectServer, pageBase } = await import('./serverClient');
-  const base = pageBase();
-  const info = await detectServer(base);
+  // A static copy of the page (no server behind it) answers 404 here; only load the client for a real server.
+  const probe = await fetch(new URL('api/health', location.href), { credentials: 'omit', cache: 'no-store' }).catch(() => null);
+  const info = probe?.ok && probe.headers.get('content-type')?.includes('json') ? await (await import('./serverClient')).detectServer() : null;
+  const base = info ? (await import('./serverClient')).pageBase() : '';
   if (info) {
     const badge = $('server-badge');
     badge.dataset.version = info.version;
@@ -846,7 +851,7 @@ function renderSources() {
 
 /* ---------- palette ---------- */
 async function openPalette() {
-  const { openCommands } = await import('./ui/palette');
+  const { openCommands } = await withStrings(import('./ui/palette'));
   openCommands($('palette') as HTMLDialogElement, {
     mod: MOD,
     selectTarget,

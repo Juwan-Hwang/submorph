@@ -65,10 +65,13 @@ async function interaction(p, selector, done) {
 }
 
 const load = { fcp: [], lcp: [], cls: [], firstResult: [], dcl: [] };
+let emptyRequests = null;
 let shifts = [];
 for (let i = 0; i < RUNS; i++) {
   for (const url of ['', '?demo']) {
     const { ctx, p } = await newPage();
+    const reqs = [];
+    p.on('request', (r) => reqs.push(r.url().replace(base, '')));
     const t0 = Date.now();
     await p.goto(base + url, { waitUntil: 'load' });
     if (url) {
@@ -82,6 +85,7 @@ for (let i = 0; i < RUNS; i++) {
       return { fcp: fcp?.startTime ?? 0, dcl: n.domContentLoadedEventEnd, ...window.__m };
     });
     if (!url) {
+      emptyRequests ??= reqs.filter((u) => /\.(js|css|wasm)$|^$/.test(u));
       load.fcp.push(m.fcp);
       load.lcp.push(m.lcp);
       load.dcl.push(m.dcl);
@@ -93,7 +97,7 @@ for (let i = 0; i < RUNS; i++) {
 }
 
 // interactions on the demo
-const inter = { target: [], tab: [], copy: [], palette: [] };
+const inter = { target: [], tab: [] };
 {
   const { ctx, p } = await newPage();
   await p.goto(base + '?demo');
@@ -136,8 +140,34 @@ const big = {};
   big.resultMs = Date.now() - t0;
   await p.waitForFunction(() => document.querySelector('.t-count')?.textContent !== '', null, { timeout: 60000 });
   big.matrixMs = Date.now() - t0;
-  // typing latency while a conversion of 5000 nodes is in flight
+  // Typing latency with real key presses (keyboard.type) into the 5000-node input, read from the
+  // Event Timing API: per interaction, the longest of keydown/keypress/input/keyup from the event's
+  // timestamp to the next paint (Chromium rounds to 8 ms). `fast` types faster than the debounce,
+  // `slow` pauses past it so a 5000-node conversion lands between key presses.
+  await p.waitForFunction(() => !document.querySelector('.result.busy'), null, { timeout: 60000 });
+  await p.waitForTimeout(800);
   await p.focus('#input');
+  await p.keyboard.press('Control+End');
+  const typing = async (text, delay) => {
+    await p.evaluate(() => {
+      window.__ev = new Map();
+      window.__evObs?.disconnect();
+      window.__evObs = new PerformanceObserver((l) => {
+        for (const e of l.getEntries()) if (e.interactionId) window.__ev.set(e.interactionId, Math.max(window.__ev.get(e.interactionId) ?? 0, e.duration));
+      });
+      window.__evObs.observe({ type: 'event', durationThreshold: 0, buffered: false });
+    });
+    await p.keyboard.type(text, { delay });
+    await p.waitForTimeout(400);
+    const xs = await p.evaluate(() => [...window.__ev.values()]);
+    return { keys: text.length, interactions: xs.length, median: med(xs), max: xs.length ? max(xs) : null };
+  };
+  big.typingFast = await typing(' fast typing here', 40);
+  await p.waitForFunction(() => !document.querySelector('.result.busy'), null, { timeout: 60000 });
+  big.typingSlow = await typing('abcdef', 320);
+  await p.waitForFunction(() => !document.querySelector('.result.busy'), null, { timeout: 60000 });
+  await p.waitForTimeout(600);
+  // Legacy synthetic measure (value += ' ' plus an input event, to the next frame), kept for comparison.
   const keyLat = [];
   for (let i = 0; i < 6; i++) {
     keyLat.push(
@@ -194,6 +224,8 @@ if (AXE) {
     ['report dark', '?demo&tab=diagnostics', '.report > *', { scheme: 'dark' }],
     ['mobile', '?demo', null, { viewport: { width: 390, height: 844 } }],
     ['mobile dark', '?demo', null, { viewport: { width: 390, height: 844 }, scheme: 'dark' }],
+    ['mobile empty zh', '', null, { viewport: { width: 390, height: 844 }, lang: 'zh' }],
+    ['mobile report', '?demo&tab=diagnostics', '.report > *', { viewport: { width: 390, height: 844 } }],
   ];
   for (const [name, url, wait, opts] of scenes) {
     const { ctx, p } = await newPage(opts);
@@ -209,17 +241,19 @@ if (AXE) {
     axe.push({ scene: name, violations: r.length, details: r });
     await ctx.close();
   }
-  // palette open
-  const { ctx, p } = await newPage();
-  await p.goto(base + '?demo');
-  await p.waitForSelector('.summary:not(.idle)');
-  await p.keyboard.press('Control+k');
-  await p.waitForSelector('.palette[open] [role=option]');
-  inter.palette.push(1);
-  await p.addScriptTag({ content: src });
-  const r = await p.evaluate(async () => (await window.axe.run(document)).violations.map((v) => ({ id: v.id, nodes: v.nodes.slice(0, 3).map((n) => n.target.join(' ')) })));
-  axe.push({ scene: 'palette', violations: r.length, details: r });
-  await ctx.close();
+  // palette open, desktop and phone
+  for (const [name, opts] of [['palette', {}], ['palette mobile dark', { viewport: { width: 390, height: 844 }, scheme: 'dark' }]]) {
+    const { ctx, p } = await newPage(opts);
+    await p.goto(base + '?demo');
+    await p.waitForSelector('.summary:not(.idle)');
+    if (opts.viewport) await p.click('#palette-btn');
+    else await p.keyboard.press('Control+k');
+    await p.waitForSelector('.palette[open] [role=option]');
+    await p.addScriptTag({ content: src });
+    const r = await p.evaluate(async () => (await window.axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'] } })).violations.map((v) => ({ id: v.id, nodes: v.nodes.slice(0, 3).map((n) => n.target.join(' ')) })));
+    axe.push({ scene: name, violations: r.length, details: r });
+    await ctx.close();
+  }
 }
 
 await browser.close();
@@ -230,7 +264,10 @@ const html = readFileSync(join(dist, 'index.html'), 'utf8');
 const entry = [...html.matchAll(/(?:src|href)="\.?\/?(assets\/[^"]+\.(?:js|css))"/g)].map((m) => m[1]);
 const assets = readdirSync(join(dist, 'assets'));
 const pick = (re) => assets.filter((f) => re.test(f)).map((f) => `assets/${f}`);
-const firstLoad = ['index.html', ...entry, ...pick(/^en-.*\.js$/), ...pick(/^worker-.*\.js$/), ...pick(/^submorph_wasm-.*\.js$/)];
+// Measured: every non-wasm file the empty page requested; falls back to the static guess.
+const firstLoad = emptyRequests
+  ? emptyRequests.filter((u) => !u.endsWith('.wasm')).map((u) => (u === '' ? 'index.html' : u.split('?')[0]))
+  : ['index.html', ...entry, ...pick(/^en-[\w-]{8}\.js$/), ...pick(/^worker-.*\.js$/), ...pick(/^submorph_wasm-.*\.js$/)];
 const gz = (f) => gzipSync(readFileSync(join(dist, f)), { level: 9 }).length;
 const sizes = Object.fromEntries(firstLoad.map((f) => [f, gz(f)]));
 const lazy = Object.fromEntries(assets.filter((f) => !firstLoad.includes(`assets/${f}`) && !f.endsWith('.wasm')).map((f) => [`assets/${f}`, gz(`assets/${f}`)]));
@@ -239,7 +276,7 @@ const wasm = assets.filter((f) => f.endsWith('.wasm')).map((f) => ({ file: f, gz
 console.log(
   JSON.stringify(
     {
-      firstLoadGzip: { total: Object.values(sizes).reduce((a, b) => a + b, 0), files: sizes },
+      firstLoadGzip: { total: Object.values(sizes).reduce((a, b) => a + b, 0), files: sizes, requestedByEmptyPage: emptyRequests },
       lazyGzip: lazy,
       wasm,
       load: { runs: RUNS, fcpMs: med(load.fcp), lcpMs: med(load.lcp), dclMs: med(load.dcl), firstResultMs: med(load.firstResult), firstResultMaxMs: max(load.firstResult), clsMax: Math.max(...load.cls), shifts: shifts.slice(0, 8) },
