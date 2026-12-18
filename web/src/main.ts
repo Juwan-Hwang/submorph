@@ -875,9 +875,13 @@ async function openPalette() {
 /* ---------- wiring ---------- */
 function wire() {
   const ta = $<HTMLTextAreaElement>('input');
+  let metaTimer = 0;
   ta.addEventListener('input', () => {
     state.input = ta.value;
-    renderInputMeta();
+    // Counting lines and bytes of a large input on every key press is wasted work: do it once typing pauses.
+    clearTimeout(metaTimer);
+    if (ta.value.length > 100_000) metaTimer = window.setTimeout(renderInputMeta, 150);
+    else renderInputMeta();
     if (!ta.value.trim()) runConvert();
     else scheduleConvert(ta.value.length > 500_000 ? 450 : DEBOUNCE_MS);
   });

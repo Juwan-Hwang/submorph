@@ -1245,6 +1245,7 @@ textarea::placeholder {
   font-variant-numeric: tabular-nums;
 }
 .tally .big {
+  min-width: 2ch;
   font: 600 44px/0.9 var(--font-ui);
   letter-spacing: -0.04em;
 }
