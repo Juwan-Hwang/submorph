@@ -1,5 +1,8 @@
 # submorph
 
+[![CI](https://github.com/Juwan-Hwang/submorph/actions/workflows/ci.yml/badge.svg)](https://github.com/Juwan-Hwang/submorph/actions/workflows/ci.yml)
+[![Kernels](https://github.com/Juwan-Hwang/submorph/actions/workflows/kernels.yml/badge.svg)](https://github.com/Juwan-Hwang/submorph/actions/workflows/kernels.yml)
+
 A fast, lossless subscription converter for proxy clients, written in Rust.
 
 submorph reads a proxy subscription and writes it out for another client,
@@ -93,6 +96,39 @@ println!("{}", out.output);
 for d in &out.diagnostics.items {
     eprintln!("{d}");
 }
+```
+
+## CI
+
+- **CI** (`.github/workflows/ci.yml`, every push and pull request):
+  `cargo fmt --check`, clippy with `-D warnings` on all targets and
+  features, `cargo test` with default and all features, clippy and a build
+  of `crates/submorph-wasm` for `wasm32-unknown-unknown`, the web UI's
+  `npm ci`, type check, ESLint and Vitest (including the wasm/CLI parity
+  test), and a build of the Dockerfile (not pushed).
+- **Kernels** (`.github/workflows/kernels.yml`): converts every sample in
+  `bench/samples` to every target and loads the outputs in real kernels:
+  sing-box (1.12.0, the oldest supported, the latest stable and the latest
+  prerelease), mihomo (pinned v1.19.34, the latest stable and
+  Prerelease-Alpha) and Clash Premium 2023.08.17 (from its author's Docker
+  Hub image). The `sing-box` target is checked with `sing-box check`;
+  `mihomo` and `clash` with `mihomo -t`, `clash` also with Premium. Targets
+  without a Linux kernel (Stash, Surge, Surfboard, Quantumult X, Loon, V2Ray,
+  URI) are read back through submorph and must keep their nodes with no
+  errors; Shadowrocket and Egern get a shape check. Runs on pushes and pull
+  requests that touch the converter, weekly, and daily when a kernel
+  release appeared. Prereleases only warn; a scheduled failure of a stable
+  kernel opens an issue.
+- Dependabot keeps the actions, crates and web packages current (weekly).
+
+The kernel check runs the same way locally:
+
+```sh
+cargo build --release
+scripts/fetch-kernel.sh mihomo v1.19.34 /tmp/kernels      # prints the binary path
+SUBMORPH_KERNEL_MIHOMO=/tmp/kernels/mihomo-v1.19.34 \
+SUBMORPH_KERNEL_SINGBOX=/path/to/sing-box \
+  python3 scripts/kernel-check.py
 ```
 
 ## Scope

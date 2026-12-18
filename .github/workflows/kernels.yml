@@ -1,0 +1,233 @@
+name: Kernels
+
+# Converts every bench sample to every target and loads the outputs in real
+# proxy kernels (scripts/kernel-check.py), so a kernel release that changes
+# its config format is caught here. Pinned and latest stable kernels must
+# pass; prereleases only warn. A scheduled failure of a stable kernel opens
+# (or comments on) an issue.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'bench/samples/**'
+      - 'scripts/kernel-check.py'
+      - 'scripts/fetch-kernel.sh'
+      - '.github/workflows/kernels.yml'
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'bench/samples/**'
+      - 'scripts/kernel-check.py'
+      - 'scripts/fetch-kernel.sh'
+      - '.github/workflows/kernels.yml'
+  schedule:
+    - cron: '23 3 * * 1' # weekly: always runs
+    - cron: '41 2 * * *' # daily: runs only when a kernel release changed
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kernels-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Oldest sing-box whose config format submorph writes (1.12+).
+  SINGBOX_MIN: v1.12.0
+  MIHOMO_PINNED: v1.19.34
+  # The last Clash Premium release; scripts/fetch-kernel.sh pins its image.
+  CLASH_PREMIUM: '2023.08.17'
+  DAILY_CRON: '41 2 * * *'
+
+jobs:
+  resolve:
+    name: Resolve kernel versions
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.r.outputs.matrix }}
+      key: ${{ steps.r.outputs.key }}
+      run: ${{ steps.gate.outputs.run }}
+    steps:
+      - id: r
+        name: Pinned, latest stable and latest prerelease of each kernel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sb_latest=$(gh api repos/SagerNet/sing-box/releases/latest --jq .tag_name)
+          # newest prerelease published after the latest stable one
+          sb_pre=$(gh api 'repos/SagerNet/sing-box/releases?per_page=30' --jq \
+            "map(select(.draft | not)) | (map(.tag_name) | index(\"$sb_latest\")) as \$i
+             | .[:\$i] | map(select(.prerelease)) | .[0].tag_name // empty")
+          mh_latest=$(gh api repos/MetaCubeX/mihomo/releases/latest --jq .tag_name)
+          mh_alpha=$(gh api repos/MetaCubeX/mihomo/releases/tags/Prerelease-Alpha --jq \
+            '.assets[].name | capture("^mihomo-linux-amd64-(?<v>alpha-[0-9a-f]+)\\.gz$").v' 2>/dev/null | head -n1 || true)
+
+          entry() { jq -nc --arg k "$1" --arg c "$2" --arg t "$3" --arg v "$4" --argjson x "$5" \
+            '{kernel: $k, channel: $c, tag: $t, version: $v, experimental: $x}'; }
+          {
+            entry sing-box minimum "$SINGBOX_MIN" "$SINGBOX_MIN" false
+            [ "$sb_latest" = "$SINGBOX_MIN" ] || entry sing-box stable "$sb_latest" "$sb_latest" false
+            [ -z "$sb_pre" ] || entry sing-box prerelease "$sb_pre" "$sb_pre" true
+            entry mihomo pinned "$MIHOMO_PINNED" "$MIHOMO_PINNED" false
+            [ "$mh_latest" = "$MIHOMO_PINNED" ] || entry mihomo stable "$mh_latest" "$mh_latest" false
+            [ -z "$mh_alpha" ] || entry mihomo prerelease Prerelease-Alpha "$mh_alpha" true
+            entry clash-premium final "$CLASH_PREMIUM" "$CLASH_PREMIUM" false
+          } > matrix.jsonl
+          cat matrix.jsonl
+          {
+            echo "matrix=$(jq -sc . matrix.jsonl)"
+            echo "key=$(jq -r '"\(.kernel)-\(.version)"' matrix.jsonl | sha256sum | cut -c1-16)"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo '### Kernels under test'
+            echo
+            echo '| kernel | channel | version | blocking |'
+            echo '|---|---|---|---|'
+            jq -r '"| \(.kernel) | \(.channel) | \(.version) | \(if .experimental then "no" else "yes" end) |"' matrix.jsonl
+          } >> "$GITHUB_STEP_SUMMARY"
+      - id: seen
+        name: Were these versions already checked? (daily run only)
+        if: github.event.schedule == env.DAILY_CRON
+        uses: actions/cache/restore@v4
+        with:
+          path: kernel-tags
+          key: kernel-tags-${{ steps.r.outputs.key }}
+          lookup-only: true
+      - id: gate
+        env:
+          SEEN: ${{ steps.seen.outputs.cache-hit }}
+        run: |
+          if [ "$SEEN" = true ]; then
+            echo "No kernel release since the last check; skipping." >> "$GITHUB_STEP_SUMMARY"
+            echo run=false >> "$GITHUB_OUTPUT"
+          else
+            echo run=true >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    name: Build submorph
+    needs: resolve
+    if: needs.resolve.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: submorph
+          path: target/release/submorph
+          retention-days: 3
+
+  check:
+    name: ${{ matrix.kernel }} ${{ matrix.version }} (${{ matrix.channel }})
+    needs: [resolve, build]
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.experimental }}
+    permissions:
+      contents: read
+      issues: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.resolve.outputs.matrix) }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      KERNEL: ${{ matrix.kernel }}
+      TAG: ${{ matrix.tag }}
+      VERSION: ${{ matrix.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: submorph
+          path: ${{ runner.temp }}/bin
+      - name: Prepare
+        run: |
+          chmod +x "$RUNNER_TEMP/bin/submorph"
+          echo "SUBMORPH_BIN=$RUNNER_TEMP/bin/submorph" >> "$GITHUB_ENV"
+          python3 -c 'import yaml' 2>/dev/null || sudo apt-get install -y python3-yaml
+      - name: Download ${{ matrix.kernel }} ${{ matrix.tag }}
+        run: |
+          bin=$(scripts/fetch-kernel.sh "$KERNEL" "$TAG" "$RUNNER_TEMP/kernel" | tail -n1)
+          case $KERNEL in
+            sing-box) echo "SUBMORPH_KERNEL_SINGBOX=$bin" ;;
+            mihomo) echo "SUBMORPH_KERNEL_MIHOMO=$bin" ;;
+            clash-premium) echo "SUBMORPH_KERNEL_CLASH_PREMIUM=$bin" ;;
+          esac >> "$GITHUB_ENV"
+      - name: Convert every sample and load it in the kernel
+        run: python3 scripts/kernel-check.py --no-roundtrip --out kernel-check --summary "$RUNNER_TEMP/summary.md"
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-check-${{ matrix.kernel }}-${{ matrix.version }}
+          path: kernel-check
+          retention-days: 14
+      - name: Open or update the compatibility issue
+        if: failure() && github.event_name == 'schedule' && !matrix.experimental
+        run: |
+          title="Kernel compatibility: $KERNEL $VERSION fails"
+          body="$RUNNER_TEMP/issue.md"
+          {
+            echo "The scheduled kernel check failed on $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo
+            cat "$RUNNER_TEMP/summary.md" 2>/dev/null || echo '(no summary was written)'
+          } > "$body"
+          n=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+                --jq "map(select(.title == \"$title\")) | .[0].number // empty")
+          if [ -n "$n" ]; then
+            gh issue comment "$n" --body-file "$body"
+          else
+            gh issue create --title "$title" --body-file "$body"
+          fi
+
+  roundtrip:
+    name: Targets without a kernel (read back)
+    needs: [resolve, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: submorph
+          path: ${{ runner.temp }}/bin
+      - name: Prepare
+        run: |
+          chmod +x "$RUNNER_TEMP/bin/submorph"
+          python3 -c 'import yaml' 2>/dev/null || sudo apt-get install -y python3-yaml
+      - name: Convert every sample and read each output back
+        env:
+          SUBMORPH_BIN: ${{ runner.temp }}/bin/submorph
+        run: python3 scripts/kernel-check.py --out kernel-check
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-check-roundtrip
+          path: kernel-check
+          retention-days: 14
+
+  remember:
+    name: Remember the checked versions
+    needs: [resolve, check, roundtrip]
+    if: always() && github.event_name == 'schedule' && needs.resolve.outputs.run == 'true' && needs.check.result != 'cancelled'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "${{ needs.resolve.outputs.key }}" > kernel-tags
+      - uses: actions/cache/save@v4
+        with:
+          path: kernel-tags
+          key: kernel-tags-${{ needs.resolve.outputs.key }}
