@@ -1,0 +1,381 @@
+<div align="center">
+
+<a href="https://submorph.juwanh.com">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg">
+    <img src="docs/images/logo.svg" alt="submorph" width="300">
+  </picture>
+</a>
+
+<p><strong>在 12 种客户端之间转换代理订阅，配置原样保留。<br>转不过去的内容，逐项告诉你。</strong></p>
+
+<p>
+  <a href="https://github.com/Juwan-Hwang/submorph/actions/workflows/ci.yml"><img src="https://github.com/Juwan-Hwang/submorph/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/Juwan-Hwang/submorph/actions/workflows/kernels.yml"><img src="https://github.com/Juwan-Hwang/submorph/actions/workflows/kernels.yml/badge.svg" alt="Kernels"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2f6feb" alt="MIT 许可证"></a>
+  <a href="https://submorph.juwanh.com"><img src="https://img.shields.io/badge/%E7%BD%91%E9%A1%B5%E7%89%88-submorph.juwanh.com-bf3f0b" alt="网页版"></a>
+</p>
+
+<p>
+  <a href="https://submorph.juwanh.com"><b>网站</b></a>
+  &nbsp;·&nbsp;
+  <a href="#文档"><b>文档</b></a>
+  &nbsp;·&nbsp;
+  <a href="deploy/README.md"><b>自行部署</b></a>
+  &nbsp;·&nbsp;
+  <a href="README.md">English</a> | <b>简体中文</b>
+</p>
+
+<br>
+
+<a href="https://submorph.juwanh.com">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/web-app-zh-dark.webp">
+    <img src="docs/images/web-app-zh-light.webp" alt="submorph 网页版：左侧是订阅内容，中间是各客户端可用的节点数，右侧是转换好的 mihomo 配置" width="100%">
+  </picture>
+</a>
+
+</div>
+
+<br>
+
+submorph 读取常见格式的代理订阅，转换成另一个客户端的配置。它不套用模板，而是保留**你自己的**策略组、规则和 DNS；目标客户端表达不了的节点、字段、策略组或规则，都会点名报告，不会悄悄消失。同一套 Rust 引擎可以在命令行里运行，也可以编译成 WebAssembly 在浏览器里运行，或者作为一个小型服务器自行部署。
+
+## 特点
+
+<table>
+<tr>
+<td width="33%" valign="top">
+
+**保留原配置，不套模板**<br>
+策略组、规则、规则集、DNS 和 fake-ip 按原样转过去，不会被换成一套通用规则。
+
+</td>
+<td width="33%" valign="top">
+
+**丢了什么，都有记录**<br>
+每个被丢弃、近似处理或修复的条目都有一条诊断。加上 `--strict`，只要有内容被丢弃，就以退出码 2 结束。
+
+</td>
+<td width="33%" valign="top">
+
+**在真实内核里验证**<br>
+CI 把输出放进 sing-box、mihomo 和 Clash Premium 加载，内核发布新版本后也会随之检查。
+
+</td>
+</tr>
+<tr>
+<td width="33%" valign="top">
+
+**一套引擎，12 种客户端**<br>
+mihomo、sing-box、Clash、Stash、Surge、Surfboard、Quantumult X、Loon、Shadowrocket、Egern、V2Ray 和纯链接。
+
+</td>
+<td width="33%" valign="top">
+
+**默认在本地转换**<br>
+网页版在浏览器里转换，命令行在本机转换。只有需要客户端自动更新的订阅链接时，才需要自己的服务器。
+
+</td>
+<td width="33%" valign="top">
+
+**速度快，占用少**<br>
+5000 个节点转 mihomo 用时 0.19 秒，峰值内存 26 MB，是对比基准里所有工具中最快的。
+
+</td>
+</tr>
+</table>
+
+## 与同类工具对比
+
+数据来自[离线对比基准](docs/benchmark.md)（2026 年 12 月，2 核 arm64，样例中的主机和密钥都是假的，全程断网）<sup>[1]</sup>。
+
+| | **submorph** | Sub-Store | Sublink Worker | subconverter<sup>[2]</sup> | SubBoost |
+|---|:---:|:---:|:---:|:---:|:---:|
+| 保留的节点 → mihomo | **97/97** | 86/97 | 71/97 | 74/97 | 86/97 |
+| 保留的节点 → sing-box | **95/95** | 84/95 | 81/95 | 72/95 | — |
+| 能被 mihomo 加载 | **6/6** | 5/6 | 2/6 | 5/6 | 4/6 |
+| 能被 sing-box 1.12 和 1.14 加载 | **6/6** | 3/6 | 0/6 | 0/6 | — |
+| 能被 Clash Premium 加载 | **6/6** | 1/6 | 0/6 | 0/6 | — |
+| 保留原有规则（`full.yaml` 的 16 条） | **16/16** | 只转节点 | 0/16 | 0/16 | 0/16 |
+| 丢失项被点名（点名 / 丢失） | **6 / 6** | 0 / 22 | 1 / 161 | 0 / 178 | 0 / 61 |
+| 坏输入被拒绝并说明原因 | **7/7** | 0/7 | 1/7 | 3/7 | 3/7 |
+| 用时：5000 个节点 → mihomo | **0.19 s** | 3.75 s | 29.07 s | 1.94 s | 0.65 s |
+| 峰值内存：同一次运行 | **26 MB** | 220 MB | 70 MB | 110 MB | 109 MB |
+
+持平的地方照实说：在 Clash YAML / JSON 和分享链接输入上，Sub-Store 和 SubBoost 同样保留了 100% 的节点，字段也全部正确；submorph 在节点数上的领先只来自 sing-box JSON 输入，这两个工具读不了这种格式。Sublink Worker 也完整保留了 `full.yaml` 的 6 个策略组和 6 个 DNS 服务器（但把 16 条规则换成了它自己的 13 条）。
+
+<sub>
+[1] 版本：Sub-Store 2.44.18、Sublink Worker 2.4.2、subconverter v0.9.9、SubBoost <code>@subboost/core</code> 0.1.0、mihomo v1.19.34、sing-box 1.12.12 和 1.14.4、Clash Premium 2023.08.17。节点数统计 5 个样例，加载检查 6 个样例。「—」表示该工具没有这个目标，或这一项没有测。Node / Python 工具的用时包含进程启动，subconverter 不包含（以已启动的服务方式测量）。基准测试发现了 submorph 输入解析器的 4 个 bug，之后已经修复，但上面的数据没有重跑。完整方法、全部样例以及 submorph 落后的地方，见 <a href="docs/benchmark.md">docs/benchmark.md</a>。<br>
+[2] 指仍在维护的 asdlokj1qpi233 分支。tindy2013 原版和 MetaCubeX 分支的得分更低，详见基准文档。
+</sub>
+
+## 支持的格式
+
+**输入**，自动识别：
+
+- Clash / mihomo 的 YAML 和 JSON
+- sing-box JSON，包括旧版 `geoip` / `geosite` 规则和旧 DNS 格式
+- Surge 和 Surfboard 配置
+- Quantumult X 配置和 `[server_local]` 节点列表
+- Loon 配置和节点列表
+- 分享链接：`ss`、`ssr`、`vmess`、`vless`、`trojan`、`hysteria`、`hysteria2` / `hy2`、`tuic`、`anytls`、`wireguard`、`socks`、`http(s)`
+- Base64 订阅，最多嵌套三层
+
+可以同时给多个输入：以第一个的策略组、规则和 DNS 为准，其余的只添加节点。
+
+**输出**（`-t ID`，不区分大小写）：
+
+| 目标 | `-t` | 别名 | 输出如何验证 |
+|---|---|---|---|
+| mihomo（Clash.Meta） | `mihomo` | `clash-meta` `clashmeta` `meta` | `mihomo -t` |
+| sing-box 1.12+ | `sing-box` | `singbox` `sb` | `sing-box check` |
+| Clash / Clash Premium | `clash` | `clash-premium` `clashpremium` | `mihomo -t` 和 Clash Premium `-t` |
+| Stash | `stash` | | 由 submorph 读回检查 |
+| Surge | `surge` | `surge5` `surge-mac` | 由 submorph 读回检查 |
+| Surfboard | `surfboard` | | 由 submorph 读回检查 |
+| Quantumult X | `quantumultx` | `quanx` `qx` | 由 submorph 读回检查 |
+| Loon | `loon` | | 由 submorph 读回检查 |
+| Shadowrocket | `shadowrocket` | `sr` | 结构检查 |
+| Egern | `egern` | | 结构检查 |
+| V2Ray / Xray（Base64） | `v2ray` | `v2rayn` `xray` `base64` | 由 submorph 读回检查 |
+| 纯分享链接 | `uri` | `links` | 由 submorph 读回检查 |
+
+sing-box 输出采用 1.12+ 格式：规则使用 `rule_set`，不再使用已移除的 `geoip` / `geosite` 字段，DNS 使用新的服务器格式。`clash` 面向原版 Clash 和 Premium 内核；`clash-meta` 仍然指 mihomo。
+
+## 快速上手
+
+### 网页版
+
+打开 **[submorph.juwanh.com](https://submorph.juwanh.com)**，粘贴订阅或打开文件，再选择客户端。转换由编译成 WebAssembly 的同一套引擎在浏览器里完成，输出与命令行逐字节一致。
+
+### 命令行
+
+```sh
+cargo install --git https://github.com/Juwan-Hwang/submorph --locked
+```
+
+需要 Rust 1.85 或更高版本。目前还没有预编译的二进制文件。
+
+```sh
+# 读文件，写文件
+submorph -t sing-box config.yaml -o config.json
+
+# 从标准输入读取，写到标准输出
+cat subscription.txt | submorph -t mihomo > config.yaml
+
+# 在本机抓取订阅链接，并合并一个本地文件
+submorph -t surge 'https://provider.example.com/sub?token=…' extra.yaml -o surge.conf
+```
+
+诊断信息写到标准错误，每项一行：
+
+```text
+warning[approximated] dns `fallback`: sing-box has no fallback/fallback-filter; fallback servers are not used
+error[unsupported] rule-provider "ads": not converted: it is a mihomo binary (.mrs) list with no known sing-box build
+error[unsupported] rule #1 (RULE-SET,ads,REJECT): rule provider "ads" could not be converted; rule dropped
+```
+
+<details>
+<summary><b>全部选项</b>（<code>submorph --help</code>）</summary>
+
+```text
+usage: submorph -t <TARGET> [options] [INPUT...]
+       submorph serve [serve options]     (see `submorph serve --help`)
+
+Reads a subscription (Clash/Mihomo YAML or JSON, sing-box JSON, Surge,
+Surfboard, Quantumult X, Loon, share links or Base64) from INPUT or stdin and
+writes the converted config to stdout. An INPUT may be a file, `-` (stdin)
+or an http(s) subscription URL, fetched directly from this computer. With
+several INPUTs the first one's groups and rules are kept and the others add
+their nodes.
+
+options:
+  -t, --target ID          mihomo (clash-meta), sing-box, stash,
+                           clash (original Clash / Premium), surge, surfboard,
+                           quantumultx (quanx, qx), loon, shadowrocket (sr),
+                           egern, v2ray (base64 links), uri (plain links)
+  -o, --output FILE        write the config to FILE instead of stdout
+      --provider NAME=FILE inline a rule provider's list (repeatable)
+      --no-defaults        do not add a group, final rule or port to bare node lists
+      --diagnostics FMT    text (default, to stderr), json (to stderr) or none
+      --strict             exit with status 2 when any item was dropped
+      --user-agent UA      User-Agent for URL inputs (default: clash.meta submorph/VERSION)
+      --timeout SECS       timeout per URL request (default 20)
+      --max-size SIZE      largest URL response accepted, e.g. 16M (default 16M)
+  -h, --help               show this help
+  -V, --version            show the version
+```
+
+</details>
+
+### 自行部署服务器
+
+`submorph serve` 把客户端可以自动更新的订阅链接（`/sub?target=…&url=…`）、可选的短链接、转换 API 和网页版放在同一个进程里。它需要 `server` 特性：
+
+```sh
+cargo install --git https://github.com/Juwan-Hwang/submorph --locked --features server
+submorph serve                       # http://127.0.0.1:8787，只有本机能访问
+```
+
+如果还要提供网页版，先构建 `web/`（见 [deploy/README.md](deploy/README.md)），或者直接使用已包含网页版的 Docker 镜像：
+
+```sh
+docker build -t submorph .
+docker run -d --name submorph --restart unless-stopped \
+  -p 127.0.0.1:8787:8787 -v submorph-data:/data \
+  -e SUBMORPH_TOKEN=change-me submorph
+```
+
+镜像默认带 `--trust-proxy` 运行，请放在启用 HTTPS 的反向代理后面。Caddy、Nginx 和 systemd 的配置示例见 [deploy/README.md](deploy/README.md)。
+
+<details>
+<summary><b>服务器选项</b>（<code>submorph serve --help</code>）</summary>
+
+```text
+usage: submorph serve [options]
+
+Runs an HTTP server with subscription links (/sub), a conversion API and the
+web UI. Binds to 127.0.0.1 by default, so only this computer can reach it;
+use --listen 0.0.0.0:8787 (behind a reverse proxy with HTTPS) to expose it.
+
+options:
+  --listen ADDR        address to bind (default 127.0.0.1:8787; env SUBMORPH_LISTEN)
+  --token TOKEN        require this token on /sub, /convert and /api/* (as ?token=,
+                       `Authorization: Bearer`, or `X-Submorph-Token`; env SUBMORPH_TOKEN)
+  --web-root DIR       serve the built web UI from DIR (default: $SUBMORPH_WEB_ROOT,
+                       else ./web/dist when present); `none` disables it
+  --short-links FILE   enable short links, stored encrypted in FILE
+  --short-max N        most short links kept (default 100000)
+  --user-agent UA      User-Agent for fetching subscriptions
+  --timeout SECS       timeout per upstream request (default 20)
+  --max-size SIZE      largest upstream response (default 16M)
+  --max-body SIZE      largest POST body (default 8M)
+  --max-urls N         most subscription URLs in one /sub request (default 8)
+  --rate-limit N       requests per minute per client IP, 0 = off (default 60)
+  --trust-proxy        take the client IP from X-Forwarded-For / X-Real-IP
+                       (only behind a reverse proxy you control)
+  --allow-private      allow fetching subscriptions from private/loopback addresses
+                       (a LAN-only helper; never on a public server)
+  --cors-origin ORIGIN Access-Control-Allow-Origin for the API (default *)
+  --threads N          worker threads (default 4)
+  --quiet              no access log
+  -h, --help           show this help
+```
+
+环境变量 `SUBMORPH_LISTEN`、`SUBMORPH_TOKEN`、`SUBMORPH_WEB_ROOT` 分别设置 `--listen`、`--token`、`--web-root` 的默认值。
+
+</details>
+
+<details>
+<summary><b>HTTP 接口</b></summary>
+
+| 接口 | 作用 |
+|---|---|
+| `GET /sub?target=ID&url=URL[&url=URL…]` | 抓取、合并并转换。可选参数：`strict=1`（有内容被丢弃时返回 422）、`add_defaults=0`、`ua=`、`filename=`。会传回 `subscription-userinfo`，并附加 `X-Submorph-Diagnostics: error=N; warning=N; info=N`。 |
+| `GET /s/TOKEN` | 短链接，等同于生成它的那个 `/sub`。 |
+| `POST /convert?target=ID` | 请求体是订阅原文，返回转换结果，例如 `curl --data-binary @sub.yaml`。 |
+| `POST /api/convert`、`POST /api/matrix` | 网页版使用的 JSON 接口，结果与 WebAssembly 引擎相同。 |
+| `POST /api/short` | `{"link": "<一个 /sub 链接或其查询串>"}` → `{"ok": true, "path": "/s/…"}` |
+| `GET /api/fetch?url=URL` | 返回未转换的订阅原文。服务商不允许浏览器跨域访问（CORS）时，网页版用它获取订阅。 |
+| `GET /api/health` | 供网页版读取的服务器信息，始终不需要令牌。 |
+
+设置令牌后，`/sub`、`/convert` 和 `/api/*` 都需要令牌，可以用 `?token=`、`Authorization: Bearer` 或 `X-Submorph-Token` 传入。除非加上 `--allow-private`，服务器只会抓取公网地址（解析出的每个地址、每次重定向都会检查）。访问日志从不记录查询参数。
+
+</details>
+
+### 作为库使用
+
+```toml
+[dependencies]
+submorph = { git = "https://github.com/Juwan-Hwang/submorph", default-features = false }
+```
+
+```rust
+use submorph::{ConvertOptions, Severity, convert};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let input = std::fs::read_to_string("config.yaml")?;
+    let out = convert(&input, "sing-box", &ConvertOptions::default())?;
+
+    std::fs::write("config.json", &out.output)?;
+    for d in &out.diagnostics.items {
+        if d.severity >= Severity::Warning {
+            eprintln!("{d}");
+        }
+    }
+    Ok(())
+}
+```
+
+`default-features = false` 不包含命令行和它的 HTTP 客户端。多个输入用 `convert_sources`；原始字节（UTF-16、无效 UTF-8）用 `convert_bytes`。
+
+## 隐私
+
+| 使用方式 | 哪些内容会离开你的设备 |
+|---|---|
+| 网页版：粘贴文本或打开文件 | 没有。转换在浏览器里完成。 |
+| 网页版：填写订阅链接 | 浏览器直接抓取订阅。服务商不允许浏览器跨域访问（CORS）时，由网站的服务器代为抓取（`/api/fetch`），原样返回、不做转换；服务器能看到链接和内容，但都不记录。 |
+| 自动更新链接（`/sub`） | 每次客户端更新订阅，托管该链接的服务器都会抓取并转换你的订阅。如果介意，请用 `submorph serve` 自己部署。 |
+| 命令行 | 只有你的电脑向订阅链接发出的请求，没有其他。 |
+
+## 如何测试
+
+- **CI**，每次 push 和 pull request 都运行：`cargo fmt --check`、对全部目标和特性运行 clippy（`-D warnings`）、在默认特性和全部特性下运行 `cargo test`、构建 `wasm32-unknown-unknown` 版引擎、网页版的类型检查、ESLint 和 Vitest（其中一项测试要求 WebAssembly 输出与命令行逐字节一致），以及构建 Docker 镜像。
+- **内核**：把 [`bench/samples`](bench/samples) 里的每个样例转成每个目标，再放进真实内核加载：
+  - sing-box **v1.12.0**（支持的最低版本）、最新稳定版和最新预发布版（`sing-box check`）
+  - mihomo **v1.19.34**（固定版本）、最新稳定版和 Prerelease-Alpha（`mihomo -t`）
+  - Clash Premium **2023.08.17**，即最后一个版本（`-t`）
+
+  没有 Linux 内核的目标（Stash、Surge、Surfboard、Quantumult X、Loon、V2Ray、URI）由 submorph 读回，要求节点都在、没有错误；Shadowrocket 和 Egern 做结构检查。这个工作流每周运行一次；有内核发布新版本时，当天也会运行。预发布版失败只发出警告；稳定版在定时运行中失败时，会自动开一个 issue。
+
+在本地运行内核检查：
+
+```sh
+cargo build --release
+scripts/fetch-kernel.sh mihomo v1.19.34 /tmp/kernels      # 打印内核路径
+SUBMORPH_KERNEL_MIHOMO=/tmp/kernels/mihomo-v1.19.34 \
+SUBMORPH_KERNEL_SINGBOX=/path/to/sing-box \
+  python3 scripts/kernel-check.py
+```
+
+## 已知不足
+
+- **尚未发布。**当前版本 0.1.0，还没有 crates.io 包和预编译的二进制文件。
+- **没有在客户端 App 里测试。**Stash、Surge、Surfboard、Quantumult X、Loon、Shadowrocket 和 Egern 的输出按官方文档编写，并由 submorph 读回检查，但没有在这些 App 里实际加载过。
+- **Egern** 没有输入解析器；**Shadowrocket** 没有专门的解析器（它的 `.conf` 按 Surge 格式读取）。
+- Quantumult X、Shadowrocket 和 Egern 上的 **GEOSITE** 映射到 blackmatrix7 规则列表（近似处理，会给出警告）；不在映射表里的分类会被丢弃并报告。
+- **原版 Clash**：GEOSITE 转成 RULE-SET，只有 Premium 内核能加载。
+- Shadowrocket 的 AnyTLS 写法和 `mport` 等键参照分享链接格式，官方手册中没有说明。
+- Docker 镜像在 CI 中构建，但 systemd 单元和 Caddy / Nginx 示例还没有在真实服务器上运行过。
+- 转换过程不连接你的服务器，所以无法判断节点是否真的可用。
+
+脚本、覆写和订阅管理不在 submorph 的范围内。
+
+## 文档
+
+- [需求](docs/requirements.md) · [设计](docs/design.md)
+- [对比基准](docs/benchmark.md)
+- [网页版](docs/web.md) · [部署服务器](deploy/README.md)
+- [进度和下一步](docs/progress.md)
+- [现有转换器调研](docs/research.html)
+
+## 参与贡献
+
+欢迎提交 issue 和 pull request。提交 pull request 之前，请先运行：
+
+```sh
+cargo fmt --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace --all-features
+```
+
+改动 `web/` 时，还要在该目录下运行 `npm ci`、`npm run typecheck`、`npm run lint` 和 `npm test`。
+
+报告转换问题时，请附上能复现问题的**最小**样例，主机、密码和密钥请换成虚构的。请不要把真实订阅贴到 issue 里。
+
+## 许可证
+
+[MIT](LICENSE) © 2026 Juwan Hwang。
+
+submorph 依据 mihomo、sing-box 及各目标客户端的公开格式文档编写，不包含任何 GPL 或 AGPL 转换器的代码。
