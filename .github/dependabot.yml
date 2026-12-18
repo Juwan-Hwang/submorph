@@ -4,11 +4,27 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    groups:
+      actions-minor-patch:
+        update-types: [minor, patch]
   - package-ecosystem: cargo
     directory: /
     schedule:
       interval: weekly
+    groups:
+      cargo-minor-patch:
+        update-types: [minor, patch]
   - package-ecosystem: npm
     directory: /web
     schedule:
       interval: weekly
+    groups:
+      npm-minor-patch:
+        update-types: [minor, patch]
+    ignore:
+      # typescript-eslint does not support TypeScript 6+ yet.
+      - dependency-name: typescript
+        versions: [">=6"]
+      # Keep Node typings on the Node 22 line used by CI and Docker.
+      - dependency-name: "@types/node"
+        versions: [">=23"]
