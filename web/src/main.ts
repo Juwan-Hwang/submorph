@@ -1,5 +1,5 @@
 import './styles.css';
-import { EngineError, TARGETS, type ConvertResult, type Diagnostic, type NodeInfo, type TargetId } from './engine';
+import { EngineError, TARGETS, UI_TARGETS, type ConvertResult, type Diagnostic, type NodeInfo, type TargetId } from './engine';
 import { getLang, has, initLang, loadLang, loadMore, moreLoaded, setLang, t, type Key } from './i18n';
 import { EngineClient } from './workerClient';
 import { registerServiceWorker } from './sw-register';
@@ -1047,10 +1047,10 @@ function wire() {
       void openPalette();
     } else if (e.altKey && !mod && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
       e.preventDefault();
-      const i = TARGETS.findIndex((x) => x.id === state.target);
-      const j = (i + (e.key === 'ArrowDown' ? 1 : -1) + TARGETS.length) % TARGETS.length;
-      selectTarget(TARGETS[j].id);
-      $(`target-${TARGETS[j].id}`).focus();
+      const i = UI_TARGETS.findIndex((x) => x.id === state.target);
+      const j = (i + (e.key === 'ArrowDown' ? 1 : -1) + UI_TARGETS.length) % UI_TARGETS.length;
+      selectTarget(UI_TARGETS[j].id);
+      $(`target-${UI_TARGETS[j].id}`).focus();
     } else if (e.altKey && !mod && /^Digit[1-6]$/.test(e.code)) {
       e.preventDefault();
       setTab(TABS[Number(e.code.slice(5)) - 1], true);

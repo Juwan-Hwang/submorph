@@ -26,6 +26,8 @@ export interface TargetInfo {
   id: TargetId;
   /** Display name. */
   name: string;
+  /** No longer maintained upstream; the UI tags it and lists it late. */
+  legacy?: boolean;
   /** Accepted aliases, matched case-insensitively (the CLI `-t` values). */
   aliases: string[];
   /** File extension of the output, without the dot. */
@@ -147,7 +149,7 @@ export const TARGETS: readonly TargetInfo[] = [
   { id: 'mihomo', name: 'mihomo', aliases: ['clash-meta', 'meta', 'clashmeta'], fileExt: 'yaml', mime: 'text/yaml', syntax: 'yaml' },
   { id: 'sing-box', name: 'sing-box', aliases: ['singbox', 'sb'], fileExt: 'json', mime: 'application/json', syntax: 'json' },
   { id: 'stash', name: 'Stash', aliases: [], fileExt: 'yaml', mime: 'text/yaml', syntax: 'yaml' },
-  { id: 'clash', name: 'Clash', aliases: ['clash-premium', 'clashpremium'], fileExt: 'yaml', mime: 'text/yaml', syntax: 'yaml' },
+  { id: 'clash', name: 'Clash', legacy: true, aliases: ['clash-premium', 'clashpremium'], fileExt: 'yaml', mime: 'text/yaml', syntax: 'yaml' },
   { id: 'surge', name: 'Surge', aliases: ['surge5', 'surge-mac'], fileExt: 'conf', mime: 'text/plain', syntax: 'ini' },
   { id: 'surfboard', name: 'Surfboard', aliases: [], fileExt: 'conf', mime: 'text/plain', syntax: 'ini' },
   { id: 'quantumultx', name: 'Quantumult X', aliases: ['quanx', 'qx'], fileExt: 'conf', mime: 'text/plain', syntax: 'ini' },
@@ -156,6 +158,13 @@ export const TARGETS: readonly TargetInfo[] = [
   { id: 'egern', name: 'Egern', aliases: [], fileExt: 'yaml', mime: 'text/yaml', syntax: 'yaml' },
   { id: 'v2ray', name: 'V2Ray', aliases: ['v2rayn', 'xray', 'base64'], fileExt: 'txt', mime: 'text/plain', syntax: 'text' },
   { id: 'uri', name: 'URI', aliases: ['links'], fileExt: 'txt', mime: 'text/plain', syntax: 'text' },
+];
+
+/** The order the UI lists clients in: engine order, legacy clients last (just before the plain link lists). */
+export const UI_TARGETS: readonly TargetInfo[] = [
+  ...TARGETS.filter((t) => !t.legacy && t.id !== 'v2ray' && t.id !== 'uri'),
+  ...TARGETS.filter((t) => t.legacy),
+  ...TARGETS.filter((t) => t.id === 'v2ray' || t.id === 'uri'),
 ];
 
 /** Resolve a target id or alias (case-insensitive, trimmed). */

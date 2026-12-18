@@ -2,7 +2,7 @@
  * Command palette (lazy-loaded): a modal <dialog> with a combobox over a
  * listbox, fuzzy-ranked, keyboard-first. Background is inert while open.
  */
-import { TARGETS, type TargetId } from '../engine';
+import { UI_TARGETS, type TargetId } from '../engine';
 import { getLang, t, type Key } from '../i18n';
 import { TABS, state, type Tab } from '../state';
 import { h } from './dom';
@@ -144,7 +144,7 @@ export function openCommands(dlg: HTMLDialogElement, a: CommandApi) {
     groups: [
       {
         name: t('palette.groupTargets'),
-        items: TARGETS.map((ti, i) => ({
+        items: UI_TARGETS.map((ti, i) => ({
           id: `t-${ti.id}`,
           label: ti.name,
           keywords: [ti.id, ...ti.aliases].join(' '),

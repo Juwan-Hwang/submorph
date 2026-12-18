@@ -5,7 +5,7 @@
  * link the way a client would. The access token appears only when the
  * chosen server asks for one.
  */
-import { TARGETS, type TargetId } from '../engine';
+import { TARGETS, UI_TARGETS, type TargetId } from '../engine';
 import { getLang, t } from '../i18n';
 import { encodeQr, qrSvg } from '../qr';
 import { importLink } from '../schemes';
@@ -245,7 +245,7 @@ function openMenu() {
   if (popover()) el.menu.showPopover();
   else el.menu.hidden = false;
   placeMenu();
-  activate(TARGETS.findIndex((x) => x.id === state.target));
+  activate(UI_TARGETS.findIndex((x) => x.id === state.target));
   el.menu.focus();
 }
 
@@ -279,10 +279,10 @@ function buildTarget() {
   el.menu = h('div', { id: 'al-target-list', class: 'al-menu', role: 'listbox', tabindex: -1, 'aria-labelledby': 'al-target-label' });
   if (popover()) el.menu.setAttribute('popover', 'manual');
   else el.menu.hidden = true;
-  for (const ti of TARGETS) {
-    const o = h('div', { role: 'option', id: `al-opt-${ti.id}`, 'data-id': ti.id, 'aria-selected': 'false' }, mark(ti.id), h('span', { text: ti.name }), icon('check', 'i al-tick'));
+  for (const ti of UI_TARGETS) {
+    const o = h('div', { role: 'option', id: `al-opt-${ti.id}`, 'data-id': ti.id, 'aria-selected': 'false' }, mark(ti.id), h('span', { class: 'al-opt-name' }, ti.name, ...(ti.legacy ? [h('span', { class: 't-tag', text: t('target.legacy') })] : [])), icon('check', 'i al-tick'));
     o.addEventListener('click', () => choose(ti.id));
-    o.addEventListener('pointermove', () => activate(TARGETS.indexOf(ti)));
+    o.addEventListener('pointermove', () => activate(UI_TARGETS.indexOf(ti)));
     el.menu.append(o);
   }
   el.target.addEventListener('click', () => (menuOpen() ? closeMenu() : openMenu()));
