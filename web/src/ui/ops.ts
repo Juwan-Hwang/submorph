@@ -4,7 +4,7 @@
  * fetched once a setting is turned on. Pure; tested.
  */
 export type Tri = 'keep' | 'on' | 'off';
-export type RulePreset = 'keep' | 'minimal' | 'balanced' | 'full';
+export type RulePreset = 'keep' | 'minimal' | 'balanced' | 'full' | 'custom';
 
 export interface Ops {
   /** Keep only nodes whose name matches (regex, case-insensitive; `|` separates alternatives). */
@@ -33,6 +33,8 @@ export interface Ops {
   /** Add a url-test group per region. */
   regionGroups: boolean;
   rules: RulePreset;
+  /** With rules = 'custom': the routing categories to write (ids from the pipeline's CATEGORIES). */
+  ruleSets: string[];
   /** Clash-style rule lines placed before every other rule: `DOMAIN-SUFFIX,example.com,Proxy`. */
   customRules: string;
   /** Output nodes only: no groups, rules or DNS. */
@@ -56,6 +58,7 @@ export const DEFAULT_OPS: Ops = {
   autoGroup: false,
   regionGroups: false,
   rules: 'keep',
+  ruleSets: [],
   customRules: '',
   nodesOnly: false,
 };
@@ -66,7 +69,7 @@ export function activeOps(o: Ops): (keyof Ops)[] {
 }
 
 export function normaliseOps(raw: unknown): Ops {
-  const o: Ops = { ...DEFAULT_OPS, excludeTypes: [] };
+  const o: Ops = { ...DEFAULT_OPS, excludeTypes: [], ruleSets: [] };
   if (!raw || typeof raw !== 'object') return o;
   const r = raw as Record<string, unknown>;
   for (const k of Object.keys(DEFAULT_OPS) as (keyof Ops)[]) {

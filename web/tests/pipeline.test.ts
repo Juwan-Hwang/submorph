@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_OPS, activeOps, applyOps, mergeConfigs, nodesOf, normaliseOps, parseRenames, type Ops, type SingBox } from '../src/ui/pipeline';
+import { DEFAULT_OPS, activeOps, applyOps, categoriesFor, mergeConfigs, nodesOf, normaliseOps, parseRenames, type Ops, type SingBox } from '../src/ui/pipeline';
 import { flagCode, flagOf, regionOf, stripFlags } from '../src/ui/regions';
 import { decodeSetup, encodeSetup, parseConverterLink } from '../src/ui/subconv';
 import { SAMPLE_INPUT } from '../src/sample';
@@ -102,6 +102,15 @@ describe('applyOps', () => {
     expect(r.cfg.outbounds!.some((o) => o.tag === '🤖 AI' && o.type === 'selector')).toBe(true);
     expect(r.cfg.route!.rule_set!.every((s) => String(s.url).startsWith('https://raw.githubusercontent.com/SagerNet/'))).toBe(true);
     expect(r.notes.map((n) => n.level).sort()).toEqual(['error', 'warning']);
+  });
+  it('writes only the picked categories with the custom rules choice', () => {
+    const r = applyOps(CFG, ops({ rules: 'custom', ruleSets: ['ai', 'cn'] }));
+    const sets = r.cfg.route!.rule_set!.map((s) => s.tag).sort();
+    expect(sets).toEqual(['geoip-cn', 'geosite-anthropic', 'geosite-cn', 'geosite-google-gemini', 'geosite-openai']);
+    expect(r.cfg.outbounds!.some((o) => o.tag === '🤖 AI')).toBe(true);
+    expect(r.cfg.outbounds!.some((o) => o.tag === '📹 YouTube')).toBe(false);
+    expect(categoriesFor({ rules: 'custom', ruleSets: [] })).toEqual([]);
+    expect(categoriesFor({ rules: 'minimal', ruleSets: ['ai'] }).map((c) => c.id)).toEqual(['private', 'cn']);
   });
   it('outputs nodes only', () => {
     const r = applyOps(CFG, ops({ nodesOnly: true }));

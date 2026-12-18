@@ -7,6 +7,7 @@ import type { OptionSpec, Options } from '../engine';
 import { getLang, t, type Key } from '../i18n';
 import { h, icon } from './dom';
 import { activeOps, type Ops, type RulePreset, type Tri } from './ops';
+import { CATEGORIES, categoriesFor } from './pipeline';
 
 export interface ProcessProps {
   ops: Ops;
@@ -100,15 +101,35 @@ export function renderProcess(root: HTMLElement, p: ProcessProps) {
 
   const rules = h('div', { class: 'radios', role: 'radiogroup', 'aria-label': t('proc.rules') });
   const rname = `p-rules-${++uid}`;
+  // Category picker for the custom choice (like Sublink Worker's rule selection); starts from the last preset.
+  const cats = h('div', { class: 'chips', role: 'group', 'aria-label': t('proc.rulesPick'), hidden: o.rules !== 'custom' });
+  const catLabel = (c: (typeof CATEGORIES)[number]) => (c.group ?? t(`proc.cat.${c.id}` as Key));
+  for (const c of CATEGORIES) {
+    const b = h('button', { type: 'button', class: 'chip', 'aria-pressed': String(o.ruleSets.includes(c.id)), text: catLabel(c) });
+    b.addEventListener('click', () => {
+      const on = !o.ruleSets.includes(c.id);
+      b.setAttribute('aria-pressed', String(on));
+      set('ruleSets', on ? CATEGORIES.filter((x) => x.id === c.id || o.ruleSets.includes(x.id)).map((x) => x.id) : o.ruleSets.filter((x) => x !== c.id));
+    });
+    cats.append(b);
+  }
   for (const [v, k] of [
     ['keep', 'proc.rulesKeep'],
     ['minimal', 'proc.rulesMinimal'],
     ['balanced', 'proc.rulesBalanced'],
     ['full', 'proc.rulesFull'],
+    ['custom', 'proc.rulesCustom'],
   ] as [RulePreset, Key][]) {
     const r = h('input', { type: 'radio', name: rname, value: v });
     r.checked = o.rules === v;
-    r.addEventListener('change', () => set('rules', v));
+    r.addEventListener('change', () => {
+      if (v === 'custom' && !o.ruleSets.length) {
+        o.ruleSets = categoriesFor({ rules: o.rules === 'keep' ? 'balanced' : o.rules, ruleSets: [] }).map((c) => c.id);
+        for (const [i, b] of [...cats.children].entries()) b.setAttribute('aria-pressed', String(o.ruleSets.includes(CATEGORIES[i].id)));
+      }
+      cats.hidden = v !== 'custom';
+      set('rules', v);
+    });
     rules.append(h('label', { class: 'radio' }, r, h('span', { text: t(k) })));
   }
 
@@ -166,7 +187,7 @@ export function renderProcess(root: HTMLElement, p: ProcessProps) {
     ),
     sec('props', 'proc.props', tri('udp', 'proc.udp'), tri('tfo', 'proc.tfo'), tri('scv', 'proc.scv')),
     sec('groups', 'proc.groups', check('autoGroup', 'proc.autoGroup'), check('regionGroups', 'proc.regionGroups')),
-    sec('rules', 'proc.rules', rules, area('customRules', 'proc.custom', 'proc.customHint', 'DOMAIN-SUFFIX,example.com,DIRECT')),
+    sec('rules', 'proc.rules', rules, cats, area('customRules', 'proc.custom', 'proc.customHint', 'DOMAIN-SUFFIX,example.com,DIRECT')),
     sec('output', 'proc.output', ...engineOpts, check('nodesOnly', 'proc.nodesOnly'), h('div', { class: 'field' }, h('label', { for: fid, text: t('proc.fileName') }), file)),
     h('p', { class: 'proc-note', text: t('proc.pivotNote') }),
   );
@@ -177,7 +198,7 @@ const SECTIONS: Record<string, (keyof Ops)[]> = {
   names: ['rename', 'prefix', 'flag', 'appendType', 'sort'],
   props: ['udp', 'tfo', 'scv'],
   groups: ['autoGroup', 'regionGroups'],
-  rules: ['rules', 'customRules'],
+  rules: ['rules', 'ruleSets', 'customRules'],
   output: ['nodesOnly'],
 };
 function secActive(key: string, o: Ops): boolean {

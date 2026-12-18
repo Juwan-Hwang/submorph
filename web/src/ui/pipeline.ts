@@ -131,7 +131,7 @@ interface Category {
   ips?: string[];
   /** Where it goes: a selectable group whose first member is proxy or direct, or a fixed action. */
   via: 'proxy' | 'direct' | 'reject';
-  presets: RulePreset[];
+  presets: Exclude<RulePreset, 'keep' | 'custom'>[];
 }
 
 export const CATEGORIES: Category[] = [
@@ -161,6 +161,14 @@ export interface OpsResult {
 
 const note = (notes: Diagnostic[], level: Diagnostic['level'], message: string, extra: Partial<Diagnostic> = {}) =>
   notes.push({ level, kind: level === 'error' ? 'unsupported' : 'approximated', location: 'node processing', message, ...extra });
+
+/** The categories a rules setting writes: a preset's, or the ones picked one by one. */
+export function categoriesFor(o: Pick<Ops, 'rules' | 'ruleSets'>): Category[] {
+  if (o.rules === 'keep') return [];
+  if (o.rules === 'custom') return CATEGORIES.filter((c) => o.ruleSets.includes(c.id));
+  const preset = o.rules;
+  return CATEGORIES.filter((c) => c.presets.includes(preset));
+}
 
 /** Rewrites every reference to a tag (groups, rules, final, DNS and node detours). */
 function retag(cfg: SingBox, map: Map<string, string | null>) {
@@ -357,7 +365,7 @@ export function applyOps(input: SingBox, o: Ops): OpsResult {
       const addSet = (tag: string, url: string) => sets.set(tag, { tag, type: 'remote', format: 'binary', url, download_detour: direct });
       const choices = [main.tag, direct, ...extra];
       const groups: Outbound[] = [];
-      for (const c of CATEGORIES.filter((c) => c.presets.includes(o.rules))) {
+      for (const c of categoriesFor(o)) {
         const setTags = [...c.sites.map((s) => `geosite-${s}`), ...(c.ips ?? []).map((s) => `geoip-${s}`)];
         c.sites.forEach((s) => addSet(`geosite-${s}`, geosite(s)));
         (c.ips ?? []).forEach((s) => addSet(`geoip-${s}`, geoip(s)));
