@@ -41,7 +41,7 @@ export function bigInput(n = 5000) {
   return lines.join('\n');
 }
 
-async function shoot(name, { viewport = desktop, scheme = 'light', lang = 'en', url = '?demo', setup, full = false, wait = '.summary:not([hidden])' } = {}) {
+async function shoot(name, { viewport = desktop, scheme = 'light', lang = 'en', url = '?demo', setup, full = false, wait = '.summary:not(.idle)' } = {}) {
   if (only && !only.test(name)) return;
   const isMobile = viewport.width < 600;
   const ctx = await browser.newContext({ viewport, colorScheme: scheme, deviceScaleFactor: isMobile ? 2 : 1, isMobile, hasTouch: isMobile, serviceWorkers: 'block', reducedMotion: 'reduce' });
@@ -82,11 +82,13 @@ const processOps = async (p) => {
 for (const scheme of ['light', 'dark'])
   for (const lang of ['en', 'zh']) {
     await shoot(`desktop-${scheme}-${lang}`, { scheme, lang });
-    await shoot(`mobile-${scheme}-${lang}`, { scheme, lang, viewport: mobile, full: true });
+    await shoot(`mobile-${scheme}-${lang}`, { scheme, lang, viewport: mobile, setup: (p) => p.evaluate(() => scrollTo(0, 0)) });
+    await shoot(`mobile-${scheme}-${lang}-result`, { scheme, lang, viewport: mobile, setup: (p) => p.evaluate(() => document.getElementById('summary').scrollIntoView()) });
   }
 await shoot('desktop-light-en-empty', { url: '', wait: '.empty-state h3' });
 await shoot('desktop-dark-zh-empty', { url: '', scheme: 'dark', lang: 'zh', wait: '.empty-state h3' });
-await shoot('mobile-light-en-empty', { url: '', viewport: mobile, wait: '.empty-state h3', full: true });
+await shoot('mobile-light-en-empty', { url: '', viewport: mobile, wait: '.empty-state h3' });
+await shoot('mobile-dark-zh-empty', { url: '', viewport: mobile, scheme: 'dark', lang: 'zh', wait: '.empty-state h3' });
 await shoot('desktop-light-en-error', {
   url: '',
   wait: null,
@@ -184,7 +186,7 @@ await shoot('desktop-light-en-huge', {
       ta.value = text;
       ta.dispatchEvent(new Event('input', { bubbles: true }));
     }, bigInput());
-    await p.waitForSelector('.summary:not([hidden])', { timeout: 30000 });
+    await p.waitForSelector('.summary:not(.idle)', { timeout: 30000 });
     await p.waitForFunction(() => document.querySelector('.t-count')?.textContent !== '', null, { timeout: 30000 });
     await p.evaluate(() => (document.getElementById('code').scrollTop = 40000));
   },
@@ -199,8 +201,8 @@ await shoot('mobile-dark-en-report', {
   },
 });
 await shoot('mobile-light-zh-matrix', { lang: 'zh', viewport: mobile, setup: (p) => p.click('#tab-matrix') });
-await shoot('mobile-light-en-share', { viewport: mobile, setup: share, full: true });
-await shoot('mobile-light-en-process', { viewport: mobile, setup: processOps, full: true });
+await shoot('mobile-light-en-share', { viewport: mobile, setup: async (p) => { await share(p); await p.evaluate(() => document.getElementById('qr-fig').scrollIntoView({ block: 'center' })); } });
+await shoot('mobile-light-en-process', { viewport: mobile, setup: async (p) => { await processOps(p); await p.evaluate(() => document.querySelector('.proc-sec[data-sec="names"]').scrollIntoView()); } });
 await shoot('tablet-light-en', { viewport: tablet });
 await shoot('tablet-dark-zh', { viewport: tablet, scheme: 'dark', lang: 'zh' });
 

@@ -220,6 +220,7 @@ code,
   stroke: var(--accent);
 }
 .wordmark {
+  margin: 0;
   font: 650 22px/1 var(--font-ui);
   letter-spacing: -0.025em;
 }
@@ -516,6 +517,18 @@ textarea::placeholder {
 }
 .count:empty {
   display: none;
+}
+.tabs .count:empty {
+  display: inline-block;
+  visibility: hidden;
+}
+.summary.idle .big,
+.summary.idle .of,
+.summary.idle .route {
+  color: var(--muted);
+}
+.summary.idle .big {
+  opacity: 0.45;
 }
 .count.err {
   color: var(--err);
@@ -1114,6 +1127,14 @@ textarea::placeholder {
 .target.none:has(input:checked) .t-meter {
   background: color-mix(in srgb, var(--err) 55%, transparent);
 }
+:root[data-theme="dark"] .target:has(input:checked) {
+  background: var(--raised);
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+:root[data-theme="dark"] .target:has(input:checked) .t-meter {
+  background: var(--line-2);
+}
 .target:has(input:checked)::before {
   content: "";
   position: absolute;
@@ -1177,20 +1198,23 @@ textarea::placeholder {
   grid-template-columns: auto 1fr auto;
   grid-template-areas:
     "tally route actions"
-    "tally legend actions"
-    "bar bar bar";
-  gap: 6px 18px;
+    "bar bar bar"
+    "legend legend legend";
+  gap: 12px 20px;
   align-items: center;
-  padding: 14px 16px 14px;
+  padding: 16px 16px 14px;
   border-bottom: 1px solid var(--line);
   flex: none;
   animation: rise var(--t-mid) var(--ease);
 }
 .route {
   grid-area: route;
+  align-self: start;
+  margin-top: 4px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   font-size: 12.5px;
   color: var(--muted);
   min-width: 0;
@@ -1257,7 +1281,8 @@ textarea::placeholder {
   grid-area: legend;
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 14px;
+  gap: 4px 18px;
+  margin-top: -4px;
 }
 .legend button {
   border: 0;
@@ -1301,6 +1326,7 @@ textarea::placeholder {
 }
 .actions {
   grid-area: actions;
+  align-self: start;
   display: flex;
   gap: 8px;
 }
@@ -2126,6 +2152,9 @@ thead th {
 
 /* ---------- footer, toast, dropzone, dock ---------- */
 .foot {
+  height: 34px;
+  align-items: center;
+  overflow: hidden;
   display: flex;
   justify-content: space-between;
   gap: 16px;
@@ -2270,6 +2299,10 @@ body.dragging .dropzone {
   border-radius: 8px;
   cursor: pointer;
   font-size: 13.5px;
+}
+.palette [role="option"] .cur {
+  color: var(--accent);
+  font-size: 9px;
 }
 .palette [role="option"] .hint {
   margin-left: auto;
@@ -2447,9 +2480,20 @@ body.dragging .dropzone {
     grid-template-columns: auto 1fr;
     grid-template-areas:
       "tally route"
-      "tally legend"
-      "bar bar";
-    padding: 12px 14px;
+      "bar bar"
+      "legend legend";
+    padding: 14px;
+  }
+  .app.is-empty .result {
+    order: -1;
+  }
+  .app.is-empty .result .tabs,
+  .app.is-empty .result .summary,
+  .app.is-empty .result .col-head {
+    display: none;
+  }
+  .app.is-empty .empty-state {
+    padding: 26px 20px 24px;
   }
   .summary .actions {
     display: none;

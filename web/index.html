@@ -59,7 +59,7 @@
           <path d="M14 8.5h5.5a4 4 0 0 1 4 4V16" fill="none" stroke-width="2.4" stroke-linecap="round" />
           <path d="m20.5 14 3 3 3-3" fill="none" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
-        <span class="wordmark">sub<em>morph</em></span>
+        <h1 class="wordmark">sub<em>morph</em></h1>
       </a>
       <p class="tagline" data-i18n="app.tagline">Subscription converter that tells you what it changed</p>
       <div class="privacy" role="note">
@@ -71,7 +71,7 @@
       <div class="top-actions">
         <span id="engine-badge" class="badge" hidden></span>
         <span id="server-badge" class="badge" data-kind="server" hidden></span>
-        <button type="button" class="cmdk" id="palette-btn" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K">
+        <button type="button" class="cmdk" id="palette-btn" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" data-i18n-label="palette.open">
           <svg class="i" aria-hidden="true"><use href="#i-search" /></svg>
           <span class="cmdk-label" data-i18n="palette.open">Commands</span>
           <kbd class="mod-k" aria-hidden="true">⌘K</kbd>
@@ -146,7 +146,7 @@
         </div>
         <div class="progress" id="progress" aria-hidden="true"><i></i></div>
 
-        <div class="summary" id="summary" hidden>
+        <div class="summary" id="summary">
           <div class="route">
             <span class="route-from" id="route-from"></span>
             <svg class="i" aria-hidden="true"><use href="#i-arrow" /></svg>
@@ -154,7 +154,7 @@
           </div>
           <div class="tally">
             <span class="big" id="tally-kept">0</span><span class="of">/<span id="tally-total">0</span></span>
-            <span class="tally-label" id="tally-label"></span>
+            <span class="tally-label" id="tally-label" data-i18n="summary.kept">nodes kept</span>
           </div>
           <div class="segbar" id="segbar" role="img"><i class="k"></i><i class="a"></i><i class="d"></i></div>
           <div class="legend" id="legend"></div>
@@ -198,7 +198,7 @@
               </label>
               <span class="muted small" id="node-count" aria-live="polite"></span>
             </div>
-            <div class="table-wrap" id="nodes-scroll">
+            <div class="table-wrap" id="nodes-scroll" tabindex="0" data-i18n-label="tab.nodes">
               <table class="nodes" id="nodes-table">
                 <thead>
                   <tr><th scope="col" data-i18n="nodes.name">Name</th><th scope="col" data-i18n="nodes.protocol">Protocol</th><th scope="col" data-i18n="nodes.server">Server</th><th scope="col" data-i18n="nodes.status">Status</th></tr>
@@ -256,7 +256,7 @@
       </section>
     </main>
 
-    <div class="dock" id="dock" aria-label="Quick actions" hidden>
+    <div class="dock" id="dock" role="region" aria-label="Quick actions" hidden>
       <span class="dock-tally" id="dock-tally"></span>
       <button class="btn" type="button" id="dock-copy"><svg class="i" aria-hidden="true"><use href="#i-copy" /></svg><span data-i18n="output.copy">Copy</span></button>
       <button class="btn primary" type="button" id="dock-download"><svg class="i" aria-hidden="true"><use href="#i-download" /></svg><span data-i18n="output.save">Save</span></button>

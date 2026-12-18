@@ -52,7 +52,7 @@ export function openPalette(dlg: HTMLDialogElement, p: PaletteProps) {
       for (const c of hits) {
         const i = items.length;
         items.push(c);
-        const li = h('li', { role: 'option', id: `pc-${c.id}`, 'aria-selected': 'false' }, h('span', { text: c.label }), c.current ? h('span', { class: 'hint', text: '●' }) : null, c.hint ? h('span', { class: 'hint', text: c.hint }) : null);
+        const li = h('li', { role: 'option', id: `pc-${c.id}`, 'aria-selected': 'false' }, h('span', { text: c.label }), c.current ? h('span', { class: 'cur', 'aria-hidden': 'true', text: '●' }) : null, c.hint ? h('span', { class: 'hint', text: c.hint }) : null);
         li.addEventListener('mousemove', () => select(i, false));
         li.addEventListener('click', () => run(i));
         list.append(li);

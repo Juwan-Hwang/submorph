@@ -161,7 +161,7 @@ function applyI18n() {
   for (const el of document.querySelectorAll<HTMLElement>('[data-i18n-label]')) el.setAttribute('aria-label', t(el.dataset.i18nLabel as Key));
   for (const el of document.querySelectorAll<HTMLElement>('[data-i18n-title]')) el.title = t(el.dataset.i18nTitle as Key);
   $('lang').textContent = t('lang.toggle');
-  $('lang').setAttribute('aria-label', t('lang.label'));
+  $('lang').setAttribute('aria-label', `${t('lang.toggle')} — ${t('lang.label')}`);
   $('dock').setAttribute('aria-label', t('dock.label'));
   $<HTMLTextAreaElement>('input').placeholder = t('input.placeholder');
   $<HTMLInputElement>('url').placeholder = t('input.urlPlaceholder');
@@ -189,6 +189,7 @@ function renderKeys() {
 
 /* ---------- rendering ---------- */
 function renderAll(fresh = false) {
+  $('app').classList.toggle('is-empty', !state.result && !state.error);
   renderRail();
   renderStatus();
   renderSummary(fresh);
@@ -290,8 +291,21 @@ function animateNumber(el: HTMLElement, to: number) {
 function renderSummary(fresh = false) {
   const r = state.result;
   const box = $('summary');
-  box.hidden = !r;
-  if (!r) return;
+  box.classList.toggle('idle', !r);
+  if (!r) {
+    // The band keeps its place before there is a result, so nothing shifts when one arrives.
+    $('tally-kept').textContent = '–';
+    delete $('tally-kept').dataset.v;
+    $('tally-total').textContent = '–';
+    $('route-from').textContent = state.error ? t('error.titleOther') : t('source.none');
+    $('route-to').textContent = targetInfo(state.target).name;
+    for (const c of ['k', 'a', 'd']) $('segbar').querySelector<HTMLElement>(`.${c}`)!.style.setProperty('--w', '0%');
+    $('segbar').setAttribute('aria-label', t('source.none'));
+    $('legend').replaceChildren(
+      ...(['k', 'a', 'd'] as const).map((c, i) => h('button', { type: 'button', 'data-n': 0, disabled: true }, h('i', { class: `sw ${c}`, 'aria-hidden': 'true' }), h('b', { text: '0' }), t((['summary.clean', 'summary.approx', 'summary.dropped'] as const)[i]))),
+    );
+    return;
+  }
   const s = summarize(r);
   const info = targetInfo(state.target);
   $('route-from').textContent = t(`source.${r.sourceFormat}` as Key);
@@ -642,7 +656,7 @@ function setInput(text: string, reveal = true) {
   runConvert();
   // On phones the result is below the fold: bring it up once it is ready.
   if (reveal && text && matchMedia('(max-width: 759px)').matches)
-    setTimeout(() => $('summary').hidden || $('summary').scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'start' }), 400);
+    setTimeout(() => $('summary').classList.contains('idle') || $('summary').scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'start' }), 400);
 }
 
 function download(btn?: HTMLElement) {
