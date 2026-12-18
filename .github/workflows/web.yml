@@ -1,18 +1,18 @@
-name: Web (GitHub Pages)
+name: Web build
 
 on:
   push:
     branches: [main]
-    paths: ['web/**', 'src/**', 'crates/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/pages.yml']
+    paths: ['web/**', 'src/**', 'crates/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/web.yml']
+  pull_request:
+    paths: ['web/**', 'src/**', 'crates/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/web.yml']
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: pages
+  group: web-build-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -55,16 +55,3 @@ jobs:
         env:
           SUBMORPH_BIN: ${{ github.workspace }}/target/release/submorph
       - run: npx vite build
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: web/dist
-
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4

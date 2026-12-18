@@ -132,7 +132,7 @@ npx vite build     # 输出到 web/dist
 
 - `?demo` 载入示例订阅（全部为 example.com 上的假数据），`?tab=matrix` 等直接打开对应标签页。
 - 不构建 wasm 也能开发：`loadEngine()` 找不到模块时退回模拟引擎并显示徽标。
-- GitHub Pages 由 `.github/workflows/pages.yml` 发布：先安装 wasm32 目标、与 `Cargo.lock` 同版本的 wasm-bindgen-cli 和 binaryen，构建 wasm 与命令行，再做类型检查、lint、测试（含 wasm/命令行逐字节一致性测试）和 `vite build`。
+- 线上站点是 https://submorph.juwanh.com（`submorph serve` + 网页）。不再发布 GitHub Pages。`.github/workflows/web.yml` 只做构建检查：先安装 wasm32 目标、与 `Cargo.lock` 同版本的 wasm-bindgen-cli 和 binaryen，构建 wasm 与命令行，再做类型检查、lint、测试（含 wasm/命令行逐字节一致性测试）和 `vite build`。
 
 ## 体积与性能
 
