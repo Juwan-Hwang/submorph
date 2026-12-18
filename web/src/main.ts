@@ -810,6 +810,7 @@ async function detectOwnServer() {
     badge.textContent = t('server.badge', { version: info.version });
     badge.hidden = false;
     $('server-note').hidden = false;
+    $('privacy-local').hidden = true;
     if (!state.server.trim() || state.server.trim() === base) {
       state.server = base;
       state.serverIsSelf = true;
