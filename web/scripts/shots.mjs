@@ -48,7 +48,6 @@ async function shoot(name, { viewport = desktop, scheme = 'light', lang = 'en', 
   // Advanced mode on, so the Changes and Compatibility tabs are there to shoot.
   await ctx.addInitScript((l) => {
     localStorage.setItem('submorph.lang', l);
-    localStorage.setItem('submorph.adv', '1');
   }, lang);
   const p = await ctx.newPage();
   await p.route('https://sub.example.com/**', (r) =>

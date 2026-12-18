@@ -30,7 +30,6 @@
         document.documentElement.lang = lg === 'zh' ? 'zh-CN' : 'en';
         if (/Mac|iP(hone|ad|od)/.test(navigator.platform || navigator.userAgent)) document.documentElement.dataset.mac = '';
         if (/[?&]demo/.test(location.search)) document.documentElement.classList.add('boot-filled');
-        if (localStorage.getItem('submorph.adv') === '1') document.documentElement.dataset.adv = '';
       } catch (e) {}
     </script>
   </head>
@@ -169,7 +168,6 @@
         <div class="col-head">
           <h2 class="eyebrow" id="result-title"><span class="num">03</span> <span data-i18n="output.title">Result</span></h2>
           <span class="timing" id="timing" aria-live="polite"></span>
-          <button type="button" class="adv-toggle" id="adv-toggle" aria-pressed="false" aria-controls="tab-compare tab-matrix" data-i18n-title="adv.label" title="Show the Changes and Compatibility tabs"><svg class="i" aria-hidden="true"><use href="#i-sliders" /></svg><span data-i18n="adv.toggle">Advanced</span></button>
         </div>
         <div class="progress" id="progress" aria-hidden="true"><i></i></div>
 
@@ -287,7 +285,7 @@
       // Chinese labels for the first screen before it paints, so nothing moves when the strings load
       // (tests/i18n.test.ts keeps them equal to src/i18n/zh.ts).
       if (document.documentElement.lang === 'zh-CN') {
-        var Z = {"app.tagline":"代理订阅转换","privacy.local":"本地转换，不上传","server.note":"本地转换，订阅可经本站获取","autolink.open":"自动更新链接","palette.open":"命令","input.title":"来源","input.tabInput":"输入","input.tabProcess":"处理","input.paste":"粘贴","input.file":"打开文件","input.demo":"示例","input.clear":"清空","sources.add":"添加来源","input.url":"订阅链接","input.fetch":"获取","rail.title":"客户端","rail.note":"条形长度表示各客户端可用的节点数","output.title":"结果","adv.toggle":"高级","summary.kept":"个节点可用","tab.output":"配置","tab.nodes":"节点","tab.diagnostics":"详情","tab.compare":"改动","tab.matrix":"兼容性","tab.share":"分享","output.copy":"复制","output.save":"保存","foot.github":"GitHub","foot.docs":"使用说明","foot.selfhost":"自建服务器","foot.privacy":"隐私","foot.issues":"反馈问题","foot.license":"MIT 许可证"};
+        var Z = {"app.tagline":"代理订阅转换","privacy.local":"本地转换，不上传","server.note":"本地转换，订阅可经本站获取","autolink.open":"自动更新链接","palette.open":"命令","input.title":"来源","input.tabInput":"输入","input.tabProcess":"处理","input.paste":"粘贴","input.file":"打开文件","input.demo":"示例","input.clear":"清空","sources.add":"添加来源","input.url":"订阅链接","input.fetch":"获取","rail.title":"客户端","rail.note":"条形长度表示各客户端可用的节点数","output.title":"结果","summary.kept":"个节点可用","tab.output":"配置","tab.nodes":"节点","tab.diagnostics":"详情","tab.compare":"改动","tab.matrix":"兼容性","tab.share":"分享","output.copy":"复制","output.save":"保存","foot.github":"GitHub","foot.docs":"使用说明","foot.selfhost":"自建服务器","foot.privacy":"隐私","foot.issues":"反馈问题","foot.license":"MIT 许可证"};
         document.querySelectorAll('[data-i18n]').forEach(function (e) { if (Z[e.dataset.i18n]) e.textContent = Z[e.dataset.i18n]; });
         document.getElementById('lang').textContent = 'EN';
       }

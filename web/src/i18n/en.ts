@@ -158,7 +158,5 @@ export const en = {
   'notice.both': '{d} nodes not supported by {target}, skipped; {a} rewritten',
   'notice.none': 'No nodes found',
   'notice.view': 'View',
-  'adv.toggle': 'Advanced',
-  'adv.label': 'Show the Changes and Compatibility tabs',
   'input.upstream': 'The provider answered HTTP {code}. Check that the subscription URL is right.',
 } as const;

@@ -159,7 +159,5 @@ export const zh: Record<CoreKey, string> = {
   'notice.both': '{d} 个节点 {target} 不支持，已跳过；{a} 个已改写',
   'notice.none': '没有找到节点',
   'notice.view': '查看',
-  'adv.toggle': '高级',
-  'adv.label': '显示改动和兼容性标签',
   'input.upstream': '机场返回了 HTTP {code}。请检查订阅链接是否正确。',
 };

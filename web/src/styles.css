@@ -2544,36 +2544,3 @@ body.dragging .dropzone {
   opacity: 0.85;
 }
 
-/* ---------- advanced tabs ---------- */
-:root:not([data-adv]) #tab-compare,
-:root:not([data-adv]) #tab-matrix {
-  display: none;
-}
-.adv-toggle {
-  margin-left: 10px;
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 26px;
-  padding: 0 9px;
-  border: 1px solid var(--line-2);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 560;
-}
-.adv-toggle .i {
-  width: 14px;
-  height: 14px;
-}
-.adv-toggle:hover {
-  color: var(--ink);
-  border-color: var(--line-strong);
-}
-.adv-toggle[aria-pressed="true"] {
-  color: var(--ink);
-  background: var(--surface-2);
-  border-color: var(--line-strong);
-}

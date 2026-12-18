@@ -632,20 +632,7 @@ function renderTabs() {
   placeInk();
 }
 
-/** The Changes and Compatibility tabs show only in advanced mode (remembered). */
-const ADV_TABS: Tab[] = ['compare', 'matrix'];
-const isAdv = () => 'adv' in document.documentElement.dataset;
-function setAdv(on: boolean) {
-  if (on) document.documentElement.dataset.adv = '';
-  else delete document.documentElement.dataset.adv;
-  store.set('adv', on ? '1' : '0');
-  $('adv-toggle').setAttribute('aria-pressed', String(on));
-  if (!on && ADV_TABS.includes(state.tab)) setTab('output');
-  placeInk();
-}
-
 function setTab(tab: Tab, focus = false) {
-  if (ADV_TABS.includes(tab) && !isAdv()) setAdv(true);
   state.tab = tab;
   renderTabs();
   if (tab === 'nodes') void renderNodes();
@@ -1019,8 +1006,6 @@ function wire() {
       }
     });
   }
-  $('adv-toggle').setAttribute('aria-pressed', String(isAdv()));
-  $('adv-toggle').addEventListener('click', () => setAdv(!isAdv()));
   const stabs = [...$('source-tabs').querySelectorAll<HTMLButtonElement>('[role=tab]')];
   stabs.forEach((b) => {
     b.addEventListener('click', () => setSourceTab(b.dataset.stab as 'input' | 'process'));
