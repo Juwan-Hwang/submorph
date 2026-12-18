@@ -534,6 +534,7 @@ textarea::placeholder {
   display: none;
 }
 .summary.idle .big {
+  text-align: right;
   opacity: 0.45;
 }
 .count.err {
