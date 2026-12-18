@@ -549,6 +549,37 @@ fn static_files_are_served_safely() {
 }
 
 #[test]
+fn index_page_is_marked_as_served() {
+    let dir = std::env::temp_dir().join(format!("submorph-web-mark-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("index.html"),
+        "<!doctype html><html lang=\"en\"><p>hi</p></html>",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("privacy.html"),
+        "<!doctype html><html lang=\"en\"></html>",
+    )
+    .unwrap();
+    let st = state(|s| s.web_root = Some(dir.clone()));
+    assert_eq!(
+        body(&get(&st, "/")),
+        "<!doctype html><html data-srv lang=\"en\"><p>hi</p></html>"
+    );
+    assert_eq!(
+        body(&get(&st, "/index.html")),
+        "<!doctype html><html data-srv lang=\"en\"><p>hi</p></html>"
+    );
+    // other pages are served unchanged
+    assert_eq!(
+        body(&get(&st, "/privacy.html")),
+        "<!doctype html><html lang=\"en\"></html>"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn trusted_proxy_headers_only_count_when_enabled() {
     let peer: IpAddr = "127.0.0.1".parse().unwrap();
     let h = vec![(

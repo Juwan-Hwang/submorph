@@ -2542,3 +2542,11 @@ body.dragging .dropzone {
   opacity: 0.85;
 }
 
+/* Served by submorph serve: the server marks <html data-srv>, so the first paint
+   already uses the server wording (no swap after the health check). */
+:root[data-srv] #privacy-local {
+  display: none;
+}
+:root[data-srv] #server-note[hidden] {
+  display: inline;
+}

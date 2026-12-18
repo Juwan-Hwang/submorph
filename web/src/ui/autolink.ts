@@ -6,7 +6,7 @@
  * chosen server asks for one.
  */
 import { TARGETS, type TargetId } from '../engine';
-import { t } from '../i18n';
+import { getLang, t } from '../i18n';
 import { encodeQr, qrSvg } from '../qr';
 import { importLink } from '../schemes';
 import {
@@ -28,9 +28,23 @@ import { activeOps } from './ops';
 import { $, copyText, h, icon, store } from './dom';
 import './autolink.css';
 
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-
 export const DEPLOY_DOCS = 'https://github.com/Juwan-Hwang/submorph/blob/main/deploy/README.md';
+
+/** A small monogram per client, standing in for its icon. */
+const MARKS: Record<TargetId, [string, string]> = {
+  mihomo: ['M', '#4f46e5'],
+  'sing-box': ['S', '#0f766e'],
+  stash: ['St', '#b45309'],
+  clash: ['C', '#1d4ed8'],
+  surge: ['Su', '#be123c'],
+  surfboard: ['Sf', '#0369a1'],
+  quantumultx: ['QX', '#6d28d9'],
+  loon: ['L', '#15803d'],
+  shadowrocket: ['SR', '#c2410c'],
+  egern: ['E', '#0e7490'],
+  v2ray: ['V', '#334155'],
+  uri: ['U', '#57534e'],
+};
 
 export interface AutolinkProps {
   toast: (msg: string) => void;
@@ -47,11 +61,13 @@ let checkSeq = 0;
 /** A message for the status line that survives the next redraw (toasts sit under the modal). */
 let pending: { text: string; state: '' | 'ok' | 'bad' } | null = null;
 let checkTimer = 0;
+const narrow = typeof matchMedia === 'function' ? matchMedia('(max-width: 759px)') : null;
 
 const el = {} as {
   dlg: HTMLDialogElement;
-  lead: HTMLParagraphElement;
-  serverName: HTMLElement;
+  top: HTMLElement;
+  foot: HTMLElement;
+  via: HTMLElement;
   switchBtn: HTMLButtonElement;
   custom: HTMLElement;
   customInput: HTMLInputElement;
@@ -62,10 +78,14 @@ const el = {} as {
   remember: HTMLInputElement;
   tokenHint: HTMLElement;
   tokenAdmin: HTMLElement;
-  tokenInLink: HTMLElement;
   source: HTMLTextAreaElement;
-  sourceHint: HTMLElement;
-  target: HTMLSelectElement;
+  pasteBtn: HTMLButtonElement;
+  clearBtn: HTMLButtonElement;
+  under: HTMLElement;
+  target: HTMLButtonElement;
+  targetMark: HTMLElement;
+  targetName: HTMLElement;
+  menu: HTMLElement;
   opsNote: HTMLElement;
   out: HTMLElement;
 };
@@ -84,16 +104,229 @@ function field(label: string, id: string, control: HTMLElement, ...extra: (HTMLE
   return h('div', { class: 'field' }, h('label', { for: id, text: label }), control, ...extra);
 }
 
-function build() {
-  built = true;
-  const dlg = $<HTMLDialogElement>('autolink');
-  el.dlg = dlg;
-  const close = h('button', { type: 'button', class: 'btn ghost small sheet-close' }, icon('x'), h('span', { class: 'sr-only', text: t('al.close') }));
-  close.addEventListener('click', () => dlg.close());
-  el.lead = h('p', { class: 'sheet-lead' });
+function mark(id: TargetId) {
+  const [txt, bg] = MARKS[id];
+  const m = h('span', { class: 'al-mark', 'aria-hidden': 'true', text: txt });
+  m.style.background = bg;
+  return m;
+}
 
-  el.serverName = h('b', { id: 'al-server-name' });
-  el.switchBtn = h('button', { type: 'button', class: 'btn small' });
+/* ---------- subscription field ---------- */
+
+/** Grows the subscription box to its lines, one line by default. */
+function grow() {
+  const s = el.source;
+  s.style.height = '';
+  if (s.value.includes('\n')) s.style.height = `${s.scrollHeight + 2}px`;
+}
+
+function setSource(v: string) {
+  el.source.value = v;
+  state.source = v;
+  grow();
+  draw();
+}
+
+function buildSource() {
+  el.source = h('textarea', {
+    id: 'al-source',
+    rows: 1,
+    wrap: 'off',
+    inputmode: 'url',
+    autocomplete: 'off',
+    spellcheck: 'false',
+    placeholder: 'https://…',
+    'aria-describedby': 'al-under',
+  });
+  el.source.addEventListener('input', () => {
+    state.source = el.source.value;
+    grow();
+    draw();
+  });
+  el.pasteBtn = h('button', { type: 'button', class: 'al-in-btn' }, icon('paste'), h('span', { text: t('input.paste') }));
+  el.pasteBtn.addEventListener('click', async () => {
+    try {
+      const text = (await navigator.clipboard.readText()).trim();
+      if (text) setSource(text);
+    } catch {
+      /* no clipboard access: the box takes a normal paste */
+    }
+    el.source.focus();
+  });
+  el.clearBtn = h('button', { type: 'button', class: 'al-in-btn icon-only', 'aria-label': t('input.clear') }, icon('x'));
+  el.clearBtn.addEventListener('click', () => {
+    setSource('');
+    el.source.focus();
+  });
+  el.under = h('div', { class: 'al-under', id: 'al-under' });
+  return h(
+    'div',
+    { class: 'field al-source' },
+    h('label', { for: 'al-source', text: t('al.source') }),
+    h('div', { class: 'al-input' }, icon('link', 'i al-in-icon'), el.source, el.pasteBtn, el.clearBtn),
+    el.under,
+  );
+}
+
+function drawSource(max: number) {
+  if (document.activeElement !== el.source && el.source.value !== state.source) {
+    el.source.value = state.source;
+    grow();
+  }
+  const has = !!el.source.value.trim();
+  el.pasteBtn.hidden = has;
+  el.clearBtn.hidden = !has;
+  const sources = splitSources(state.source);
+  const pasted = !sources.length && !!state.input.trim() && !isHttpUrl(state.input.trim().split('\n')[0]);
+  if (pasted) {
+    el.under.replaceChildren(h('span', { class: 'al-inline-note' }, icon('alert'), h('span', { text: t('al.pasted') })));
+    return;
+  }
+  const kids: HTMLElement[] = [];
+  if (sources.length && sources.every(isHttpUrl) && sources.length < max && !/\n\s*$/.test(el.source.value)) {
+    const add = h('button', { type: 'button', class: 'al-text-btn' }, icon('plus'), h('span', { text: t('al.add') }));
+    add.addEventListener('click', () => {
+      setSource(el.source.value.replace(/\s+$/, '') + '\n');
+      el.source.focus();
+      el.source.setSelectionRange(el.source.value.length, el.source.value.length);
+    });
+    kids.push(add);
+  }
+  if (sources.length > 1) kids.push(h('span', { class: 'al-merge', text: t('al.merge', { k: sources.length, n: max }) }));
+  el.under.replaceChildren(...kids);
+}
+
+/* ---------- client chooser ---------- */
+
+const popover = () => typeof (el.menu as HTMLElement & { showPopover?: unknown }).showPopover === 'function';
+const menuOpen = () => el.target.getAttribute('aria-expanded') === 'true';
+const options = () => [...el.menu.querySelectorAll<HTMLElement>('[role=option]')];
+
+function activate(i: number) {
+  const opts = options();
+  const j = Math.max(0, Math.min(opts.length - 1, i));
+  opts.forEach((o, k) => o.classList.toggle('active', k === j));
+  el.menu.setAttribute('aria-activedescendant', opts[j].id);
+  opts[j].scrollIntoView({ block: 'nearest' });
+}
+
+function placeMenu() {
+  const r = el.target.getBoundingClientRect();
+  const w = Math.min(Math.max(r.width, 320), window.innerWidth - 16);
+  const left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8));
+  el.menu.style.width = `${w}px`;
+  el.menu.style.left = `${left}px`;
+  const hgt = el.menu.offsetHeight;
+  const below = r.bottom + 6;
+  el.menu.style.top = `${below + hgt > window.innerHeight - 8 && r.top - 6 - hgt > 8 ? r.top - 6 - hgt : below}px`;
+}
+
+function openMenu() {
+  if (menuOpen()) return;
+  el.target.setAttribute('aria-expanded', 'true');
+  if (popover()) el.menu.showPopover();
+  else el.menu.hidden = false;
+  placeMenu();
+  activate(TARGETS.findIndex((x) => x.id === state.target));
+  el.menu.focus();
+}
+
+function closeMenu(refocus = true) {
+  if (!menuOpen()) return;
+  el.target.setAttribute('aria-expanded', 'false');
+  if (popover()) {
+    if (el.menu.matches(':popover-open')) el.menu.hidePopover();
+  } else el.menu.hidden = true;
+  if (refocus) el.target.focus();
+}
+
+function choose(id: TargetId) {
+  closeMenu();
+  if (id !== state.target) {
+    props.selectTarget(id);
+    draw();
+  }
+}
+
+function buildTarget() {
+  el.targetMark = h('span');
+  el.targetName = h('span', { class: 'al-select-name' });
+  el.target = h(
+    'button',
+    { type: 'button', id: 'al-target', class: 'al-select', 'aria-haspopup': 'listbox', 'aria-expanded': 'false', 'aria-controls': 'al-target-list', 'aria-describedby': 'al-target-label' },
+    el.targetMark,
+    el.targetName,
+    icon('chevron', 'i al-chev'),
+  );
+  el.menu = h('div', { id: 'al-target-list', class: 'al-menu', role: 'listbox', tabindex: -1, 'aria-labelledby': 'al-target-label' });
+  if (popover()) el.menu.setAttribute('popover', 'manual');
+  else el.menu.hidden = true;
+  for (const ti of TARGETS) {
+    const o = h('div', { role: 'option', id: `al-opt-${ti.id}`, 'data-id': ti.id, 'aria-selected': 'false' }, mark(ti.id), h('span', { text: ti.name }), icon('check', 'i al-tick'));
+    o.addEventListener('click', () => choose(ti.id));
+    o.addEventListener('pointermove', () => activate(TARGETS.indexOf(ti)));
+    el.menu.append(o);
+  }
+  el.target.addEventListener('click', () => (menuOpen() ? closeMenu() : openMenu()));
+  el.target.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      openMenu();
+    }
+  });
+  el.menu.addEventListener('keydown', (e) => {
+    const opts = options();
+    const cur = opts.findIndex((o) => o.classList.contains('active'));
+    const cols = getComputedStyle(el.menu).gridTemplateColumns.split(' ').length;
+    const k = e.key;
+    if (k === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeMenu();
+    } else if (k === 'Tab') closeMenu(false);
+    else if (k === 'Enter' || k === ' ') {
+      e.preventDefault();
+      choose(opts[cur].dataset.id as TargetId);
+    } else if (k === 'ArrowDown') activate(cur + cols);
+    else if (k === 'ArrowUp') activate(cur - cols);
+    else if (k === 'ArrowRight') activate(cur + 1);
+    else if (k === 'ArrowLeft') activate(cur - 1);
+    else if (k === 'Home') activate(0);
+    else if (k === 'End') activate(opts.length - 1);
+    else if (k.length === 1 && /\S/.test(k)) {
+      const n = opts.length;
+      for (let s = 1; s <= n; s++) {
+        const o = opts[(cur + s) % n];
+        if (o.textContent!.toLowerCase().startsWith(k.toLowerCase())) return activate((cur + s) % n);
+      }
+      return;
+    } else return;
+    if (k.startsWith('Arrow') || k === 'Home' || k === 'End') e.preventDefault();
+  });
+  el.menu.addEventListener('focusout', (e) => {
+    const to = e.relatedTarget as Node | null;
+    if (!to || (!el.menu.contains(to) && to !== el.target)) closeMenu(false);
+  });
+  document.addEventListener('pointerdown', (e) => {
+    const n = e.target as Node;
+    if (menuOpen() && !el.menu.contains(n) && !el.target.contains(n)) closeMenu(false);
+  });
+  window.addEventListener('resize', () => menuOpen() && placeMenu());
+  return h('div', { class: 'field al-client' }, h('span', { class: 'label', id: 'al-target-label', text: t('al.target') }), el.target, el.menu);
+}
+
+function drawTarget() {
+  const info = TARGETS.find((x) => x.id === state.target)!;
+  el.targetMark.replaceWith((el.targetMark = mark(info.id)));
+  el.targetName.textContent = info.name;
+  for (const o of options()) o.setAttribute('aria-selected', String(o.dataset.id === info.id));
+}
+
+/* ---------- server ---------- */
+
+function buildServer() {
+  el.via = h('span', { id: 'al-server-name' });
+  el.switchBtn = h('button', { type: 'button', class: 'al-text-btn', id: 'al-switch' });
   el.switchBtn.addEventListener('click', () => {
     if (usingSite() || !state.siteBase) {
       el.custom.hidden = false;
@@ -114,10 +347,13 @@ function build() {
   const docs = h('a', { href: DEPLOY_DOCS, target: '_blank', rel: 'noopener', text: t('al.deployDocs') });
   el.custom = h(
     'div',
-    { class: 'al-custom' },
+    { class: 'al-custom al-group' },
     field(t('al.customLabel'), 'al-custom', el.customInput, el.customStatus, h('span', { class: 'hint', id: 'al-custom-hint' }, t('al.customHint'), ' ', docs)),
   );
+  el.foot = h('div', { class: 'al-foot' }, h('p', { class: 'al-via' }, el.via, h('span', { class: 'al-dot', 'aria-hidden': 'true', text: '·' }), el.switchBtn));
+}
 
+function buildToken() {
   el.token = h('input', { type: 'password', id: 'al-token', autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'al-token-hint al-token-link' });
   el.token.addEventListener('input', () => {
     state.token = el.token.value;
@@ -126,7 +362,7 @@ function build() {
     props.onServer();
     draw();
   });
-  el.tokenToggle = h('button', { type: 'button', class: 'btn small', 'aria-controls': 'al-token', 'aria-pressed': 'false', text: t('al.show') });
+  el.tokenToggle = h('button', { type: 'button', class: 'btn', 'aria-controls': 'al-token', 'aria-pressed': 'false', text: t('al.show') });
   el.tokenToggle.addEventListener('click', () => {
     const show = el.token.type === 'password';
     el.token.type = show ? 'text' : 'password';
@@ -140,45 +376,50 @@ function build() {
   });
   el.tokenHint = h('span', { class: 'hint', id: 'al-token-hint' });
   el.tokenAdmin = h('span', { class: 'hint admin' });
-  el.tokenInLink = h('span', { class: 'hint', id: 'al-token-link', text: t('al.tokenInLink') });
   el.tokenBox = h(
     'div',
-    { class: 'field al-token' },
+    { class: 'field al-token al-group' },
     h('label', { for: 'al-token', text: t('al.token') }),
     h('div', { class: 'field-inline' }, el.token, el.tokenToggle),
-    h('label', { class: 'check', for: 'al-remember' }, el.remember, h('span', { text: t('al.remember') })),
     el.tokenHint,
-    el.tokenInLink,
+    h('label', { class: 'check', for: 'al-remember' }, el.remember, h('span', { text: t('al.remember') })),
+    h('span', { class: 'hint', id: 'al-token-link', text: t('al.tokenInLink') }),
     el.tokenAdmin,
   );
+}
 
-  el.source = h('textarea', { id: 'al-source', rows: 2, inputmode: 'url', autocomplete: 'off', spellcheck: 'false', placeholder: 'https://…', 'aria-describedby': 'al-source-hint' });
-  el.source.addEventListener('input', () => {
-    state.source = el.source.value;
-    draw();
-  });
-  el.sourceHint = h('span', { class: 'hint', id: 'al-source-hint' });
-  el.target = h('select', { id: 'al-target' });
-  for (const ti of TARGETS) el.target.append(h('option', { value: ti.id, text: ti.name }));
-  el.target.addEventListener('change', () => props.selectTarget(el.target.value as TargetId));
+function build() {
+  built = true;
+  const dlg = $<HTMLDialogElement>('autolink');
+  el.dlg = dlg;
+  const close = h('button', { type: 'button', class: 'btn ghost sheet-close', 'aria-label': t('al.close') }, icon('x'));
+  close.addEventListener('click', () => dlg.close());
+  buildServer();
+  buildToken();
   el.opsNote = h('p', { class: 'al-note' });
   el.out = h('div', { class: 'al-out', id: 'al-out' });
+  el.top = h('div', { class: 'al-top' });
 
   dlg.replaceChildren(
-    h('div', { class: 'sheet-head' }, h('h2', { id: 'autolink-title', class: 'sheet-title' }, icon('link'), t('al.title')), close),
     h(
       'div',
-      { class: 'sheet-body' },
-      el.lead,
-      h('div', { class: 'al-server' }, h('span', { class: 'muted', text: t('al.server') }), el.serverName, el.switchBtn),
-      el.custom,
-      el.tokenBox,
-      h('div', { class: 'al-grid' }, field(t('al.source'), 'al-source', el.source, el.sourceHint), field(t('al.target'), 'al-target', el.target)),
-      el.opsNote,
-      el.out,
+      { class: 'sheet-head' },
+      h('span', { class: 'al-badge', 'aria-hidden': 'true' }, icon('link')),
+      h('div', { class: 'al-titles' }, h('h2', { id: 'autolink-title', class: 'sheet-title', text: t('al.title') }), h('p', { class: 'sheet-lead', id: 'autolink-lead', text: t('al.lead') })),
+      close,
     ),
+    h('div', { class: 'sheet-body' }, el.top, h('div', { class: 'al-grid' }, buildSource(), buildTarget()), el.tokenBox, el.opsNote, el.out, el.foot),
   );
+  dlg.setAttribute('aria-describedby', 'autolink-lead');
   dlg.addEventListener('click', (e) => e.target === dlg && dlg.close());
+  dlg.addEventListener('cancel', (e) => {
+    if (menuOpen()) {
+      e.preventDefault();
+      closeMenu();
+    }
+  });
+  dlg.addEventListener('close', () => closeMenu(false));
+  narrow?.addEventListener('change', () => dlg.open && draw());
 }
 
 /** Switches the link to another server and checks it. */
@@ -226,62 +467,97 @@ function drawServer() {
   const site = usingSite();
   const si = state.serverInfo;
   const custom = !site && !!state.server.trim();
-  (el.serverName.parentElement as HTMLElement).hidden = !state.siteBase;
-  el.serverName.textContent = site ? `${cap(t('server.site'))} · ${hostOf(state.siteBase)}` : custom ? hostOf(state.server) : '—';
-  el.lead.textContent = state.siteBase || custom ? t('al.lead', { where: site ? t('server.site') : t('server.custom', { host: hostOf(state.server) }) }) : t('al.leadNone');
+  // Without a site server the address is the first thing to fill; otherwise it waits in the footer.
+  const home = state.siteBase ? el.foot : el.top;
+  if (el.custom.parentElement !== home) home.prepend(el.custom);
+  el.foot.hidden = !state.siteBase;
+  el.via.textContent = t('al.via', { host: hostOf(site ? state.siteBase : state.server) });
   el.switchBtn.textContent = t(site || !state.siteBase ? 'al.useCustom' : 'al.backToSite');
   el.switchBtn.hidden = !state.siteBase ? true : site ? !el.custom.hidden : false;
+  (el.switchBtn.previousElementSibling as HTMLElement).hidden = el.switchBtn.hidden;
   if (!state.siteBase || custom) el.custom.hidden = false;
   if (document.activeElement !== el.customInput && custom) el.customInput.value = state.server;
   el.customStatus.textContent = !custom ? '' : si === undefined ? t('al.checking') : si === null ? t('al.unreachable') : t('al.connected');
   el.customStatus.dataset.state = !custom ? '' : si === undefined ? '' : si ? 'ok' : 'bad';
-  const needToken = !!si?.auth;
-  el.tokenBox.hidden = !needToken;
+  el.tokenBox.hidden = !si?.auth;
   el.tokenHint.textContent = site ? t('al.tokenSiteHint') : t('al.tokenCustomHint');
   el.tokenAdmin.textContent = site ? t('al.tokenAdmin') : '';
   el.tokenAdmin.hidden = !site;
 }
 
-function locked(text: string, tone: 'lock' | 'note' | 'bad' = 'lock') {
-  el.out.replaceChildren(h('p', { class: `al-msg ${tone}` }, tone === 'lock' ? icon('lock') : null, h('span', { text })));
+/* ---------- result ---------- */
+
+function qrCard(link: string | null, client: string): HTMLElement {
+  const img = h('div', { class: 'qr-img' });
+  if (link) {
+    try {
+      img.innerHTML = qrSvg(encodeQr(link, 'M'));
+      const svg = img.querySelector('svg');
+      svg?.setAttribute('role', 'img');
+      svg?.setAttribute('aria-label', t('al.qr', { client }));
+    } catch {
+      link = null; // too long for a QR code: a short link fixes that
+    }
+  }
+  if (!link) {
+    img.classList.add('empty');
+    img.replaceChildren(icon('qr'));
+    img.setAttribute('aria-hidden', 'true');
+  }
+  const fig = h('figure', { class: 'al-qr' }, img, h('figcaption', { text: t('al.scan') }));
+  if (!narrow?.matches) return fig;
+  const d = h('details', { class: 'al-qr-fold' }, h('summary', {}, icon('qr'), h('span', { text: t('al.qrToggle') }), icon('chevron', 'i al-chev')), fig);
+  if (!link) {
+    d.setAttribute('aria-hidden', 'true');
+    d.setAttribute('inert', '');
+  }
+  return d;
 }
 
-function qrFigure(link: string, client: string): HTMLElement | null {
-  try {
-    const fig = h('figure', { class: 'qr' });
-    const img = h('div', { class: 'qr-img' });
-    img.innerHTML = qrSvg(encodeQr(link, 'M'));
-    const svg = img.querySelector('svg');
-    svg?.setAttribute('role', 'img');
-    svg?.setAttribute('aria-label', t('al.qr', { client }));
-    fig.append(img, h('figcaption', { text: t('al.qr', { client }) }));
-    return fig;
-  } catch {
-    return null; // too long for a QR code: a short link fixes that
-  }
+/** The result area with nothing to show yet: the same shape, quiet, and one line on what it needs. */
+function preview(text: string, tone: '' | 'lock' | 'bad' = '') {
+  const info = TARGETS.find((x) => x.id === state.target)!;
+  const skel = h('div', { class: 'al-linkbox skeleton', 'aria-hidden': 'true' }, h('i'), h('i'));
+  const btn = (cls: string, ic: string, label: string) => {
+    const b = h('button', { type: 'button', class: `btn ${cls}`, disabled: true, tabindex: -1 }, icon(ic), h('span', { text: label }));
+    return b;
+  };
+  const actions = h('div', { class: 'al-actions', 'aria-hidden': 'true', inert: true }, btn('primary', 'copy', t('al.copy')), btn('', 'link', t('al.short')), btn('', 'check', t('al.test')));
+  el.out.replaceChildren(
+    h(
+      'div',
+      { class: 'al-result is-preview' },
+      h(
+        'div',
+        { class: 'al-main' },
+        h('span', { class: 'al-eyebrow', text: t('al.linkFor', { client: info.name }) }),
+        skel,
+        actions,
+        h('p', { class: `al-status al-hint ${tone}`, 'data-state': tone === 'bad' ? 'bad' : '' }, tone === 'lock' ? icon('lock') : null, h('span', { text })),
+      ),
+      qrCard(null, info.name),
+    ),
+  );
 }
 
 function draw() {
   if (!built) return;
   drawServer();
+  drawTarget();
   const si = state.serverInfo;
+  const max = si?.maxUrls ?? 8;
   const info = TARGETS.find((x) => x.id === state.target)!;
-  el.target.value = state.target;
-  if (document.activeElement !== el.source && el.source.value !== state.source) el.source.value = state.source;
-  el.sourceHint.textContent = t('al.sourceHint', { n: si?.maxUrls ?? 8 });
+  drawSource(max);
   el.opsNote.textContent = activeOps(state.ops).length ? t('al.opsNote') : '';
   el.opsNote.hidden = !activeOps(state.ops).length;
 
   const sources = splitSources(state.source);
-  if (!state.server.trim() || si === null) return locked(t('al.lockedNoServer'));
-  if (si === undefined) return locked(t('al.checking'), 'note');
-  if (!sources.length) {
-    const pasted = !!state.input.trim() && !isHttpUrl(state.input.trim().split('\n')[0]);
-    return locked(pasted ? t('al.pasted') : t('al.fill'), 'note');
-  }
-  if (!sources.every(isHttpUrl)) return locked(t('al.badSource'), 'bad');
-  if (sources.length > si.maxUrls) return locked(t('al.tooMany', { n: si.maxUrls }), 'bad');
-  if (si.auth && !state.token.trim()) return locked(t('al.lockedToken'));
+  if (!state.server.trim() || si === null) return preview(t('al.lockedNoServer'), 'lock');
+  if (si === undefined) return preview(t('al.checking'));
+  if (!sources.length) return preview(t('al.fill'));
+  if (!sources.every(isHttpUrl)) return preview(t('al.badSource'), 'bad');
+  if (sources.length > si.maxUrls) return preview(t('al.tooMany', { n: si.maxUrls }), 'bad');
+  if (si.auth && !state.token.trim()) return preview(t('al.lockedToken'), 'lock');
 
   const token = si.auth ? state.token : '';
   const long = subLink(state.server, state.target, state.source, effectiveOptions(), token, state.fileName);
@@ -290,27 +566,37 @@ function draw() {
   const name = state.fileName.trim().replace(/\.[a-z0-9]{1,5}$/i, '') || 'submorph';
 
   const status = h('p', { class: 'al-status', role: 'status' });
-  const setStatus = (text: string, state_: '' | 'ok' | 'bad') => {
-    status.textContent = text;
-    status.dataset.state = state_;
+  const setStatus = (text: string, st: '' | 'ok' | 'bad') => {
+    const text_ = h('span', { text });
+    status.replaceChildren(...(st === 'ok' ? [icon('check'), text_] : st === 'bad' ? [icon('alert'), text_] : [text_]));
+    status.dataset.state = st;
   };
-  const copyBtn = h('button', { type: 'button', class: 'btn small primary' }, icon('copy'), t('al.copy'));
-  copyBtn.addEventListener('click', async () => ((await copyText(link)) ? setStatus(t('output.copied'), 'ok') : setStatus(t('copy.failed'), 'bad')));
-  const shortBtn = h('button', { type: 'button', class: 'btn small' }, icon('link'), t('al.short'));
+  const copied = async (btn: HTMLElement) => {
+    if (await copyText(link)) {
+      setStatus(t('output.copied'), 'ok');
+      btn.classList.add('done');
+      setTimeout(() => btn.classList.remove('done'), 1600);
+    } else setStatus(t('copy.failed'), 'bad');
+  };
+  const copyIcon = h('button', { type: 'button', class: 'al-in-btn icon-only al-copy', 'aria-label': t('output.copy') }, icon('copy', 'i ic-copy'), icon('check', 'i ic-done'));
+  copyIcon.addEventListener('click', () => void copied(copyIcon));
+  const copyBtn = h('button', { type: 'button', class: 'btn primary' }, icon('copy', 'i ic-copy'), icon('check', 'i ic-done'), h('span', { text: t('al.copy') }));
+  copyBtn.addEventListener('click', () => void copied(copyBtn));
+  const shortBtn = h('button', { type: 'button', class: 'btn' }, icon('link'), h('span', { text: t('al.short') }));
   shortBtn.hidden = !si.shortLinks || isShort;
   shortBtn.addEventListener('click', async () => {
     shortBtn.disabled = true;
     try {
       short = { long, link: await shortLink(state.server, long, token) };
-      const copied = await copyText(short.link);
-      pending = copied ? { text: t('al.shortMade'), state: 'ok' } : null;
+      const ok = await copyText(short.link);
+      pending = ok ? { text: t('al.shortMade'), state: 'ok' } : null;
       draw();
     } catch (e) {
       shortBtn.disabled = false;
       setStatus(errorText(e), 'bad');
     }
   });
-  const testBtn = h('button', { type: 'button', class: 'btn small' }, icon('check'), t('al.test'));
+  const testBtn = h('button', { type: 'button', class: 'btn' }, icon('check'), h('span', { text: t('al.test') }));
   testBtn.addEventListener('click', async () => {
     testBtn.disabled = true;
     setStatus(t('al.testing'), '');
@@ -318,7 +604,7 @@ function draw() {
       const r = await testLink(link);
       const parts = [r.nodes === null ? t('al.testOkPlain') : t('al.testOk', { n: r.nodes })];
       if (r.dropped) parts.push(t('al.testDropped', { d: r.dropped, client: info.name }));
-      setStatus(parts.join(' '), 'ok');
+      setStatus(parts.join(getLang() === 'zh' ? '' : ' '), 'ok');
     } catch (e) {
       setStatus(errorText(e), 'bad');
     } finally {
@@ -326,10 +612,8 @@ function draw() {
     }
   });
   const il = importLink(state.target, link, name);
-  const importBtn = il ? h('a', { class: 'btn small', href: il.href, rel: 'noopener' }, icon('arrow'), t('al.import', { client: il.client }), il.unofficial ? h('span', { class: 'tag', text: t('al.unofficial') }) : null) : null;
+  const importBtn = il ? h('a', { class: 'btn', href: il.href, rel: 'noopener' }, icon('arrow'), h('span', { text: t('al.import', { client: il.client }) }), il.unofficial ? h('span', { class: 'tag', text: t('al.unofficial') }) : null) : null;
 
-  const shown = isShort ? link : redactToken(link);
-  const fig = qrFigure(link, info.name);
   if (pending) {
     setStatus(pending.text, pending.state);
     pending = null;
@@ -341,13 +625,13 @@ function draw() {
       h(
         'div',
         { class: 'al-main' },
-        h('span', { class: 'eyebrow', text: t(isShort ? 'al.shortFor' : 'al.linkFor', { client: info.name }) }),
-        h('code', { class: 'al-link', text: shown }),
-        h('div', { class: 'row' }, copyBtn, shortBtn, testBtn, importBtn),
+        h('span', { class: 'al-eyebrow', text: t(isShort ? 'al.shortFor' : 'al.linkFor', { client: info.name }) }),
+        h('div', { class: 'al-linkbox' }, h('code', { class: 'al-link', text: isShort ? link : redactToken(link) }), copyIcon),
+        h('div', { class: 'al-actions' }, copyBtn, shortBtn, testBtn, importBtn),
         status,
         il ? null : h('p', { class: 'al-note', text: t('al.noScheme', { client: info.name }) }),
       ),
-      fig,
+      qrCard(link, info.name),
     ),
   );
 }
@@ -369,6 +653,7 @@ export function openAutolink(p: AutolinkProps) {
   }
   draw();
   if (!el.dlg.open) el.dlg.showModal();
+  grow();
   const first = !state.server.trim() ? el.customInput : !el.tokenBox.hidden && !state.token ? el.token : !state.source.trim() ? el.source : (el.out.querySelector('.btn.primary') as HTMLElement | null);
   first?.focus();
 }

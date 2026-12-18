@@ -259,7 +259,7 @@ if (AXE) {
     if (server) {
       await p.fill('#al-custom', 'https://sub.example.com');
       await p.fill('#al-source', 'https://provider.example.com/api/v1/client/subscribe?token=demo');
-      await p.waitForSelector(server === 'auth' ? '.al-token:not([hidden])' : '.al-result .qr');
+      await p.waitForSelector(server === 'auth' ? '.al-token:not([hidden])' : '.al-result .al-qr');
     }
     await p.waitForTimeout(300);
     await p.addScriptTag({ content: src });

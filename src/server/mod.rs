@@ -958,7 +958,30 @@ fn static_file(st: &State, path: &str) -> Resp {
     } else {
         "no-cache"
     };
+    let data = if rel == "index.html" {
+        mark_served(data)
+    } else {
+        data
+    };
     Resp::new(200, ctype, data).header("Cache-Control", cache)
+}
+
+/// Marks the page as served by `submorph serve` (`<html data-srv>`), so its
+/// first paint already shows the server-mode wording instead of swapping it in
+/// after the health check.
+fn mark_served(data: Vec<u8>) -> Vec<u8> {
+    const TAG: &[u8] = b"<html";
+    match data.windows(TAG.len()).position(|w| w == TAG) {
+        Some(i) => {
+            let at = i + TAG.len();
+            let mut out = Vec::with_capacity(data.len() + 9);
+            out.extend_from_slice(&data[..at]);
+            out.extend_from_slice(b" data-srv");
+            out.extend_from_slice(&data[at..]);
+            out
+        }
+        None => data,
+    }
 }
 
 /// Client IP: the socket peer, or the proxy's header with --trust-proxy.
