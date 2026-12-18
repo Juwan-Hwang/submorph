@@ -41,6 +41,8 @@ export interface State {
   resultTarget: TargetId | null;
   /** Nodes removed on purpose by node processing (not counted as dropped). */
   removed: Removed[];
+  /** Nodes node processing could not carry (lost for every client). */
+  lost: number;
   error: EngineError | null;
   matrix: MatrixResult | null;
   busy: boolean;
@@ -76,6 +78,7 @@ export const state: State = {
   result: null,
   resultTarget: null,
   removed: [],
+  lost: 0,
   error: null,
   matrix: null,
   busy: false,

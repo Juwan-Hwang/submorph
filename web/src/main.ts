@@ -136,6 +136,7 @@ async function runConvert() {
     state.result = { ...r, diagnostics: [...prepared.notes, ...r.diagnostics], nodes: [...r.nodes, ...prepared.lost] };
     state.resultTarget = target;
     state.removed = prepared.removed;
+    state.lost = prepared.lost.length;
     state.error = null;
   } catch (e) {
     if (seq !== convertSeq) return;
@@ -227,7 +228,7 @@ function renderInputMeta() {
 function renderRail() {
   const list = $('targets');
   const m = state.matrix;
-  const total = m?.rows.length ?? 0;
+  const total = (m?.rows.length ?? 0) + (m ? state.lost : 0);
   // The labels are in index.html so the rail has its size before any script runs.
   if (!list.dataset.wired) {
     list.dataset.wired = '1';
@@ -295,6 +296,7 @@ function renderSummary(fresh = false) {
   const r = state.result;
   const box = $('summary');
   box.classList.toggle('idle', !r);
+  box.classList.toggle('failed', !!state.error);
   if (!r) {
     // The band keeps its place before there is a result, so nothing shifts when one arrives.
     $('tally-kept').textContent = '0';
@@ -340,7 +342,7 @@ function renderCounts() {
   const cd = $('count-diag');
   cd.textContent = r && r.diagnostics.length ? String(r.diagnostics.length) : '';
   cd.classList.toggle('err', !!r && r.diagnostics.some((d) => d.level === 'error'));
-  $('count-nodes').textContent = r ? String(r.nodes.length) : '';
+  $('count-nodes').textContent = r ? String(r.nodes.length) : '0';
   const n = activeOps(state.ops).length + (state.extra.filter((s) => s.trim()).length ? 1 : 0);
   const oc = $('ops-count');
   oc.textContent = n ? String(n) : '';

@@ -524,14 +524,14 @@ textarea::placeholder {
 .tabs .count {
   min-width: 28px;
 }
-.tabs .count:empty {
-  display: inline-block;
-  visibility: hidden;
-}
 .summary.idle .big,
 .summary.idle .of,
 .summary.idle .route {
   color: var(--muted);
+}
+/* A failed conversion has nothing to tally; the error card says what happened. */
+.summary.failed {
+  display: none;
 }
 .summary.idle .big {
   opacity: 0.45;
@@ -1237,6 +1237,8 @@ textarea::placeholder {
 }
 .tally {
   grid-area: tally;
+  /* Room for "99/99" so the route beside it does not move when the first result lands. */
+  min-width: 140px;
   display: flex;
   align-items: baseline;
   gap: 2px;
@@ -2305,6 +2307,22 @@ body.dragging .dropzone {
 
 /* ---------- tablet ---------- */
 @media (max-width: 1199px) {
+  .summary {
+    grid-template-columns: 1fr auto;
+    grid-template-areas:
+      "tally actions"
+      "route route"
+      "bar bar"
+      "legend legend";
+  }
+  .route {
+    margin-top: 0;
+  }
+  .foot {
+    height: auto;
+    min-height: 34px;
+    padding-top: 4px;
+  }
   .app {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
     grid-template-areas:
