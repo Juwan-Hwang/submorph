@@ -94,6 +94,7 @@
 - **无障碍**：原生单选组与 ARIA 标签页、可见焦点、对比度 AA；axe-core 在下列 21 个场景 0 违规（含自动更新链接弹窗的 4 个状态）。
 - **页脚**：GitHub、使用说明（README）、自建服务器指南（`deploy/README.md`）、隐私（`public/privacy.html`，中英）、反馈问题（Issues）、MIT 许可证、版本号；快捷键只在 1600 px 以上的宽屏显示。页头另有 GitHub 链接（手机上只在页脚）。
 - **公开站点的基本件**：`<meta name=description>`、Open Graph / Twitter 卡片（`public/og.png`，1200×630，19 KB）、图标与 PWA manifest、`public/404.html`（GitHub Pages 自动使用；`submorph serve` 在 web root 里有 `404.html` 时，对不存在的文件返回它，状态码仍是 404）、隐私说明页。
+  图标（`public/icons/`）、`public/og.png` 和 `docs/images/logo*.svg` 分别由 `web/scripts/icons.mjs`、`og.mjs`、`logo.py` 生成，改标志时重跑它们。
 
 **设计取舍**
 

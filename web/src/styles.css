@@ -204,17 +204,15 @@ code,
   flex: none;
 }
 .mark {
-  width: 26px;
-  height: 26px;
+  width: 20px;
+  height: 20px;
+  flex: none;
 }
-.mark rect {
+.mark-sq {
   fill: var(--ink);
 }
-.mark circle {
+.mark-rd {
   fill: var(--accent);
-}
-.mark path {
-  stroke: var(--accent);
 }
 .wordmark {
   margin: 0;

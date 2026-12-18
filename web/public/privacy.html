@@ -20,11 +20,13 @@
       code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; }
       section + section { margin-top: 48px; padding-top: 32px; border-top: 1px solid var(--line); }
       nav { display: flex; gap: 16px; margin-bottom: 28px; font-size: 14px; }
+      nav .home { display: inline-flex; align-items: center; gap: 6px; }
+      .mark { flex: none; transform: translateY(-1px); }
     </style>
   </head>
   <body>
     <main>
-      <nav><a href="./">← submorph</a><a href="#en" lang="en">English</a></nav>
+      <nav><a class="home" href="./">← <svg class="mark" width="14" height="14" viewBox="6 6 20 20" aria-hidden="true"><path fill="var(--ink)" d="M6 6h10.25v20H6z"/><path fill="var(--accent)" d="M16 6a10 10 0 0 1 0 20z"/></svg>submorph</a><a href="#en" lang="en">English</a></nav>
       <section lang="zh-CN">
         <h1>隐私</h1>
         <p class="muted">适用于 submorph 网页版，以及运行 <code>submorph serve</code> 的站点。</p>
