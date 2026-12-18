@@ -241,13 +241,38 @@ if (AXE) {
     axe.push({ scene: name, violations: r.length, details: r });
     await ctx.close();
   }
+  // auto-update link sheet: no server yet, then a (mocked) server with a link and QR code
+  for (const [name, opts, server] of [
+    ['autolink no server', {}, false],
+    ['autolink link', {}, true],
+    ['autolink link zh dark mobile', { viewport: { width: 390, height: 844 }, scheme: 'dark', lang: 'zh' }, true],
+    ['autolink token', { lang: 'zh' }, 'auth'],
+  ]) {
+    const { ctx, p } = await newPage(opts);
+    await p.route('https://sub.example.com/**', (r) =>
+      r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ ok: true, name: 'submorph', version: '0.1.0', auth: server === 'auth', shortLinks: true, maxUrls: 8, web: true }) }),
+    );
+    await p.goto(base + '?demo');
+    await p.waitForSelector('.summary:not(.idle)');
+    await p.click('#autolink-btn');
+    await p.waitForSelector('#autolink[open] .al-out');
+    if (server) {
+      await p.fill('#al-custom', 'https://sub.example.com');
+      await p.fill('#al-source', 'https://provider.example.com/api/v1/client/subscribe?token=demo');
+      await p.waitForSelector(server === 'auth' ? '.al-token:not([hidden])' : '.al-result .qr');
+    }
+    await p.waitForTimeout(300);
+    await p.addScriptTag({ content: src });
+    const r = await p.evaluate(async () => (await window.axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'] } })).violations.map((v) => ({ id: v.id, nodes: v.nodes.slice(0, 3).map((n) => n.target.join(' ') + ' :: ' + n.failureSummary.split('\n').slice(0, 2).join(' ')) })));
+    axe.push({ scene: name, violations: r.length, details: r });
+    await ctx.close();
+  }
   // palette open, desktop and phone
   for (const [name, opts] of [['palette', {}], ['palette mobile dark', { viewport: { width: 390, height: 844 }, scheme: 'dark' }]]) {
     const { ctx, p } = await newPage(opts);
     await p.goto(base + '?demo');
     await p.waitForSelector('.summary:not(.idle)');
-    if (opts.viewport) await p.click('#palette-btn');
-    else await p.keyboard.press('Control+k');
+    await p.keyboard.press('Control+k');
     await p.waitForSelector('.palette[open] [role=option]');
     await p.addScriptTag({ content: src });
     const r = await p.evaluate(async () => (await window.axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'] } })).violations.map((v) => ({ id: v.id, nodes: v.nodes.slice(0, 3).map((n) => n.target.join(' ')) })));

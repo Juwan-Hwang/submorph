@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>submorph — subscription converter</title>
-    <meta name="description" content="Convert proxy subscriptions between mihomo, sing-box, Surge, Quantumult X, Loon, Shadowrocket, Stash, Egern and more, locally in your browser, with a report of everything that changed." />
+    <meta name="description" content="Convert proxy subscriptions for mihomo, sing-box, Surge, Quantumult X, Loon, Shadowrocket, Stash, Egern and more. Runs in your browser. Free and open source." />
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#f3f1ec" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#0e0f11" media="(prefers-color-scheme: dark)" />
@@ -12,6 +12,15 @@
     <link rel="icon" href="/icons/icon-32.png" sizes="32x32" type="image/png" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="submorph" />
+    <meta property="og:title" content="submorph — subscription converter" />
+    <meta property="og:description" content="Convert proxy subscriptions for mihomo, sing-box, Surge, Quantumult X, Loon, Shadowrocket, Stash, Egern and more. Runs in your browser. Free and open source (MIT)." />
+    <meta property="og:image" content="og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="submorph: paste a subscription, pick a client, copy the config" />
+    <meta name="twitter:card" content="summary_large_image" />
     <script>
       // Theme and language before first paint: no flash, no layout shift.
       try {
@@ -21,6 +30,7 @@
         document.documentElement.lang = lg === 'zh' ? 'zh-CN' : 'en';
         if (/Mac|iP(hone|ad|od)/.test(navigator.platform || navigator.userAgent)) document.documentElement.dataset.mac = '';
         if (/[?&]demo/.test(location.search)) document.documentElement.classList.add('boot-filled');
+        if (localStorage.getItem('submorph.adv') === '1') document.documentElement.dataset.adv = '';
       } catch (e) {}
     </script>
   </head>
@@ -48,10 +58,11 @@
       <symbol id="i-swap" viewBox="0 0 24 24"><path d="M7 4 3.5 7.5 7 11M3.5 7.5H16M17 13l3.5 3.5L17 20m3.5-3.5H8" /></symbol>
       <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2" /><path d="M6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M7.5 14h9" /></symbol>
       <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></symbol>
+      <symbol id="i-github" viewBox="0 0 16 16"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" fill="currentColor" stroke="none" /></symbol>
       <symbol id="i-share" viewBox="0 0 24 24"><circle cx="6" cy="12" r="2.5" /><circle cx="18" cy="6" r="2.5" /><circle cx="18" cy="18" r="2.5" /><path d="m8.2 10.8 7.6-3.6M8.2 13.2l7.6 3.6" /></symbol>
     </svg>
 
-    <a class="skip" href="#input" data-i18n="app.skip">Skip to the converter</a>
+    <a class="skip" href="#input" data-i18n="app.skip">Skip to content</a>
 
     <header class="top">
       <a class="brand" href="./" aria-label="submorph">
@@ -63,16 +74,16 @@
         </svg>
         <h1 class="wordmark">sub<em>morph</em></h1>
       </a>
-      <p class="tagline" data-i18n="app.tagline">Subscription converter that tells you what it changed</p>
+      <p class="tagline" data-i18n="app.tagline">Proxy subscription converter</p>
       <div class="privacy" role="note">
       <svg class="i" aria-hidden="true"><use href="#i-lock" /></svg>
-      <span id="privacy-local" data-i18n="privacy.local" data-i18n-title="privacy.localFull" title="Every conversion runs in your browser. Nothing you paste or open is uploaded anywhere.">Converts in your browser, nothing uploaded</span>
+      <span id="privacy-local" data-i18n="privacy.local" data-i18n-title="privacy.localFull" title="Conversion happens in your browser. Nothing you paste or open is uploaded.">Converts on your device, nothing uploaded</span>
       <span id="mock-note" class="note-warn" data-i18n="privacy.mock" hidden></span>
       <span id="server-note" data-i18n="server.note" data-i18n-title="server.noteFull" hidden></span>
       </div>
       <div class="top-actions">
-        <span id="engine-badge" class="badge" hidden></span>
-        <span id="server-badge" class="badge" data-kind="server" hidden></span>
+        <button type="button" class="btn autolink-btn" id="autolink-btn" aria-haspopup="dialog"><svg class="i" aria-hidden="true"><use href="#i-link" /></svg><span class="al-label" data-i18n="autolink.open">Auto-update link</span></button>
+        <a class="btn ghost gh-link" href="https://github.com/Juwan-Hwang/submorph" target="_blank" rel="noopener" data-i18n-title="foot.githubTitle" title="Source code on GitHub"><svg class="i" aria-hidden="true"><use href="#i-github" /></svg><span>GitHub</span></a>
         <button type="button" class="cmdk" id="palette-btn" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K">
           <svg class="i" aria-hidden="true"><use href="#i-search" /></svg>
           <span class="cmdk-label" data-i18n="palette.open">Commands</span>
@@ -116,7 +127,7 @@
           </div>
           <div class="link-card" id="link-card" hidden></div>
           <div class="sources" id="sources"></div>
-          <button class="btn ghost add-source" type="button" id="add-source"><svg class="i" aria-hidden="true"><use href="#i-plus" /></svg><span data-i18n="sources.add">Merge another source</span></button>
+          <button class="btn ghost add-source" type="button" id="add-source"><svg class="i" aria-hidden="true"><use href="#i-plus" /></svg><span data-i18n="sources.add">Add source</span></button>
           <form class="url-row" id="url-form">
             <label for="url" data-i18n="input.url">Subscription URL</label>
             <div class="field-inline">
@@ -150,7 +161,7 @@
           <label class="target" for="target-v2ray" data-id="v2ray"><input type="radio" name="target" value="v2ray" id="target-v2ray" /><span class="t-name">V2Ray</span><span class="t-count"></span><span class="t-meter" aria-hidden="true"><i></i></span></label>
           <label class="target" for="target-uri" data-id="uri"><input type="radio" name="target" value="uri" id="target-uri" /><span class="t-name">URI</span><span class="t-count"></span><span class="t-meter" aria-hidden="true"><i></i></span></label>
         </div>
-        <p class="rail-note" id="rail-note" data-i18n="rail.note">Bars show how many of your nodes each client keeps.</p>
+        <p class="rail-note" id="rail-note" data-i18n="rail.note">Bars show how many nodes each client can use</p>
       </fieldset>
 
       <!-- 03 RESULT -->
@@ -158,6 +169,7 @@
         <div class="col-head">
           <h2 class="eyebrow" id="result-title"><span class="num">03</span> <span data-i18n="output.title">Result</span></h2>
           <span class="timing" id="timing" aria-live="polite"></span>
+          <button type="button" class="adv-toggle" id="adv-toggle" aria-pressed="false" aria-controls="tab-compare tab-matrix" data-i18n-title="adv.label" title="Show the Changes and Compatibility tabs"><svg class="i" aria-hidden="true"><use href="#i-sliders" /></svg><span data-i18n="adv.toggle">Advanced</span></button>
         </div>
         <div class="progress" id="progress" aria-hidden="true"><i></i></div>
 
@@ -169,10 +181,10 @@
           </div>
           <div class="tally">
             <span class="big" id="tally-kept">0</span><span class="of">/<span id="tally-total">0</span></span>
-            <span class="tally-label" id="tally-label" data-i18n="summary.kept">nodes kept</span>
+            <span class="tally-label" id="tally-label" data-i18n="summary.kept">nodes usable</span>
           </div>
           <div class="segbar" id="segbar" role="img"><i class="k"></i><i class="a"></i><i class="d"></i></div>
-          <div class="legend" id="legend"><button type="button" data-n="0" disabled><i class="sw k" aria-hidden="true"></i><b>0</b><span data-i18n="summary.clean">As-is</span></button><button type="button" data-n="0" disabled><i class="sw a" aria-hidden="true"></i><b>0</b><span data-i18n="summary.approx">Approximated</span></button><button type="button" data-n="0" disabled><i class="sw d" aria-hidden="true"></i><b>0</b><span data-i18n="summary.dropped">Dropped</span></button></div>
+          <p class="notice" id="notice" role="status"></p>
           <div class="actions">
             <button class="btn" type="button" id="copy"><svg class="i ic-copy" aria-hidden="true"><use href="#i-copy" /></svg><svg class="i ic-done" aria-hidden="true"><use href="#i-check" /></svg><span data-i18n="output.copy">Copy</span></button>
             <button class="btn primary" type="button" id="download"><svg class="i ic-copy" aria-hidden="true"><use href="#i-download" /></svg><svg class="i ic-done" aria-hidden="true"><use href="#i-check" /></svg><span id="download-label"></span></button>
@@ -182,16 +194,16 @@
         <div class="tabs" role="tablist" id="tabs" aria-labelledby="result-title">
           <button role="tab" type="button" id="tab-output" aria-controls="panel-output" aria-selected="true" data-tab="output"><span data-i18n="tab.output">Config</span></button>
           <button role="tab" type="button" id="tab-nodes" aria-controls="panel-nodes" aria-selected="false" tabindex="-1" data-tab="nodes"><span data-i18n="tab.nodes">Nodes</span> <span class="count" id="count-nodes">0</span></button>
-          <button role="tab" type="button" id="tab-diagnostics" aria-controls="panel-diagnostics" aria-selected="false" tabindex="-1" data-tab="diagnostics"><span data-i18n="tab.diagnostics">Report</span> <span class="count" id="count-diag"></span></button>
+          <button role="tab" type="button" id="tab-diagnostics" aria-controls="panel-diagnostics" aria-selected="false" tabindex="-1" data-tab="diagnostics"><span data-i18n="tab.diagnostics">Details</span> <span class="count" id="count-diag"></span></button>
           <button role="tab" type="button" id="tab-compare" aria-controls="panel-compare" aria-selected="false" tabindex="-1" data-tab="compare"><span data-i18n="tab.compare">Changes</span> <span class="count" id="count-diff"></span></button>
-          <button role="tab" type="button" id="tab-matrix" aria-controls="panel-matrix" aria-selected="false" tabindex="-1" data-tab="matrix"><span data-i18n="tab.matrix">Matrix</span></button>
+          <button role="tab" type="button" id="tab-matrix" aria-controls="panel-matrix" aria-selected="false" tabindex="-1" data-tab="matrix"><span data-i18n="tab.matrix">Compatibility</span></button>
           <button role="tab" type="button" id="tab-share" aria-controls="panel-share" aria-selected="false" tabindex="-1" data-tab="share"><span data-i18n="tab.share">Share</span></button>
           <span class="tab-ink" id="tab-ink" aria-hidden="true"></span>
         </div>
 
         <div class="panels">
           <div class="panel" role="tabpanel" id="panel-output" aria-labelledby="tab-output">
-            <div class="empty-state" id="output-empty"><h3><span>Paste.</span><span>Pick a client.</span><span><em>Done.</em></span></h3><p>Drop in a Clash / mihomo, sing-box, Surge, Loon or Quantumult X config, share links or a base64 subscription. Conversion runs on this device, and the report says exactly what each client keeps, approximates or drops.</p><div class="empty-actions"><button type="button" class="btn primary"><svg class="i" aria-hidden="true"><use href="#i-paste" /></svg><span>Paste from clipboard</span></button><button type="button" class="btn"><svg class="i" aria-hidden="true"><use href="#i-file" /></svg><span>Open a file</span></button><button type="button" class="btn"><svg class="i" aria-hidden="true"><use href="#i-spark" /></svg><span>Try the demo</span></button><span class="hint">or drop a file anywhere on the page</span></div><div class="formats"><span>Reads</span><span>Clash / mihomo</span><span>sing-box</span><span>Surge</span><span>Quantumult X</span><span>Loon</span><span>ss:// vmess:// …</span><span>base64</span></div></div>
+            <div class="empty-state" id="output-empty"><h3><span>Paste.</span><span>Pick a client.</span><span><em>Copy.</em></span></h3><p>Works with Clash, sing-box, Surge, Loon and Quantumult&nbsp;X configs and share links.</p><div class="empty-actions"><button type="button" class="btn primary"><svg class="i" aria-hidden="true"><use href="#i-paste" /></svg><span>Paste</span></button><button type="button" class="btn"><svg class="i" aria-hidden="true"><use href="#i-file" /></svg><span>Open file</span></button><button type="button" class="btn"><svg class="i" aria-hidden="true"><use href="#i-spark" /></svg><span>Try demo</span></button><span class="hint">or drop a file here</span></div></div>
             <div class="error-card" id="error" role="alert" hidden></div>
             <div class="code-wrap" id="code-wrap" hidden>
               <pre class="code" id="code" tabindex="0"><code id="code-inner"></code></pre>
@@ -240,31 +252,7 @@
           </div>
 
           <div class="panel share" role="tabpanel" id="panel-share" aria-labelledby="tab-share" hidden>
-            <div class="share-intro">
-              <h3 class="share-title" data-i18n="share.title">Server mode</h3>
-              <p class="muted" data-i18n="share.intro"></p>
-              <p class="server-status" id="server-status" role="status" aria-live="polite"></p>
-            </div>
-            <div class="share-grid">
-              <div class="share-form">
-                <label for="server" data-i18n="share.server">Your submorph server</label>
-                <input type="url" id="server" inputmode="url" autocomplete="url" spellcheck="false" />
-                <label for="server-token" id="server-token-label" data-i18n="share.token" hidden>Server token</label>
-                <input type="password" id="server-token" autocomplete="off" spellcheck="false" aria-describedby="server-token-hint" hidden />
-                <small class="muted" id="server-token-hint" data-i18n="share.tokenHint" hidden></small>
-                <label for="source" data-i18n="share.source">Subscription URL to convert</label>
-                <textarea id="source" rows="2" inputmode="url" autocomplete="off" spellcheck="false" aria-describedby="source-hint"></textarea>
-                <small class="muted" id="source-hint" data-i18n="share.sourceHint"></small>
-                <label for="profile-name" data-i18n="share.name">Profile name</label>
-                <input type="text" id="profile-name" autocomplete="off" />
-                <div class="share-out" id="share-out"></div>
-              </div>
-              <figure class="qr" id="qr-fig" hidden>
-                <div class="qr-img" id="qr"></div>
-                <figcaption id="qr-cap"></figcaption>
-              </figure>
-            </div>
-            <div id="imports"></div>
+            <div class="share-intro" id="share-auto"></div>
             <div class="setup-link" id="setup-link"></div>
           </div>
         </div>
@@ -277,14 +265,33 @@
       <button class="btn primary" type="button" id="dock-download"><svg class="i" aria-hidden="true"><use href="#i-download" /></svg><span data-i18n="output.save">Save</span></button>
     </div>
 
-    <footer class="foot">
+    <footer class="foot" aria-labelledby="foot-label">
+      <h2 class="sr-only" id="foot-label" data-i18n="foot.label">About submorph</h2>
       <div class="keys" id="keys"></div>
-      <div class="links"><span id="engine-version" class="muted"></span></div>
+      <nav class="links">
+        <a href="https://github.com/Juwan-Hwang/submorph" target="_blank" rel="noopener"><svg class="i" aria-hidden="true"><use href="#i-github" /></svg><span data-i18n="foot.github">GitHub</span></a>
+        <a href="https://github.com/Juwan-Hwang/submorph#readme" target="_blank" rel="noopener" data-i18n="foot.docs">Docs</a>
+        <a href="https://github.com/Juwan-Hwang/submorph/blob/main/deploy/README.md" target="_blank" rel="noopener" data-i18n="foot.selfhost">Self-hosting</a>
+        <a href="privacy.html" data-i18n="foot.privacy">Privacy</a>
+        <a href="https://github.com/Juwan-Hwang/submorph/issues" target="_blank" rel="noopener" data-i18n="foot.issues">Report a problem</a>
+        <a href="https://github.com/Juwan-Hwang/submorph/blob/main/LICENSE" target="_blank" rel="noopener" data-i18n="foot.license">MIT License</a>
+        <span id="engine-version" class="ver"></span>
+      </nav>
     </footer>
 
-    <div class="dropzone" id="dropzone" aria-hidden="true"><div><svg class="i" aria-hidden="true"><use href="#i-file" /></svg><span data-i18n="input.drop">Drop to load</span></div></div>
+    <div class="dropzone" id="dropzone" aria-hidden="true"><div><svg class="i" aria-hidden="true"><use href="#i-file" /></svg><span data-i18n="input.drop">Drop to open</span></div></div>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <dialog class="palette" id="palette" aria-labelledby="palette-label"></dialog>
+    <dialog class="sheet" id="autolink" aria-labelledby="autolink-title"></dialog>
+    <script>
+      // Chinese labels for the first screen before it paints, so nothing moves when the strings load
+      // (tests/i18n.test.ts keeps them equal to src/i18n/zh.ts).
+      if (document.documentElement.lang === 'zh-CN') {
+        var Z = {"app.tagline":"代理订阅转换","privacy.local":"本地转换，不上传","server.note":"本地转换，订阅可经本站获取","autolink.open":"自动更新链接","palette.open":"命令","input.title":"来源","input.tabInput":"输入","input.tabProcess":"处理","input.paste":"粘贴","input.file":"打开文件","input.demo":"示例","input.clear":"清空","sources.add":"添加来源","input.url":"订阅链接","input.fetch":"获取","rail.title":"客户端","rail.note":"条形长度表示各客户端可用的节点数","output.title":"结果","adv.toggle":"高级","summary.kept":"个节点可用","tab.output":"配置","tab.nodes":"节点","tab.diagnostics":"详情","tab.compare":"改动","tab.matrix":"兼容性","tab.share":"分享","output.copy":"复制","output.save":"保存","foot.github":"GitHub","foot.docs":"使用说明","foot.selfhost":"自建服务器","foot.privacy":"隐私","foot.issues":"反馈问题","foot.license":"MIT 许可证"};
+        document.querySelectorAll('[data-i18n]').forEach(function (e) { if (Z[e.dataset.i18n]) e.textContent = Z[e.dataset.i18n]; });
+        document.getElementById('lang').textContent = 'EN';
+      }
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

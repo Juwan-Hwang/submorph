@@ -85,12 +85,15 @@
 
 - **本地转换**：Rust 引擎编译为 WebAssembly，在 Web Worker 中运行；页面顶部明确提示「全部在本地运行」。
 - **布局**：三栏信号链——01 来源、02 客户端、03 结果。客户端栏每项显示「保留/总数」和保留比例条，选之前就知道哪个客户端会丢节点；平板为两栏（客户端横排在上），手机为单栏、客户端栏吸顶，底部固定复制/保存。
-- **输入**：粘贴、拖放、打开文件、订阅链接（浏览器直取；跨域失败时经自建服务器 `/api/fetch` 取回原文）、合并多个来源；粘贴 subconverter / submorph 转换链接时识别并一键回填其设置。
-- **结果**：摘要带（保留数、来源 → 目标、保留/近似/丢弃分段条，点图例跳到对应节点）；六个标签页——配置（高亮、行号、虚拟滚动）、节点（搜索、筛选、原因）、报告（按丢弃/改动/修复分组，可搜索）、变化（与上一次结果的行级 diff，合并/并排，可固定基准）、兼容矩阵、分享（服务器模式、短链接、二维码、8 个客户端一键导入、`#setup=` 设置链接）。
+- **输入**：粘贴、拖放、打开文件、订阅链接（浏览器直取；机场不允许网页读取时，经本站或访客自建的服务器 `/api/fetch` 取回原文，再在浏览器里转换）、合并多个来源；粘贴 subconverter / submorph 转换链接时识别并一键回填其设置。
+- **结果**：摘要带（可用数、来源 → 目标、保留/改写/丢弃分段条），下面只有一行提示：节点都在时是「11 个节点全部可用」，有丢弃时说后果（「2 个节点 Surge 不支持，已跳过 · 查看」，点「查看」打开节点表并筛出这些节点）。标签页：配置（高亮、行号、虚拟滚动）、节点（搜索、筛选、原因）、详情（按丢弃/改写/修复分组，可搜索）、分享（自动更新链接入口、`#setup=` 设置链接）；「改动」（与上一次结果的行级 diff）和「兼容性」（12 个客户端的矩阵）收在结果栏右上角的「高级」开关后面，默认隐藏，开关状态记在本机，`Alt+4/5`、命令面板或 `?tab=` 打开它们时自动打开开关。
+- **自动更新链接**（页头按钮、获取订阅后的提示、分享标签、命令面板都能打开）：见下文「自动更新链接」。
 - **节点处理**（「处理」标签）：包含/排除正则、排除协议、去信息条目、去重、重命名规则、前缀、旗帜 emoji、协议前缀、排序、UDP/TFO/证书三态、自动测速组与按地区分组、规则预设（精简/均衡/全面/**自定义类别**）、自定义规则行、只输出节点、文件名；处理经 sing-box 结构化形态完成，sing-box 装不下的节点会在报告中列出。
 - **命令面板**：`Ctrl/⌘+K`，模糊搜索客户端与命令，显示各客户端保留数；其他快捷键见页脚。
 - **中英双语、浅/深/跟随系统主题、PWA 离线**；Service Worker 只缓存本站产物，从不处理跨域请求。
-- **无障碍**：原生单选组与 ARIA 标签页、可见焦点、对比度 AA；axe-core 在下列 17 个场景 0 违规。
+- **无障碍**：原生单选组与 ARIA 标签页、可见焦点、对比度 AA；axe-core 在下列 21 个场景 0 违规（含自动更新链接弹窗的 4 个状态）。
+- **页脚**：GitHub、使用说明（README）、自建服务器指南（`deploy/README.md`）、隐私（`public/privacy.html`，中英）、反馈问题（Issues）、MIT 许可证、版本号；快捷键只在 1600 px 以上的宽屏显示。页头另有 GitHub 链接（手机上只在页脚）。
+- **公开站点的基本件**：`<meta name=description>`、Open Graph / Twitter 卡片（`public/og.png`，1200×630，19 KB）、图标与 PWA manifest、`public/404.html`（GitHub Pages 自动使用；`submorph serve` 在 web root 里有 `404.html` 时，对不存在的文件返回它，状态码仍是 404）、隐私说明页。
 
 **设计取舍**
 
@@ -208,3 +211,194 @@ wasm 一节为 2026-12-17 测量：`scripts/build-wasm.sh`（`profile.wasm`：op
 - `PLAYWRIGHT=<playwright 的 index.mjs> AXE=<axe.min.js> node scripts/perf.mjs`：首屏体积（以空页面实际请求为准）、FCP/LCP/CLS、交互延迟、5000 节点（含真实按键打字延迟）、17 个场景的 axe 检查，输出 JSON。
 - `PLAYWRIGHT=<playwright 的 index.mjs> node scripts/shots.mjs <输出目录> [场景正则]`：桌面/移动端、浅色/深色等截图，并打印首次加载实际请求的文件体积与耗时；设置 `SUBMORPH_BIN=<带 server 特性的 submorph>` 时额外启动 `submorph serve` 截取服务器模式。截图使用 Noto Color Emoji 渲染旗帜表情；CSS 字体栈末尾已加 `"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"`（放在通用族之后：放在前面会让数字和空格也落到表情字体上，实测会错位）。
 - `PLAYWRIGHT=... node scripts/bench-wasm.mjs <文件>...`：浏览器内转换耗时。5000 节点假数据由 `bench/make_samples.py` 生成（`large.yaml`、`large.b64`，不入库）。
+
+## 自动更新链接（服务器模式）
+
+页面由 `submorph serve` 提供时（同源 `GET /api/health` 返回 JSON），访客可以生成一个客户端定期拉取的 `/sub` 链接。入口：页头「自动更新链接」按钮（手机上是链接图标）、获取订阅成功后的提示、「分享」标签、命令面板。弹窗按需加载（`src/ui/autolink.ts` + `autolink.css`，约 6.4 KB + 1.2 KB gzip），不计入首屏。
+
+- **服务器**：默认用本站服务器；「更换服务器」可填访客自建的 submorph 服务器地址（实时检查 `/api/health`，显示「已连接」或「无法连接」），旁边是部署指南链接（GitHub 上的 `deploy/README.md`）。生成的链接、短链接、测试、获取订阅都走当前选中的服务器。静态部署（GitHub Pages）没有本站服务器，弹窗直接显示自建服务器地址栏。
+- **访问令牌**：只在 `/api/health` 报 `auth: true` 时出现（公开站点默认不需要）。密码框、显示/隐藏、「在此设备上记住」（记住时存 localStorage，否则 sessionStorage，按服务器地址分开存，键为 `submorph.token:<地址>`）；不写入页面 URL、不打日志。本站的提示是「请向站点管理员索取」，另有一行给管理员的小字（令牌在 `/opt/submorph/env`）；自建服务器的提示是启动参数 `--token` / `SUBMORPH_TOKEN`。
+- **令牌必须在链接里**：客户端拉订阅时不能带自定义请求头，所以需要令牌的服务器，完整 `/sub` 链接只能带 `?token=`。界面上把它显示成 `token=••••••`（复制时是完整链接），并提示「完整链接含有令牌，请勿公开。短链接不含令牌」。短链接创建时服务器会去掉 `token`（`short_create` 只保留 `target/url/strict/add_defaults/ua/filename`），`/s/…` 不需要令牌。
+- **链接内容**：`target`、每个订阅一个 `url`、与默认值不同的 `strict` / `add_defaults`、设置了文件名时的 `filename`。节点处理（筛选、重命名、规则等）只在浏览器里做，服务器不做，弹窗在节点处理开启时明说。
+- **操作**：复制链接、生成短链接（服务器开启时）、测试链接（像客户端一样请求一次，显示节点数和该客户端不支持的项数；读的是新增的 `X-Submorph-Nodes` 和已有的 `X-Submorph-Diagnostics` 响应头，跨域时由 `Access-Control-Expose-Headers` 放行）、导入到客户端（沿用 `schemes.ts`，Surfboard / V2Ray / URI 没有 scheme 时提示复制或扫码）、二维码（太长时不显示，短链接可解决）。
+- **状态与错误**：没有服务器、需要令牌、没填订阅链接、粘贴的是配置内容（提示自动更新需要订阅链接，配置内容只能下载）、链接不是 http(s)、超过服务器的 `maxUrls`，都显示成带锁图标或说明的一行，不报错。401 →「令牌不正确。请检查后重试。」；429 → 读 `Retry-After`，「请求过于频繁。请 30 秒后重试。」（获取订阅时同样处理）；机场返回错误码 →「机场返回了 HTTP 404。请检查订阅链接是否正确。」
+- **服务器日志**：访问日志只记方法、路径（不含查询串）、状态、大小、耗时和 IP，`/s/…` 的令牌部分记成 `/s/…`（`log_path`）；查询串里的订阅链接和令牌不会进日志。Cloudflare 等 CDN 的日志不在本程序控制范围内，所以仍推荐短链接。
+
+## 文案规范与术语表
+
+**规范**（参照 Apple HIG「Writing」、Apple Style Guide 的简体中文约定和 Google Material 的写作指南）
+
+- 从第一次来的访客的角度写；只说完成任务需要的信息，不讲内部实现（引擎、模式、报告结构）。
+- 中文像中文产品自己写的：短句，动词加宾语，单句不超过约 20 字；不用「逐项、无缝、一键（真按钮除外）、轻松、强大、智能、全面、助你、让你、为你、赋能、体验」，不用「不仅……还……」和破折号式解释。
+- 中文全角标点；中文与英文、数字之间加空格（「支持 Clash 和 sing-box」「最多 8 个」）；数字用阿拉伯数字。英文用句首大写（sentence case）。
+- 按钮是动词，中文 2–4 字为主（复制、下载、获取、生成链接、测试链接）；按钮、标签、标题、提示框（toast）末尾不加句号；完整的句子加句号。
+- 出错时先说发生了什么，再说怎么办，不责怪用户，不加「错误：」前缀。
+- 空状态：一行标题 + 一行说明 + 操作按钮，不多说。
+- 「你」少用；重要的词放前面；同一个东西始终用同一个词。
+- 页头的提示条和按钮文字不超过 16 个汉字，1280 px 宽也不截断（`tests/i18n.test.ts` 检查）。
+
+**术语表**
+
+| 中文 | English | 指什么 |
+| --- | --- | --- |
+| 本地转换 | converts on your device / in your browser | 粘贴、打开的内容在浏览器里转换，不上传 |
+| 本站服务器 | this site's server | 提供本页面的 `submorph serve`；公开站点上访客不是站长，不说「你的服务器」 |
+| 自建服务器 | a server you run / own server | 访客自己部署的 submorph 服务器 |
+| 订阅链接 | subscription URL | 访客从机场拿到、粘贴进来的链接 |
+| 自动更新链接 | auto-update link | 本服务的 `/sub` 链接，客户端定期重新拉取 |
+| 短链接 | short link | `/s/…`，不含令牌 |
+| 访问令牌 | access token | 服务器启用 `--token` 时需要的口令，由站点管理员提供 |
+| 保留 / 改写 / 丢弃 | kept / rewritten / dropped | 节点原样可用 / 换成该客户端支持的写法 / 该客户端不支持 |
+| 可用 | usable | 保留 + 改写的节点数 |
+| 详情 | Details | 原「报告」标签 |
+| 机场 | provider | 订阅来源 |
+
+`tests/i18n.test.ts` 还检查：不出现「你的服务器」「服务器令牌」「模拟引擎」等旧说法；中文后面不跟半角逗号、冒号、分号；`index.html` 里首屏前替换用的中文标签与 `zh.ts` 一致。
+
+**主要文案改前改后**（完整对照见下方折叠表）
+
+| 位置 | 之前 | 之后 |
+| --- | --- | --- |
+| 页头提示（静态站） | 本地转换，内容不离开浏览器 | 本地转换，不上传 |
+| 页头提示（服务器） | 粘贴在本地转换，链接由你的服务器获取 | 本地转换，订阅可经本站获取 |
+| 页头徽标 | 服务器 0.1.0 / 本地引擎 / 模拟引擎 | （移除；版本号只在页脚） |
+| 副标题 | 会说明每一处改动的订阅转换器 | 代理订阅转换 |
+| 空状态标题 | 粘贴，选客户端，完成。 | 粘贴订阅，选客户端，拿配置 |
+| 空状态说明 | 放入 Clash / mihomo、sing-box、Surge、Loon、Quantumult X 配置，分享链接或 base64 订阅。转换在本机完成，报告逐项说明每个客户端保留、近似或丢弃了什么。 | 支持 Clash、sing-box、Surge、Loon、Quantumult X 配置和分享链接。 |
+| 摘要下方 | 原样 9 · 近似 1 · 丢弃 2（三个计数按钮） | 2 个节点 Surge 不支持，已跳过；1 个已改写 · 查看（没有损失时：11 个节点全部可用） |
+| 标签 | 报告 / 变化 / 兼容矩阵 | 详情 / 改动 / 兼容性（后两个在「高级」里） |
+| 跨域失败（静态站） | 该机场不允许浏览器直接读取订阅（CORS 限制）。可由你自己运行的 submorph 服务器获取：从你的服务器打开本页面，或在「分享」中设置服务器。也可以先下载订阅文件再在这里打开。 | 机场不允许网页直接读取此订阅。可以下载订阅文件，再在这里打开，也可以用自建服务器获取。 |
+| 经服务器获取 | 已通过你的 submorph 服务器获取。 | 已通过本站服务器获取。 |
+| 服务器也失败 | 你的 submorph 服务器也无法获取：{msg} | 本站服务器也无法获取此订阅：{msg}；机场返回错误码时：机场返回了 HTTP 404。请检查订阅链接是否正确。 |
+| 读不了输入 | 无法读取这段输入 / 请确认这是完整配置或分享链接列表，而不是片段或网页。 | 无法读取此内容 / 请粘贴完整的配置或分享链接，不要粘贴片段或网页。（引擎原话降为小字） |
+| 节点处理说明 | 节点处理经由 sing-box 的结构化格式重建配置；sing-box 无法表达的节点类型（如 SSR）会被丢弃，并在报告中列出。 | 启用后，SSR 等 sing-box 不支持的节点会被丢弃。 |
+| 示例按钮 | 示例 / 试试示例 | 示例 / 载入示例 |
+
+<details><summary>全部改动的字符串（自动生成：HEAD 7320da6 对比本次提交；「—」表示新增或删除）</summary>
+
+
+#### 中文（236 条）
+
+| 键 | 之前 | 之后 |
+| --- | --- | --- |
+| `adv.label` | — | 显示改动和兼容性标签 |
+| `adv.toggle` | — | 高级 |
+| `al.backToSite` | — | 改回本站 |
+| `al.badSource` | — | 订阅链接需以 http:// 或 https:// 开头。 |
+| `al.checking` | — | 正在连接… |
+| `al.close` | — | 关闭 |
+| `al.connected` | — | 已连接 |
+| `al.copy` | — | 复制链接 |
+| `al.customHint` | — | 在 VPS 上运行 submorph serve 即可自建。 |
+| `al.customLabel` | — | 服务器地址 |
+| `al.deployDocs` | — | 部署指南 |
+| `al.errAuth` | — | 令牌不正确。请检查后重试。 |
+| `al.errFailed` | — | 未成功：{msg} |
+| `al.errRate` | — | 请求过于频繁。请 {s} 秒后重试。 |
+| `al.errShortOff` | — | 此服务器未开启短链接。 |
+| `al.fill` | — | 填写订阅链接后即可生成。 |
+| `al.hide` | — | 隐藏 |
+| `al.import` | — | 导入到 {client} |
+| `al.lead` | — | 把链接导入客户端。客户端每次更新时，{where}会重新获取并转换订阅。 |
+| `al.leadNone` | — | 自动更新链接需要 submorph 服务器。本页是静态页面，请填写自建服务器的地址。 |
+| `al.linkFor` | — | {client} 自动更新链接 |
+| `al.lockedNoServer` | — | 需要 submorph 服务器。填写服务器地址后即可使用。 |
+| `al.lockedToken` | — | 此服务器需要访问令牌。 |
+| `al.noScheme` | — | {client} 不支持通过链接导入。请复制链接或扫码。 |
+| `al.opsNote` | — | 节点处理不会应用到自动更新链接。 |
+| `al.pasted` | — | 需要订阅链接（https://…）。粘贴的内容无法自动更新，请直接下载配置。 |
+| `al.qr` | — | {client} 二维码 |
+| `al.remember` | — | 在此设备上记住 |
+| `al.server` | — | 服务器 |
+| `al.short` | — | 生成短链接 |
+| `al.shortFor` | — | {client} 短链接 |
+| `al.shortMade` | — | 已生成并复制短链接 |
+| `al.show` | — | 显示 |
+| `al.source` | — | 订阅链接 |
+| `al.sourceHint` | — | 每行一个，最多 {n} 个。多个订阅会合并。 |
+| `al.target` | — | 客户端 |
+| `al.test` | — | 测试链接 |
+| `al.testDropped` | — | 其中 {d} 项 {client} 不支持。 |
+| `al.testOk` | — | 链接可用，共 {n} 个节点。 |
+| `al.testOkPlain` | — | 链接可用。 |
+| `al.testing` | — | 正在测试… |
+| `al.title` | — | 自动更新链接 |
+| `al.token` | — | 访问令牌 |
+| `al.tokenAdmin` | — | 管理员：令牌在服务器的 /opt/submorph/env 中。 |
+| `al.tokenCustomHint` | — | 即服务器启动时设置的 --token 或 SUBMORPH_TOKEN。 |
+| `al.tokenInLink` | — | 完整链接含有令牌，请勿公开。短链接不含令牌。 |
+| `al.tokenSiteHint` | — | 请向站点管理员索取。 |
+| `al.tooMany` | — | 此服务器最多合并 {n} 个订阅。 |
+| `al.unofficial` | — | 非官方 |
+| `al.unreachable` | — | 无法连接。请确认这是 submorph 服务器的地址。 |
+| `al.useCustom` | — | 更换服务器 |
+| `app.skip` | 跳到转换器 | 跳到内容 |
+| `app.tagline` | 会说明每一处改动的订阅转换器 | 代理订阅转换 |
+| `autolink.open` | — | 自动更新链接 |
+| `cmd.autolink` | — | 自动更新链接 |
+
+(Full table: 236 zh and 215 en strings changed; kept out of the repo.)
+
+</details>
+
+## 首访走查清单（2026-12-18）
+
+以第一次来的访客身份，在本机对 `submorph serve`（开放站点、带令牌站点、限流站点各一个实例）和静态副本（等同 GitHub Pages）逐项操作。订阅只用 `bench/samples` 里的假数据（本机 http 服务，不带 CORS 头，所以浏览器直取会失败，正好覆盖「经服务器获取」）。脚本：工作区 `srvui/walk.mjs`（不入库）；截图在工作区 `web-shots-v2/server/`，下表列文件名。视口：桌面 1280×800、1440×900，手机 390×844（2x），浅色/深色，中/英。
+
+| Scene | Result | Screenshot |
+|---|---|---|
+| empty-server-d1280-zh-light | pass | empty-server-d1280-zh-light.png |
+| empty-static-d1280-zh-light | pass | empty-static-d1280-zh-light.png |
+| empty-server-d1280-en-dark | pass | empty-server-d1280-en-dark.png |
+| empty-static-d1280-en-dark | pass | empty-static-d1280-en-dark.png |
+| empty-server-d1440-zh-dark | pass | empty-server-d1440-zh-dark.png |
+| empty-static-d1440-zh-dark | pass | empty-static-d1440-zh-dark.png |
+| empty-server-d1440-en-light | pass | empty-server-d1440-en-light.png |
+| empty-static-d1440-en-light | pass | empty-static-d1440-en-light.png |
+| empty-server-m390-zh-light | fail: truncated al-label: 自动更新链接 | empty-server-m390-zh-light.png |
+| empty-static-m390-zh-light | fail: truncated al-label: 自动更新链接 | empty-static-m390-zh-light.png |
+| empty-server-m390-en-dark | fail: truncated al-label: Auto-update link | empty-server-m390-en-dark.png |
+| empty-static-m390-en-dark | fail: truncated al-label: Auto-update link | empty-static-m390-en-dark.png |
+| paste-d1440-zh-light | pass | paste-d1440-zh-light.png |
+| paste-d1280-en-light | pass | paste-d1280-en-light.png |
+| paste-m390-zh-dark | fail: truncated al-label: 自动更新链接 | paste-m390-zh-dark.png |
+| demo-surge-zh | pass | demo-surge-zh.png, demo-surge-zh-view.png |
+| demo-surge-en-dark | pass | demo-surge-en-dark.png |
+| clients-zh | pass | clients-zh-mihomo.png, clients-zh-sing-box.png, clients-zh-stash.png, clients-zh-clash.png, clients-zh-surge.png, clients-zh-surfboard.png, clients-zh-quantumultx.png, clients-zh-loon.png, clients-zh-shadowrocket.png, clients-zh-egern.png, clients-zh-v2ray.png, clients-zh-uri.png |
+| tabs-zh | pass | tabs-zh-nodes.png, tabs-zh-diagnostics.png, tabs-zh-share.png, tabs-zh-compare.png, tabs-zh-matrix.png |
+| tabs-en-dark | pass | tabs-en-dark-diagnostics.png, tabs-en-dark-matrix.png, tabs-en-dark-share.png |
+| process-zh | pass | process-zh.png |
+| pasteurl-zh | pass | pasteurl-zh-card.png, pasteurl-zh-fetched.png |
+| pasteurl-subconverter-en | pass | pasteurl-subconverter-en.png |
+| fetch-server-zh | pass | fetch-server-zh.png |
+| fetch-server-en | pass | fetch-server-en.png |
+| fetch-static-zh | pass | fetch-static-zh.png |
+| fetch-static-en | pass | fetch-static-en.png |
+| fetch-missing-server-zh | pass | fetch-missing-server-zh.png |
+| fetch-token-site-zh | pass | fetch-token-site-zh.png |
+| file-zh | pass | file-zh.png |
+| bad-input-zh | pass | bad-input-zh.png |
+| bad-input-en | pass | bad-input-en.png |
+| autolink-open-d1440-zh-light | fail: truncated sr-only: 关闭 | autolink-open-d1440-zh-light-link.png, autolink-open-d1440-zh-light-tested.png, autolink-open-d1440-zh-light-short.png |
+| autolink-open-d1280-en-light | fail: truncated sr-only: Close | autolink-open-d1280-en-light-link.png, autolink-open-d1280-en-light-tested.png, autolink-open-d1280-en-light-short.png |
+| autolink-open-d1440-zh-dark | fail: truncated sr-only: 关闭 | autolink-open-d1440-zh-dark-link.png, autolink-open-d1440-zh-dark-tested.png, autolink-open-d1440-zh-dark-short.png |
+| autolink-open-m390-zh-light | fail: truncated al-label: 自动更新链接, sr-only: 关闭 | autolink-open-m390-zh-light-link.png, autolink-open-m390-zh-light-tested.png, autolink-open-m390-zh-light-short.png |
+| autolink-open-m390-en-dark | fail: truncated al-label: Auto-update link, sr-only: Close | autolink-open-m390-en-dark-link.png, autolink-open-m390-en-dark-tested.png, autolink-open-m390-en-dark-short.png |
+| autolink-empty-zh | fail: truncated sr-only: 关闭 | autolink-empty-zh.png |
+| autolink-pasted-zh | fail: truncated sr-only: 关闭 | autolink-pasted-zh.png |
+| autolink-qx-en | fail: truncated sr-only: Close | autolink-qx-en-surfboard.png, autolink-qx-en-qx.png |
+| autolink-token-zh | fail: truncated sr-only: 关闭 | autolink-token-zh-locked.png, autolink-token-zh-entered.png, autolink-token-zh-wrong.png, autolink-token-zh-ok.png, autolink-token-zh-short.png |
+| autolink-token-en-dark | fail: truncated sr-only: Close | autolink-token-en-dark.png |
+| rate-limit-zh | fail: truncated sr-only: 关闭 | rate-limit-zh.png |
+| rate-limit-fetch-en | pass | rate-limit-fetch-en.png |
+| own-server-static-zh | fail: truncated sr-only: 关闭 | own-server-static-zh-none.png, own-server-static-zh-connected.png, own-server-static-zh-unreachable.png |
+| own-server-static-en | fail: truncated sr-only: Close | own-server-static-en-none.png, own-server-static-en-connected.png, own-server-static-en-unreachable.png |
+| own-server-from-site-zh | fail: truncated sr-only: 关闭 | own-server-from-site-zh-custom-token.png |
+| palette-zh | pass | palette-zh.png |
+| footer-zh | pass | footer-zh.png |
+| footer-m390-en | fail: truncated al-label: Auto-update link | footer-m390-en.png |
+| privacy-page | pass | privacy-page.png |
+| privacy-page-dark-m390 | pass | privacy-page-dark-m390.png |
+| notfound-server | pass | notfound-server.png |
+
+53 scenes, 0 page errors. Screenshots were taken locally (not committed).

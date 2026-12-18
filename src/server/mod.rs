@@ -415,6 +415,14 @@ pub fn handle(st: &State, rq: &Req) -> Resp {
                 st.settings.cors_origin.clone(),
             )
             .header("Vary", "Origin");
+        if r.get_header("Access-Control-Expose-Headers").is_none() {
+            // Lets a page on another origin (the web UI pointed at this
+            // server) test a link and read why it was refused.
+            r = r.header(
+                "Access-Control-Expose-Headers",
+                "subscription-userinfo, X-Submorph-Nodes, X-Submorph-Diagnostics, Retry-After",
+            );
+        }
         if r.get_header("Cache-Control").is_none() {
             r = r.header("Cache-Control", "no-store");
         }
@@ -729,7 +737,8 @@ fn sub(st: &State, query: &str) -> Resp {
         .unwrap_or_else(|| format!("submorph-{}", t.id()));
     let mut r = Resp::new(200, content_type(ext), res.output)
         .header("Content-Disposition", content_disposition(&name, ext))
-        .header("X-Submorph-Diagnostics", diag_counts(&res.diagnostics));
+        .header("X-Submorph-Diagnostics", diag_counts(&res.diagnostics))
+        .header("X-Submorph-Nodes", res.nodes_in.to_string());
     if let Some(u) = UserInfo::sum(&infos) {
         r = r.header("subscription-userinfo", u.header_value());
     }
@@ -774,9 +783,7 @@ fn raw_fetch(st: &State, rq: &Req) -> Resp {
         Ok(f) => {
             let mut r = Resp::new(200, "text/plain; charset=utf-8", f.body);
             if let Some(v) = f.userinfo.as_deref().and_then(UserInfo::parse) {
-                r = r
-                    .header("subscription-userinfo", v.header_value())
-                    .header("Access-Control-Expose-Headers", "subscription-userinfo");
+                r = r.header("subscription-userinfo", v.header_value());
             }
             r
         }
@@ -924,7 +931,13 @@ fn static_file(st: &State, path: &str) -> Resp {
     }
     let full = root.join(p);
     let Ok(data) = std::fs::read(&full) else {
-        return Resp::text(404, "not found");
+        // A friendly page for a mistyped address, when the web UI ships one.
+        return match std::fs::read(root.join("404.html")) {
+            Ok(page) => {
+                Resp::new(404, "text/html; charset=utf-8", page).header("Cache-Control", "no-cache")
+            }
+            Err(_) => Resp::text(404, "not found"),
+        };
     };
     let ext = full.extension().and_then(|e| e.to_str()).unwrap_or("");
     let ctype = match ext {

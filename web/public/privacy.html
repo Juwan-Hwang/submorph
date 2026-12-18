@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>隐私 · Privacy — submorph</title>
+    <meta name="description" content="What submorph does with what you paste, the subscription URLs you fetch, and the auto-update links it serves." />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="icons/favicon.svg" type="image/svg+xml" />
+    <style>
+      :root { --bg: #f3f1ec; --ink: #15140f; --muted: #625e55; --line: #e4e0d6; --accent: #9a3412; color-scheme: light dark; }
+      @media (prefers-color-scheme: dark) { :root { --bg: #0d0e10; --ink: #ecebe6; --muted: #a29d92; --line: #2a2d31; --accent: #f08a5d; } }
+      body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", system-ui, sans-serif; }
+      main { max-width: 680px; margin: 0 auto; padding: 40px 20px 64px; }
+      h1 { font-size: 26px; margin: 0 0 4px; letter-spacing: -0.01em; }
+      h2 { font-size: 16px; margin: 28px 0 6px; }
+      p, li { color: var(--ink); }
+      .muted { color: var(--muted); font-size: 13px; }
+      a { color: var(--accent); }
+      code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; }
+      section + section { margin-top: 48px; padding-top: 32px; border-top: 1px solid var(--line); }
+      nav { display: flex; gap: 16px; margin-bottom: 28px; font-size: 14px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <nav><a href="./">← submorph</a><a href="#en" lang="en">English</a></nav>
+      <section lang="zh-CN">
+        <h1>隐私</h1>
+        <p class="muted">适用于 submorph 网页版，以及运行 <code>submorph serve</code> 的站点。</p>
+        <h2>粘贴或打开的内容</h2>
+        <p>只在你的浏览器里转换，不会上传到任何服务器。</p>
+        <h2>订阅链接</h2>
+        <p>点“获取”后，浏览器直接向机场请求订阅。如果机场不允许网页读取，而本站带有 submorph 服务器，就由本站服务器代为请求，并把原始内容返回给你的浏览器转换。服务器不保存订阅内容。</p>
+        <h2>自动更新链接和短链接</h2>
+        <p>自动更新链接里包含你的订阅链接。客户端每次更新时，服务器重新获取订阅并转换，转换结果不保存。</p>
+        <p>短链接会把对应的参数加密保存在服务器上，只有持有短链接的人才能解密。服务器管理员无法从存储文件中看到订阅链接，但在生成和使用短链接时，服务器会短暂处理这些参数。</p>
+        <h2>日志</h2>
+        <p>服务器访问日志记录时间、IP 地址、请求方法、路径（不含查询参数）、状态码、大小和耗时。订阅链接、令牌和内容不会写入日志。为了限制请求频率，服务器会在内存里临时记录 IP 地址。站点运营者使用的 CDN 或反向代理可能有自己的日志。</p>
+        <h2>保存在你设备上的内容</h2>
+        <p>语言、主题、客户端和转换选项保存在浏览器的本地存储里。如果你选择“在此设备上记住”，访问令牌也会保存在这里；否则只保存到关闭标签页为止。本站不使用 Cookie，不加载统计或第三方脚本。</p>
+        <h2>开源</h2>
+        <p>以上行为都可以在 <a href="https://github.com/Juwan-Hwang/submorph">源代码</a> 中核实。有问题请 <a href="https://github.com/Juwan-Hwang/submorph/issues">提交反馈</a>。</p>
+      </section>
+      <section lang="en" id="en">
+        <h1>Privacy</h1>
+        <p class="muted">Applies to the submorph web app and to sites running <code>submorph serve</code>.</p>
+        <h2>What you paste or open</h2>
+        <p>It is converted in your browser and never uploaded to any server.</p>
+        <h2>Subscription URLs</h2>
+        <p>When you press Fetch, your browser requests the subscription from the provider. If the provider blocks web pages and this site runs a submorph server, the server requests it instead and returns the raw content to your browser for conversion. The server does not keep it.</p>
+        <h2>Auto-update links and short links</h2>
+        <p>An auto-update link contains your subscription URL. Each time your client updates, the server fetches and converts the subscription again. The result is not stored.</p>
+        <p>A short link stores its parameters on the server, encrypted so that only someone holding the short link can decrypt them. Admins can't read subscription URLs from the stored file, but the server handles them briefly while creating and serving the link.</p>
+        <h2>Logs</h2>
+        <p>The server's access log records time, IP address, method, path (without the query), status, size and duration. Subscription URLs, tokens and contents are never logged. For rate limiting, the server keeps IP addresses in memory for a short time. A CDN or reverse proxy used by the site operator may keep its own logs.</p>
+        <h2>Stored on your device</h2>
+        <p>Language, theme, client and conversion options are kept in your browser's local storage. If you choose "Remember on this device", the access token is kept there too; otherwise only until you close the tab. No cookies, analytics or third-party scripts.</p>
+        <h2>Open source</h2>
+        <p>You can check all of this in the <a href="https://github.com/Juwan-Hwang/submorph">source code</a>. Questions? <a href="https://github.com/Juwan-Hwang/submorph/issues">Report a problem</a>.</p>
+      </section>
+    </main>
+  </body>
+</html>

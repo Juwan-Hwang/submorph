@@ -181,10 +181,6 @@ function applyI18n() {
   $<HTMLTextAreaElement>('input').placeholder = t('input.placeholder');
   $<HTMLInputElement>('url').placeholder = t('input.urlPlaceholder');
   $<HTMLInputElement>('node-search').placeholder = t('nodes.search');
-  const badge = $('server-badge');
-  if (badge.dataset.version) badge.textContent = t('server.badge', { version: badge.dataset.version });
-  const eb = $('engine-badge');
-  if (eb.dataset.kind) eb.textContent = t(`engine.${eb.dataset.kind}` as Key);
   renderKeys();
 }
 
@@ -217,6 +213,7 @@ function renderAll(fresh = false) {
   if (state.tab === 'share') void renderShare();
   renderInputMeta();
   renderDock();
+  autolinkMod?.refreshAutolink();
 }
 
 function renderInputMeta() {
@@ -306,9 +303,8 @@ function renderSummary(fresh = false) {
     $('route-to').textContent = targetInfo(state.target).name;
     for (const c of ['k', 'a', 'd']) $('segbar').querySelector<HTMLElement>(`.${c}`)!.style.setProperty('--w', '0%');
     $('segbar').setAttribute('aria-label', t('source.none'));
-    $('legend').replaceChildren(
-      ...(['k', 'a', 'd'] as const).map((c, i) => h('button', { type: 'button', 'data-n': 0, disabled: true }, h('i', { class: `sw ${c}`, 'aria-hidden': 'true' }), h('b', { text: '0' }), t((['summary.clean', 'summary.approx', 'summary.dropped'] as const)[i]))),
-    );
+    $('notice').replaceChildren();
+    delete $('notice').dataset.tone;
     return;
   }
   const s = V.summarize(r);
@@ -326,15 +322,33 @@ function renderSummary(fresh = false) {
   bar.querySelector<HTMLElement>('.a')!.style.setProperty('--w', pct(s.approx));
   bar.querySelector<HTMLElement>('.d')!.style.setProperty('--w', pct(s.dropped));
   bar.setAttribute('aria-label', `${t('summary.of', { kept, total: s.total, target: info.name })}: ${t('summary.bar', { clean: s.clean, approx: s.approx, dropped: s.dropped })}`);
-  const item = (cls: string, n: number, label: Key, filter: NodeFilter) => {
-    const b = h('button', { type: 'button', 'data-n': n }, h('i', { class: `sw ${cls}`, 'aria-hidden': 'true' }), h('b', { text: n }), t(label));
+  renderNotice(s, info.name);
+}
+
+/** One quiet line under the tally: nothing to say when every node made it, the consequence when some did not. */
+function renderNotice(s: { total: number; approx: number; dropped: number }, target: string) {
+  const el = $('notice');
+  const view = (filter: NodeFilter) => {
+    const b = h('button', { type: 'button', class: 'linkish', text: t('notice.view') });
     b.addEventListener('click', () => {
       state.nodeFilter = filter;
-      setTab('nodes');
+      setTab('nodes', true);
     });
     return b;
   };
-  $('legend').replaceChildren(item('k', s.clean, 'summary.clean', 'clean'), item('a', s.approx, 'summary.approx', 'approx'), item('d', s.dropped, 'summary.dropped', 'dropped'));
+  if (!s.total) {
+    el.dataset.tone = 'muted';
+    el.replaceChildren(h('span', { text: t('notice.none') }));
+  } else if (s.dropped) {
+    el.dataset.tone = 'warn';
+    el.replaceChildren(icon('alert'), h('span', { text: s.approx ? t('notice.both', { d: s.dropped, a: s.approx, target }) : t('notice.dropped', { n: s.dropped, target }) }), view('dropped'));
+  } else if (s.approx) {
+    el.dataset.tone = 'muted';
+    el.replaceChildren(h('span', { text: t('notice.rewritten', { n: s.approx, target }) }), view('approx'));
+  } else {
+    el.dataset.tone = 'ok';
+    el.replaceChildren(icon('check'), h('span', { text: t('notice.ok', { n: s.total }) }));
+  }
 }
 
 function renderCounts() {
@@ -428,14 +442,16 @@ function renderEmpty() {
       btn('empty.demo', 'spark', loadDemo),
       h('span', { class: 'hint', text: t('empty.drop') }),
     ),
-    h('div', { class: 'formats' }, h('span', { text: t('empty.formats') }), ...['Clash / mihomo', 'sing-box', 'Surge', 'Quantumult X', 'Loon', 'ss:// vmess:// …', 'base64'].map((f) => h('span', { text: f }))),
   );
 }
 
 function renderError(e: EngineError) {
   const title: Key = e.code === 'parse' || e.code === 'empty' ? 'error.titleParse' : e.code === 'strict' ? 'error.titleStrict' : 'error.titleOther';
-  const kids: (Node | null)[] = [h('h3', {}, icon('alert'), t(title)), h('p', {}, h('code', { text: e.message || t(`error.${e.code}` as Key, { msg: '' }) }))];
-  if (e.code === 'parse') kids.push(h('p', { class: 'muted', text: t('error.hintParse') }));
+  // What happened (title), what to do (hint), then the converter's own words, small, for anyone reporting it.
+  const detail = h('p', { class: 'err-detail' }, h('code', { text: e.message || t(`error.${e.code}` as Key, { msg: '' }) }));
+  const kids: (Node | null)[] = [h('h3', {}, icon('alert'), t(title))];
+  if (e.code === 'parse' || e.code === 'empty') kids.push(h('p', { text: t('error.hintParse') }), detail);
+  else kids.push(detail);
   if (e.code === 'strict') {
     const fix = h('button', { type: 'button', class: 'btn small' }, t('error.fixStrict'));
     fix.addEventListener('click', () => setOption('strict', false));
@@ -501,7 +517,14 @@ async function renderCompare() {
 
 async function renderShare() {
   const m = await withStrings(import('./ui/share'));
-  m.renderShare({ toast, setupLink: await setupLink(), checkServer });
+  m.renderShare({ toast, setupLink: await setupLink(), openAutolink: () => void openAutolink() });
+}
+
+/* ---------- auto-update link ---------- */
+let autolinkMod: typeof import('./ui/autolink') | null = null;
+async function openAutolink() {
+  autolinkMod = await withStrings(import('./ui/autolink'));
+  autolinkMod.openAutolink({ toast, selectTarget, onServer: () => (state.tab === 'share' ? void renderShare() : undefined) });
 }
 
 /* ---------- link detection in the input ---------- */
@@ -545,8 +568,6 @@ async function importConverterLink(text: string) {
     store.set('target', l.target);
   }
   state.source = l.sources.join('\n');
-  const src = document.getElementById('source') as HTMLTextAreaElement | null;
-  if (src) src.value = state.source;
   $<HTMLInputElement>('url').value = l.sources[0] ?? '';
   setInput('');
   void renderProcessForm();
@@ -611,7 +632,20 @@ function renderTabs() {
   placeInk();
 }
 
+/** The Changes and Compatibility tabs show only in advanced mode (remembered). */
+const ADV_TABS: Tab[] = ['compare', 'matrix'];
+const isAdv = () => 'adv' in document.documentElement.dataset;
+function setAdv(on: boolean) {
+  if (on) document.documentElement.dataset.adv = '';
+  else delete document.documentElement.dataset.adv;
+  store.set('adv', on ? '1' : '0');
+  $('adv-toggle').setAttribute('aria-pressed', String(on));
+  if (!on && ADV_TABS.includes(state.tab)) setTab('output');
+  placeInk();
+}
+
 function setTab(tab: Tab, focus = false) {
+  if (ADV_TABS.includes(tab) && !isAdv()) setAdv(true);
   state.tab = tab;
   renderTabs();
   if (tab === 'nodes') void renderNodes();
@@ -736,90 +770,104 @@ async function loadDemo() {
 }
 
 async function fetchUrl(url: string) {
-  const { isHttpUrl, fetchViaServer } = await import('./serverClient');
+  const { isHttpUrl, fetchViaServer, hostOf, ServerLinkError } = await import('./serverClient');
   const msg = $('url-msg');
   msg.replaceChildren();
   delete msg.dataset.tone;
   if (!isHttpUrl(url)) return;
+  // The auto-update link is built from what was fetched last.
+  state.source = url;
   const btn = $<HTMLButtonElement>('fetch');
   btn.disabled = true;
   btn.textContent = t('input.fetching');
+  const server = state.serverInfo && state.server.trim() ? state.serverInfo : null;
+  const where = state.server.trim() === state.siteBase ? t('server.site') : t('server.custom', { host: hostOf(state.server) });
+  const offerLink = () => {
+    if (!server) return;
+    const go = h('button', { type: 'button', class: 'btn small' }, icon('link'), t('autolink.open'));
+    go.addEventListener('click', () => void openAutolink());
+    msg.append(h('p', { class: 'muted', text: t('input.autolinkHint') }), go);
+  };
+  /** "the server answered HTTP 404" (ours or the provider's) → a sentence a visitor can act on. */
+  const upstream = (text: string) => {
+    const code = /HTTP (\d{3})/.exec(text)?.[1];
+    return code ? t('input.upstream', { code }) : null;
+  };
   try {
-    const res = await fetch(url, { credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
-    if (!res.ok) throw new Error(String(res.status));
-    setInput(await res.text());
+    let res: Response | null = null;
+    try {
+      res = await fetch(url, { credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
+    } catch {
+      res = null; // blocked (CORS) or unreachable: try the server below
+    }
+    if (res && !res.ok) {
+      // The provider answered, so a server would get the same answer.
+      msg.append(h('p', { text: t('input.upstream', { code: res.status }) }));
+      return;
+    }
+    if (res) {
+      setInput(await res.text());
+      offerLink();
+      return;
+    }
+    throw new Error('blocked');
   } catch {
-    if (state.serverInfo && state.server.trim()) {
+    let refused = false;
+    if (server && (!server.auth || state.token.trim())) {
       try {
         setInput(await fetchViaServer(state.server, url, state.token));
-        msg.append(h('p', { text: t('input.viaServer') }));
+        msg.append(h('p', { text: t('input.viaServer', { where }) }));
         msg.dataset.tone = 'ok';
+        offerLink();
         return;
       } catch (e) {
-        msg.append(h('p', { text: t('input.serverFailed', { msg: e instanceof Error ? e.message : String(e) }) }));
-        return;
+        refused = e instanceof ServerLinkError && e.code === 'auth';
+        if (!refused) {
+          const raw = e instanceof Error ? e.message : String(e);
+          const why = e instanceof ServerLinkError && e.code === 'rate' ? t('input.rate', { s: e.retryAfter }) : (upstream(raw) ?? t('input.serverFailed', { where: capital(where), msg: raw }));
+          msg.append(h('p', { text: why }));
+          return;
+        }
       }
     }
-    const go = h('button', { type: 'button', class: 'btn small' }, t('input.toServer'));
-    go.addEventListener('click', () => {
-      state.source = url;
-      setTab('share');
-      requestAnimationFrame(() => {
-        const s = document.getElementById('source') as HTMLTextAreaElement | null;
-        if (s) s.value = url;
-        $(state.server ? 'source' : 'server').focus();
-      });
-    });
-    msg.append(h('p', { text: t('input.cors') }), go);
+    const tokenWall = !!server?.auth || refused;
+    const go = h('button', { type: 'button', class: 'btn small' }, icon(tokenWall ? 'lock' : 'link'), t(tokenWall ? 'input.enterToken' : 'input.toServer'));
+    go.addEventListener('click', () => void openAutolink());
+    msg.append(h('p', { text: t(tokenWall ? 'input.corsToken' : 'input.cors') }), go);
   } finally {
     btn.disabled = false;
     btn.textContent = t('input.fetch');
   }
 }
 
-/* ---------- server mode ---------- */
-let healthTimer = 0;
-let healthSeq = 0;
-async function checkServer(delay = 400) {
-  const { isHttpUrl, detectServer } = await import('./serverClient');
-  clearTimeout(healthTimer);
-  const base = state.server.trim();
-  state.serverInfo = undefined;
-  if (!base || !isHttpUrl(base)) {
-    if (base) state.serverInfo = null;
-    if (state.tab === 'share') void renderShare();
-    return;
-  }
-  const seq = ++healthSeq;
-  healthTimer = window.setTimeout(async () => {
-    const info = await detectServer(base);
-    if (seq !== healthSeq) return;
-    state.serverInfo = info;
-    if (state.tab === 'share') void renderShare();
-  }, delay);
-}
+/** "this site's server" → "This site's server" at the start of a sentence (no-op for Chinese). */
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
+/* ---------- server mode ---------- */
+/**
+ * Finds this page's own server (same-origin /api/health) and the server the
+ * visitor picked for auto-update links, if it is another one.
+ */
 async function detectOwnServer() {
   // A static copy of the page (no server behind it) answers 404 here; only load the client for a real server.
   const probe = await fetch(new URL('api/health', location.href), { credentials: 'omit', cache: 'no-store' }).catch(() => null);
-  const info = probe?.ok && probe.headers.get('content-type')?.includes('json') ? await (await import('./serverClient')).detectServer() : null;
-  const base = info ? (await import('./serverClient')).pageBase() : '';
+  const isJson = !!probe?.ok && !!probe.headers.get('content-type')?.includes('json');
+  if (!isJson && !state.server.trim()) return;
+  const { detectServer, pageBase, loadToken } = await import('./serverClient');
+  const info = isJson ? await detectServer() : null;
   if (info) {
-    const badge = $('server-badge');
-    badge.dataset.version = info.version;
-    badge.textContent = t('server.badge', { version: info.version });
-    badge.hidden = false;
+    state.siteBase = pageBase();
+    state.siteInfo = info;
     $('server-note').hidden = false;
     $('privacy-local').hidden = true;
-    if (!state.server.trim() || state.server.trim() === base) {
-      state.server = base;
-      state.serverIsSelf = true;
-      state.serverInfo = info;
-      if (state.tab === 'share') void renderShare();
-      return;
-    }
   }
-  if (state.server.trim()) void checkServer(0);
+  const custom = state.server.trim() && state.server.trim() !== state.siteBase ? state.server.trim() : '';
+  state.server = custom || state.siteBase;
+  state.serverInfo = custom ? await detectServer(custom) : info;
+  const saved = state.server ? loadToken(state.server) : { token: '', remember: false };
+  state.token = saved.token;
+  state.rememberToken = saved.remember;
+  if (state.tab === 'share') void renderShare();
 }
 
 /* ---------- sources (merge) ---------- */
@@ -866,6 +914,8 @@ async function openPalette() {
     clear: () => setInput(''),
     process: () => setSourceTab('process', true),
     setup: async () => toast((await copyText(await setupLink())) ? t('output.copied') : t('copy.failed')),
+    autolink: () => void openAutolink(),
+    open: (url) => window.open(url, '_blank', 'noopener'),
     tab: (tb) => setTab(tb, true),
     theme: cycleTheme,
     lang: () => toggleLang(),
@@ -955,18 +1005,22 @@ function wire() {
   ] as const)
     $(id).addEventListener('click', (e) => void fn(e.currentTarget as HTMLElement));
 
-  const tabs = [...$('tabs').querySelectorAll<HTMLButtonElement>('[role=tab]')];
-  tabs.forEach((b, i) => {
+  const allTabs = [...$('tabs').querySelectorAll<HTMLButtonElement>('[role=tab]')];
+  for (const b of allTabs) {
     b.addEventListener('click', () => setTab(b.dataset.tab as Tab));
     b.addEventListener('keydown', (e) => {
       const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
       if (e.key === 'Home' || e.key === 'End' || d) {
         e.preventDefault();
+        const tabs = allTabs.filter((x) => x.offsetParent !== null);
+        const i = tabs.indexOf(b);
         const j = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : (i + d + tabs.length) % tabs.length;
         setTab(tabs[j].dataset.tab as Tab, true);
       }
     });
-  });
+  }
+  $('adv-toggle').setAttribute('aria-pressed', String(isAdv()));
+  $('adv-toggle').addEventListener('click', () => setAdv(!isAdv()));
   const stabs = [...$('source-tabs').querySelectorAll<HTMLButtonElement>('[role=tab]')];
   stabs.forEach((b) => {
     b.addEventListener('click', () => setSourceTab(b.dataset.stab as 'input' | 'process'));
@@ -992,6 +1046,7 @@ function wire() {
   for (const b of $('theme').querySelectorAll<HTMLButtonElement>('button')) b.addEventListener('click', () => applyTheme(b.dataset.themeChoice as Theme));
   darkMq.addEventListener('change', () => applyTheme((store.get('theme') as Theme) ?? 'system'));
   $('palette-btn').addEventListener('click', () => void openPalette());
+  $('autolink-btn').addEventListener('click', () => void openAutolink());
 
   document.addEventListener('keydown', (e) => {
     const mod = e.ctrlKey || e.metaKey;
@@ -1054,10 +1109,6 @@ async function boot() {
     state.engineKind = info.kind;
     state.engineVersion = info.version;
     state.optionSpecs = info.options;
-    const badge = $('engine-badge');
-    badge.hidden = info.kind === 'wasm';
-    badge.dataset.kind = info.kind;
-    badge.textContent = t(`engine.${info.kind}` as Key);
     const note = $('mock-note');
     note.hidden = info.kind !== 'mock';
     if (info.fallbackReason) {

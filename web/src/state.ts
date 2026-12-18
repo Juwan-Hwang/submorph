@@ -57,12 +57,17 @@ export interface State {
   baseline: Map<TargetId, string>;
   pinned: Map<TargetId, string>;
   diffView: 'unified' | 'split';
+  /** Server the auto-update link uses: this site's own, or one the visitor hosts. */
   server: string;
+  /** Subscription URL(s) for the auto-update link, one per line. */
   source: string;
-  profileName: string;
   serverInfo: ServerInfo | null | undefined;
-  serverIsSelf: boolean;
+  /** This page's own server ('' on static hosting), once detected. */
+  siteBase: string;
+  siteInfo: ServerInfo | null;
+  /** Access token for `server`, when it needs one. */
   token: string;
+  rememberToken: boolean;
 }
 
 export const state: State = {
@@ -94,17 +99,15 @@ export const state: State = {
   diffView: (store.get('diffView') as 'split') === 'split' ? 'split' : 'unified',
   server: store.get('server') ?? '',
   source: '',
-  profileName: 'submorph',
   serverInfo: undefined,
-  serverIsSelf: false,
-  token: (() => {
-    try {
-      return sessionStorage.getItem('submorph.token') ?? '';
-    } catch {
-      return '';
-    }
-  })(),
+  siteBase: '',
+  siteInfo: null,
+  token: '',
+  rememberToken: false,
 };
+
+/** Whether the selected server is this site's own. */
+export const usingSite = () => !!state.siteBase && state.server.trim() === state.siteBase;
 
 export function effectiveOptions(): Options {
   const o: Options = {};

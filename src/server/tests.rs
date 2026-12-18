@@ -198,6 +198,12 @@ fn sub_fetches_converts_and_passes_headers_through() {
         Some("upload=1; download=2; total=100; expire=2000")
     );
     assert_eq!(r.get_header("profile-update-interval"), Some("12"));
+    assert_eq!(r.get_header("X-Submorph-Nodes"), Some("2"));
+    assert!(
+        r.get_header("Access-Control-Expose-Headers")
+            .unwrap()
+            .contains("X-Submorph-Nodes")
+    );
     let cd = r.get_header("Content-Disposition").unwrap();
     assert!(
         cd.contains("filename*=UTF-8''%E6%9C%BA%E5%9C%BA.yaml"),
@@ -493,6 +499,11 @@ fn rate_limit_answers_429_with_retry_after() {
     let r = req(&st, "POST", "/convert?target=uri", vec![], LINKS.into());
     assert_eq!(r.status, 429);
     assert!(r.get_header("Retry-After").unwrap().parse::<u64>().unwrap() >= 1);
+    assert!(
+        r.get_header("Access-Control-Expose-Headers")
+            .unwrap()
+            .contains("Retry-After")
+    );
     // health is never limited
     assert_eq!(get(&st, "/api/health").status, 200);
 }
@@ -522,6 +533,18 @@ fn static_files_are_served_safely() {
     ] {
         assert_eq!(get(&st, p).status, 404, "{p}");
     }
+    // with a 404 page in the web root, missing files get it (still 404),
+    // and nothing outside the root is ever read
+    std::fs::write(dir.join("404.html"), "<!doctype html>lost").unwrap();
+    let r = get(&st, "/missing");
+    assert_eq!(r.status, 404);
+    assert_eq!(body(&r), "<!doctype html>lost");
+    assert_eq!(
+        r.get_header("Content-Type"),
+        Some("text/html; charset=utf-8")
+    );
+    assert_eq!(get(&st, "/../etc/passwd").status, 404);
+    assert_ne!(body(&get(&st, "/../etc/passwd")), "<!doctype html>lost");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

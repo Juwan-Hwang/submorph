@@ -45,7 +45,11 @@ async function shoot(name, { viewport = desktop, scheme = 'light', lang = 'en', 
   if (only && !only.test(name)) return;
   const isMobile = viewport.width < 600;
   const ctx = await browser.newContext({ viewport, colorScheme: scheme, deviceScaleFactor: isMobile ? 2 : 1, isMobile, hasTouch: isMobile, serviceWorkers: 'block', reducedMotion: 'reduce' });
-  await ctx.addInitScript((l) => localStorage.setItem('submorph.lang', l), lang);
+  // Advanced mode on, so the Changes and Compatibility tabs are there to shoot.
+  await ctx.addInitScript((l) => {
+    localStorage.setItem('submorph.lang', l);
+    localStorage.setItem('submorph.adv', '1');
+  }, lang);
   const p = await ctx.newPage();
   await p.route('https://sub.example.com/**', (r) =>
     r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ ok: true, name: 'submorph', version: '0.1.0', auth: false, shortLinks: true, maxUrls: 8, web: true }) }),
@@ -62,11 +66,11 @@ async function shoot(name, { viewport = desktop, scheme = 'light', lang = 'en', 
 }
 
 const share = async (p) => {
-  await p.click('#tab-share');
-  await p.waitForSelector('#setup-link button');
-  await p.fill('#server', 'https://sub.example.com');
-  await p.fill('#source', 'https://provider.example.com/api/v1/client/subscribe?token=demo');
-  await p.waitForSelector('#qr-fig:not([hidden])');
+  await p.click('#autolink-btn');
+  await p.waitForSelector('#autolink[open] .al-out');
+  await p.fill('#al-custom', 'https://sub.example.com');
+  await p.fill('#al-source', 'https://provider.example.com/api/v1/client/subscribe?token=demo');
+  await p.waitForSelector('.al-result .qr');
 };
 const processOps = async (p) => {
   await p.click('#stab-process');
@@ -201,7 +205,7 @@ await shoot('mobile-dark-en-report', {
   },
 });
 await shoot('mobile-light-zh-matrix', { lang: 'zh', viewport: mobile, setup: (p) => p.click('#tab-matrix') });
-await shoot('mobile-light-en-share', { viewport: mobile, setup: async (p) => { await share(p); await p.evaluate(() => document.getElementById('qr-fig').scrollIntoView({ block: 'center' })); } });
+await shoot('mobile-light-en-share', { viewport: mobile, setup: async (p) => { await share(p); await p.evaluate(() => document.querySelector('.al-result .qr').scrollIntoView({ block: 'center' })); } });
 await shoot('mobile-light-en-process', { viewport: mobile, setup: async (p) => { await processOps(p); await p.evaluate(() => document.querySelector('.proc-sec[data-sec="names"]').scrollIntoView()); } });
 await shoot('desktop-light-en-rules-custom', {
   setup: async (p) => {
@@ -229,7 +233,7 @@ await shoot('mobile-light-en-error', {
     await p.evaluate(() => document.getElementById('error').scrollIntoView({ block: 'center' }));
   },
 });
-await shoot('mobile-dark-en-palette', { scheme: 'dark', viewport: mobile, setup: async (p) => { await p.click('#palette-btn'); await p.waitForSelector('.palette[open] [role=option]'); } });
+await shoot('mobile-dark-en-palette', { scheme: 'dark', viewport: mobile, setup: async (p) => { await p.keyboard.press('Control+k'); await p.waitForSelector('.palette[open] [role=option]'); } });
 await shoot('mobile-light-zh-huge', {
   url: '',
   wait: null,

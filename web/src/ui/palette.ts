@@ -120,11 +120,15 @@ export interface CommandApi {
   clear: () => unknown;
   process: () => unknown;
   setup: () => unknown;
+  autolink: () => unknown;
+  open: (url: string) => unknown;
   tab: (t: Tab) => void;
   theme: () => void;
   lang: () => unknown;
   option: (key: string, v: boolean) => void;
 }
+
+const REPO = 'https://github.com/Juwan-Hwang/submorph';
 
 const TAB_KEY: Record<Tab, Key> = { output: 'tab.output', nodes: 'tab.nodes', diagnostics: 'tab.diagnostics', compare: 'tab.compare', matrix: 'tab.matrix', share: 'tab.share' };
 
@@ -159,7 +163,10 @@ export function openCommands(dlg: HTMLDialogElement, a: CommandApi) {
           { id: 'demo', label: t('cmd.demo'), run: a.demo },
           { id: 'clear', label: t('cmd.clear'), run: a.clear },
           { id: 'proc', label: t('cmd.process'), run: a.process },
+          { id: 'autolink', label: t('cmd.autolink'), keywords: 'sub subscribe link url auto update 订阅 自动更新 短链接 short qr', run: a.autolink },
           { id: 'setup', label: t('cmd.setup'), run: a.setup },
+          { id: 'github', label: t('cmd.github'), keywords: 'github source repo star code 源代码 仓库', run: () => a.open(REPO) },
+          { id: 'issues', label: t('cmd.issues'), keywords: 'issue bug feedback 问题 反馈', run: () => a.open(`${REPO}/issues`) },
         ],
       },
       { name: t('palette.groupView'), items: TABS.map((tb, i) => ({ id: `v-${tb}`, label: t(TAB_KEY[tb]), hint: `Alt ${i + 1}`, run: () => a.tab(tb) })) },

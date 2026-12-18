@@ -1,7 +1,7 @@
 {
   "name": "submorph — subscription converter",
   "short_name": "submorph",
-  "description": "Convert proxy subscriptions between clients locally, with a report of everything that changed.",
+  "description": "Convert proxy subscriptions for your client. Runs in your browser.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

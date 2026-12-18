@@ -10,8 +10,10 @@ import type { Options, TargetId } from './engine';
 
 export class ServerLinkError extends Error {
   constructor(
-    public readonly code: 'bad-base' | 'bad-source' | 'unavailable' | 'auth' | 'failed',
+    public readonly code: 'bad-base' | 'bad-source' | 'unavailable' | 'auth' | 'rate' | 'failed',
     message: string,
+    /** For `rate`: seconds the server asked to wait. */
+    public readonly retryAfter = 0,
   ) {
     super(message);
     this.name = 'ServerLinkError';
@@ -102,7 +104,7 @@ export function splitSources(source: string): string[] {
  * `<base>/sub?target=<id>&url=<source>[&url=...]` plus options that differ
  * from the defaults, and the token when the server needs one.
  */
-export function subLink(base: string, target: TargetId, source: string, options: Options = {}, token = ''): string {
+export function subLink(base: string, target: TargetId, source: string, options: Options = {}, token = '', fileName = ''): string {
   const sources = splitSources(source);
   if (!sources.length || !sources.every(isHttpUrl)) throw new ServerLinkError('bad-source', 'subscription must be an http(s) URL');
   const u = new URL('sub', normaliseBase(base));
@@ -110,8 +112,121 @@ export function subLink(base: string, target: TargetId, source: string, options:
   for (const s of sources) u.searchParams.append('url', s);
   if (options.strict === true) u.searchParams.set('strict', '1');
   if (options.add_defaults === false) u.searchParams.set('add_defaults', '0');
+  const name = fileName.trim().replace(/\.[a-z0-9]{1,5}$/i, '');
+  if (name) u.searchParams.set('filename', name);
+  // Clients cannot send headers, so a link for a server that needs a token has to carry it.
   if (token.trim()) u.searchParams.set('token', token.trim());
   return u.toString();
+}
+
+/** The link without its token, for showing on screen. */
+export function redactToken(link: string): string {
+  try {
+    const u = new URL(link);
+    if (!u.searchParams.has('token')) return link;
+    u.searchParams.set('token', '••••••');
+    return u.toString().replace(/%E2%80%A2/g, '•');
+  } catch {
+    return link;
+  }
+}
+
+/** Host (and port) of a server base, for naming it on screen. */
+export function hostOf(base: string): string {
+  try {
+    return new URL(base).host;
+  } catch {
+    return base;
+  }
+}
+
+/* ---------- access tokens ---------- */
+const TOKEN_PREFIX = 'submorph.token:';
+interface KV {
+  getItem(k: string): string | null;
+  setItem(k: string, v: string): void;
+  removeItem(k: string): void;
+}
+function storages(): { local: KV | null; session: KV | null } {
+  const get = (f: () => KV): KV | null => {
+    try {
+      return f();
+    } catch {
+      return null;
+    }
+  };
+  return { local: get(() => localStorage), session: get(() => sessionStorage) };
+}
+const tokenKey = (base: string) => {
+  try {
+    return TOKEN_PREFIX + normaliseBase(base).toString();
+  } catch {
+    return TOKEN_PREFIX + base.trim();
+  }
+};
+
+/**
+ * The token saved for a server: "remember on this device" keeps it in
+ * localStorage, otherwise it lives only in this tab (sessionStorage). It is
+ * never put in the page URL.
+ */
+export function loadToken(base: string, s = storages()): { token: string; remember: boolean } {
+  const k = tokenKey(base);
+  const local = s.local?.getItem(k);
+  if (local) return { token: local, remember: true };
+  return { token: s.session?.getItem(k) ?? '', remember: false };
+}
+
+export function saveToken(base: string, token: string, remember: boolean, s = storages()): void {
+  const k = tokenKey(base);
+  const v = token.trim();
+  try {
+    s.local?.removeItem(k);
+    s.session?.removeItem(k);
+    if (v) (remember ? s.local : s.session)?.setItem(k, v);
+  } catch {
+    /* storage may be full or blocked */
+  }
+}
+
+/** Reads a non-OK answer into a ServerLinkError. */
+async function failure(res: Response): Promise<ServerLinkError> {
+  if (res.status === 401) return new ServerLinkError('auth', 'the server needs a valid token');
+  if (res.status === 429) {
+    const wait = Number(res.headers.get('Retry-After'));
+    return new ServerLinkError('rate', 'too many requests', Number.isFinite(wait) && wait > 0 ? Math.ceil(wait) : 60);
+  }
+  const text = (await res.text().catch(() => '')).trim();
+  let msg = text;
+  try {
+    msg = (JSON.parse(text) as { message?: string }).message ?? text;
+  } catch {
+    /* plain text */
+  }
+  return new ServerLinkError(res.status === 404 ? 'unavailable' : 'failed', (msg || `HTTP ${res.status}`).slice(0, 300));
+}
+
+export interface LinkTest {
+  /** Nodes the server read from the subscription(s), when it says. */
+  nodes: number | null;
+  /** Items the conversion dropped. */
+  dropped: number;
+  bytes: number;
+}
+
+/** Fetches a /sub (or short) link the way a client would and reports what came back. */
+export async function testLink(link: string): Promise<LinkTest> {
+  let res: Response;
+  try {
+    res = await fetch(link, { credentials: 'omit', cache: 'no-store' });
+  } catch (e) {
+    throw new ServerLinkError('failed', e instanceof Error ? e.message : String(e));
+  }
+  if (!res.ok) throw await failure(res);
+  const body = await res.text();
+  const n = res.headers.get('X-Submorph-Nodes');
+  const diag = /error=(\d+)/.exec(res.headers.get('X-Submorph-Diagnostics') ?? '');
+  return { nodes: n !== null && /^\d+$/.test(n) ? Number(n) : null, dropped: diag ? Number(diag[1]) : 0, bytes: body.length };
 }
 
 function authHeaders(token: string): Record<string, string> {
@@ -135,8 +250,7 @@ export async function shortLink(base: string, long: string, token = ''): Promise
   } catch (e) {
     throw new ServerLinkError('failed', e instanceof Error ? e.message : String(e));
   }
-  if (res.status === 401) throw new ServerLinkError('auth', 'the server needs a valid token');
-  if (res.status === 404) throw new ServerLinkError('unavailable', 'short links are not enabled on this server');
+  if (!res.ok) throw await failure(res);
   const j = (await res.json().catch(() => ({}))) as { ok?: boolean; path?: string; message?: string };
   if (!res.ok || !j.ok || !j.path) throw new ServerLinkError('failed', j.message ?? `HTTP ${res.status}`);
   return new URL(j.path.replace(/^\//, ''), b).toString();
@@ -152,8 +266,6 @@ export async function fetchViaServer(base: string, source: string, token = ''): 
   } catch (e) {
     throw new ServerLinkError('failed', e instanceof Error ? e.message : String(e));
   }
-  if (res.status === 401) throw new ServerLinkError('auth', 'the server needs a valid token');
-  const text = await res.text();
-  if (!res.ok) throw new ServerLinkError('failed', text.trim() || `HTTP ${res.status}`);
-  return text;
+  if (!res.ok) throw await failure(res);
+  return res.text();
 }
