@@ -41,7 +41,7 @@
   - `Tls`：SNI、ALPN、跳过校验、uTLS 指纹、证书指纹、Reality、ECH、客户端证书。
 - `groups: Vec<Group>`：策略组。`GroupKind` 有 select、url-test、fallback、load-balance（含策略）、relay、`Other`。
 - `rules: Vec<Rule>`：规则。`Matcher` 覆盖 mihomo 的全部常见匹配项（DOMAIN 系、GEOSITE/GEOIP、IP-CIDR、ASN、端口、进程、UID、网络、DSCP、RULE-SET、AND/OR/NOT 等），以及 sub-rules。
-- `rule_providers`、`proxy_providers`：规则集和远程节点列表。
+- `rule_providers`、`proxy_providers`：规则集和远程节点列表（代理集合）。
 - `dns: Option<Dns>`、`general`（端口、模式、控制器）、`tun`、`hosts`、`sub_rules`。
 - `extra`：源配置里没有建模的顶层键，按原顺序保留，目标支持就原样写出。
 
@@ -68,11 +68,26 @@
 pub trait Target {
     fn id(&self) -> &'static str;          // 命令行用的名字：mihomo、sing-box
     fn extension(&self) -> &'static str;   // 文件扩展名
+    // 客户端自己能读哪些类型的代理集合（http、file、inline），默认都不能
+    fn reads_proxy_providers(&self, kind: &str) -> bool { false }
+    // 把 IR 写成自己的格式
+    fn emit(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String;
+    // 入口：先把客户端读不了、但 submorph 拿得到内容的代理集合写成节点，再 emit
     fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String;
 }
 ```
 
 新加一个客户端（Surge、Stash、Loon、Quantumult X、Shadowrocket、Surfboard、Egern、V2Ray）就是新加一个实现 `Target` 的模块，并在 `output::targets()` 里注册。它只需要关心「怎么把 IR 写成自己的格式」以及「哪些东西写不出来，要报什么诊断」。输入端同理：新输入格式只需产出 `Config`。
+
+### 代理集合（`proxy_providers.rs`）
+
+mihomo 能读全部三种代理集合，Stash 和 Clash 读 http / file，Loon、Quantumult X、Egern 只读 http 订阅；sing-box、Surge、Surfboard、Shadowrocket 和分享链接一种都读不了。对客户端读不了的代理集合，只要 submorph 拿得到内容（`inline` 集合的 `payload`，或调用方放进 `ConvertOptions::proxy_provider_contents` 的下载内容），就按 mihomo 的方式把节点写进配置：
+
+- 先用集合自己的 `filter`、`exclude-filter`、`exclude-type` 按原名筛选，再套 `override`（`proxy-name`、`additional-prefix/suffix` 改名，以及 udp、tfo、mptcp、skip-cert-verify、dialer-proxy、interface-name、routing-mark、ip-version、up/down、udp-over-tcp）。
+- `use` 了这个集合的策略组，按组自己的过滤器（看改名后的名字）加入这些节点；`include-all` 本来就包含集合节点，`include-all-proxies` 只包含配置自己的节点，必要时先展开。
+- 与已有节点重名时改名并报告；每个写入的集合给一条 info，说明这是转换时的快照。
+
+命令行和 `submorph serve`（`/sub`、`POST /convert`）默认下载这些 http 集合（经过同样的私有地址防护，最多 16 个），`--no-fetch-providers` / `fetch_providers=0` 关闭。网页版、WebAssembly 和 `/api/convert` 不下载。没有内容的集合留给目标报告；某个策略组因此只剩 DIRECT 时，会单独给一条警告。
 
 ### mihomo
 
@@ -84,7 +99,10 @@ pub trait Target {
 - 用户可以用 `--provider NAME=FILE` 提供规则集内容，内联成 sing-box 的 inline 规则集。
 - DNS 用 1.12 的新服务器格式（`type` + `server`），fake-ip、规则、策略都转。
 - sing-box 没有 fallback 和 load-balance 策略组，转成 urltest 并报告；没有 SSR，丢弃并报告。
-- 裸节点列表（没有策略组和规则）会补一个 `PROXY` 选择组、最终规则和本地 mixed 入站，保证输出能直接用；`--no-defaults` 关掉。
+- 入站：`mixed-port` 等端口、`tun`，以及 mihomo 的 `listeners`（mixed、http、socks、redir、tproxy、tun、tunnel、shadowsocks、vmess）和 `tunnels`（转成带 `override_address` 的 direct 入站）。`authentication` 用于没有自己 `users` 的 HTTP / SOCKS / mixed 入站。监听器或隧道指定了 `proxy`（或监听器指定了子规则 `rule`）时，生成按入站匹配的路由规则，排在 DNS 劫持和其他所有规则之前，与 mihomo 一样先于规则列表处理；子规则没匹配上的流量走 DIRECT。
+- 其余 sing-box 没有对应项的顶层设置逐个报告；`external-ui` / `external-ui-url` 写进 Clash API。
+- Clash API 的 `default_mode` 用小写（`rule` / `global` / `direct`）。有选择组时开启 `cache_file`，重启后保留选择（对应 mihomo 默认开启的 `profile.store-selected`；设为 `false` 则不开启）；fake-ip 时同时 `store_fakeip`（`profile.store-fake-ip: false` 关闭）。
+- 裸节点列表（没有策略组和规则）会补一个 `PROXY` 选择组、最终规则；整份配置一个入站都没有时，再补一个本地 mixed 入站，保证输出能直接用；`--no-defaults` 关掉。
 
 ## 诊断（`diag.rs`）
 

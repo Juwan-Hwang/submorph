@@ -143,7 +143,9 @@ mihomo、sing-box、Clash、Stash、Surge、Surfboard、Quantumult X、Loon、Sh
 | V2Ray / Xray（Base64） | `v2ray` | `v2rayn` `xray` `base64` | 由 submorph 读回检查 |
 | 纯分享链接 | `uri` | `links` | 由 submorph 读回检查 |
 
-sing-box 输出采用 1.12+ 格式：规则使用 `rule_set`，不再使用已移除的 `geoip` / `geosite` 字段，DNS 使用新的服务器格式。`clash` 面向原版 Clash 和 Premium 内核；`clash-meta` 仍然指 mihomo。
+sing-box 输出采用 1.12+ 格式：规则使用 `rule_set`，不再使用已移除的 `geoip` / `geosite` 字段，DNS 使用新的服务器格式。mihomo 的 `listeners` 和 `tunnels` 转成入站。`clash` 面向原版 Clash 和 Premium 内核；`clash-meta` 仍然指 mihomo。
+
+代理集合（proxy-providers）在客户端自己能读时保持原样（mihomo，以及 Stash、Clash、Loon、Quantumult X、Egern 的 http 集合）。其他客户端由命令行和 `submorph serve` 下载集合，按 mihomo 的方式套用集合的 `filter`、`exclude-filter`、`exclude-type` 和 `override`，把节点写进输出；`--no-fetch-providers` 可以关闭。网页版不下载代理集合，会逐个报告，并指出因此只剩 DIRECT 的策略组。
 
 ## 快速上手
 
@@ -200,6 +202,9 @@ options:
   -o, --output FILE        write the config to FILE instead of stdout
       --provider NAME=FILE inline a rule provider's list (repeatable)
       --no-defaults        do not add a group, final rule or port to bare node lists
+      --no-fetch-providers do not download proxy providers; by default those the
+                           target cannot read are downloaded and their nodes
+                           written into the output
       --diagnostics FMT    text (default, to stderr), json (to stderr) or none
       --strict             exit with status 2 when any item was dropped
       --user-agent UA      User-Agent for URL inputs (default: clash.meta submorph/VERSION)
@@ -274,10 +279,10 @@ options:
 
 | 接口 | 作用 |
 |---|---|
-| `GET /sub?target=ID&url=URL[&url=URL…]` | 抓取、合并并转换。可选参数：`strict=1`（有内容被丢弃时返回 422）、`add_defaults=0`、`ua=`、`filename=`。会传回 `subscription-userinfo`，并附加 `X-Submorph-Diagnostics: error=N; warning=N; info=N`。 |
+| `GET /sub?target=ID&url=URL[&url=URL…]` | 抓取、合并并转换。可选参数：`strict=1`（有内容被丢弃时返回 422）、`add_defaults=0`、`fetch_providers=0`（不下载目标读不了的代理集合）、`ua=`、`filename=`。会传回 `subscription-userinfo`，并附加 `X-Submorph-Diagnostics: error=N; warning=N; info=N`。 |
 | `GET /s/TOKEN` | 短链接，等同于生成它的那个 `/sub`。 |
-| `POST /convert?target=ID` | 请求体是订阅原文，返回转换结果，例如 `curl --data-binary @sub.yaml`。 |
-| `POST /api/convert`、`POST /api/matrix` | 网页版使用的 JSON 接口，结果与 WebAssembly 引擎相同。 |
+| `POST /convert?target=ID` | 请求体是订阅原文，返回转换结果，例如 `curl --data-binary @sub.yaml`。参数同 `/sub`，同样会下载代理集合。 |
+| `POST /api/convert`、`POST /api/matrix` | 网页版使用的 JSON 接口，结果与 WebAssembly 引擎相同（不下载代理集合）。 |
 | `POST /api/short` | `{"link": "<一个 /sub 链接或其查询串>"}` → `{"ok": true, "path": "/s/…"}` |
 | `GET /api/fetch?url=URL` | 返回未转换的订阅原文。服务商不允许浏览器跨域访问（CORS）时，网页版用它获取订阅。 |
 | `GET /api/health` | 供网页版读取的服务器信息，始终不需要令牌。 |
@@ -310,7 +315,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`default-features = false` 不包含命令行和它的 HTTP 客户端。多个输入用 `convert_sources`；原始字节（UTF-16、无效 UTF-8）用 `convert_bytes`。
+`default-features = false` 不包含命令行和它的 HTTP 客户端。多个输入用 `convert_sources`；原始字节（UTF-16、无效 UTF-8）用 `convert_bytes`。开启 `fetch` 特性时，`fetch::convert_sources` 会顺带下载目标读不了的代理集合；不开启时，可以把集合内容放进 `ConvertOptions::proxy_provider_contents`。
 
 ## 隐私
 
@@ -319,7 +324,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | 网页版：粘贴文本或打开文件 | 没有。转换在浏览器里完成。 |
 | 网页版：填写订阅链接 | 浏览器直接抓取订阅。服务商不允许浏览器跨域访问（CORS）时，由网站的服务器代为抓取（`/api/fetch`），原样返回、不做转换；服务器能看到链接和内容，但都不记录。 |
 | 自动更新链接（`/sub`） | 每次客户端更新订阅，托管该链接的服务器都会抓取并转换你的订阅。如果介意，请用 `submorph serve` 自己部署。 |
-| 命令行 | 只有你的电脑向订阅链接发出的请求，没有其他。 |
+| 命令行 | 只有你的电脑向订阅链接（以及目标客户端读不了的代理集合链接）发出的请求，没有其他。 |
 
 ## 如何测试
 

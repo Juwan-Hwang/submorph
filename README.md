@@ -164,8 +164,17 @@ the rest add their nodes.
 | Plain share links | `uri` | `links` | read back by submorph |
 
 sing-box output uses the 1.12+ format: `rule_set` instead of the removed
-`geoip` / `geosite` fields, and the new DNS server format. `clash` targets
+`geoip` / `geosite` fields, and the new DNS server format. mihomo
+`listeners` and `tunnels` become inbounds. `clash` targets
 the original Clash and Premium cores; `clash-meta` still means mihomo.
+
+Proxy providers stay providers where the client reads them (mihomo, and the
+http ones in Stash, Clash, Loon, Quantumult X and Egern). For every other
+client the CLI and `submorph serve` download them and write their nodes into
+the output, with the provider's `filter`, `exclude-filter`, `exclude-type` and
+`override` applied as mihomo would; `--no-fetch-providers` turns that off. The
+web app does not download them: it reports each provider, and any group left
+with only DIRECT.
 
 ## Quick start
 
@@ -225,6 +234,9 @@ options:
   -o, --output FILE        write the config to FILE instead of stdout
       --provider NAME=FILE inline a rule provider's list (repeatable)
       --no-defaults        do not add a group, final rule or port to bare node lists
+      --no-fetch-providers do not download proxy providers; by default those the
+                           target cannot read are downloaded and their nodes
+                           written into the output
       --diagnostics FMT    text (default, to stderr), json (to stderr) or none
       --strict             exit with status 2 when any item was dropped
       --user-agent UA      User-Agent for URL inputs (default: clash.meta submorph/VERSION)
@@ -306,10 +318,10 @@ Environment variables: `SUBMORPH_LISTEN`, `SUBMORPH_TOKEN` and
 
 | Endpoint | What it does |
 |---|---|
-| `GET /sub?target=ID&url=URL[&url=URL…]` | Fetch, merge and convert. Optional `strict=1` (422 when anything was dropped), `add_defaults=0`, `ua=`, `filename=`. Passes `subscription-userinfo` through and adds `X-Submorph-Diagnostics: error=N; warning=N; info=N`. |
+| `GET /sub?target=ID&url=URL[&url=URL…]` | Fetch, merge and convert. Optional `strict=1` (422 when anything was dropped), `add_defaults=0`, `fetch_providers=0` (do not download proxy providers the target cannot read), `ua=`, `filename=`. Passes `subscription-userinfo` through and adds `X-Submorph-Diagnostics: error=N; warning=N; info=N`. |
 | `GET /s/TOKEN` | A short link; same as the `/sub` it was made from. |
-| `POST /convert?target=ID` | Raw subscription in the body, config out: `curl --data-binary @sub.yaml`. |
-| `POST /api/convert`, `POST /api/matrix` | The web app's JSON contract; same results as the WebAssembly engine. |
+| `POST /convert?target=ID` | Raw subscription in the body, config out: `curl --data-binary @sub.yaml`. Same options as `/sub`; proxy providers are downloaded likewise. |
+| `POST /api/convert`, `POST /api/matrix` | The web app's JSON contract; same results as the WebAssembly engine (proxy providers are not downloaded). |
 | `POST /api/short` | `{"link": "<a /sub link or its query>"}` → `{"ok": true, "path": "/s/…"}` |
 | `GET /api/fetch?url=URL` | The raw subscription, unconverted, for the web app when a provider blocks browsers (CORS). |
 | `GET /api/health` | Server info for the web app. Never needs the token. |
@@ -347,7 +359,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 `default-features = false` leaves out the CLI and its HTTP client. For several
 inputs use `convert_sources`; for raw bytes (UTF-16, invalid UTF-8),
-`convert_bytes`.
+`convert_bytes`. With the `fetch` feature, `fetch::convert_sources` also
+downloads the proxy providers the target cannot read; without it, pass their
+contents in `ConvertOptions::proxy_provider_contents`.
 
 ## Privacy
 
@@ -356,7 +370,7 @@ inputs use `convert_sources`; for raw bytes (UTF-16, invalid UTF-8),
 | Web app, pasted text or opened file | Nothing. Conversion runs in your browser. |
 | Web app, subscription URL | Your browser fetches it directly. If the provider blocks browsers (CORS), the site's server fetches it for you (`/api/fetch`) and returns it unconverted; it sees the URL and the content but logs neither. |
 | Auto-update link (`/sub`) | The server that hosts the link fetches and converts your subscription each time a client refreshes. Run your own with `submorph serve` if that matters to you. |
-| Command line | Nothing but your own request to the subscription URL, made from your computer. |
+| Command line | Nothing but your own requests to the subscription URL (and to the proxy providers the target client cannot read), made from your computer. |
 
 ## How it's tested
 
