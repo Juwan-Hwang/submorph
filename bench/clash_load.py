@@ -55,6 +55,7 @@ TOOLS = {
     'subconverter-tindy': 'clash',
     'subconverter-asd': 'clash',
     'subconverter-mcx': 'clash',
+    'subconverter-ext': 'clash',
     # Sublink Worker has one Clash builder (mihomo fields); a `clash/` user
     # agent only switches its rule sets from MRS to YAML.
     'sublink-worker': 'clash/v1.18.0',

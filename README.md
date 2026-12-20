@@ -90,7 +90,7 @@ own server only when clients need a link to refresh.
 <td width="33%" valign="top">
 
 **Fast and light**<br>
-5,000 nodes to mihomo in 0.19 s with 26 MB peak memory, the fastest of
+5,000 nodes to mihomo in 0.09 s with 26 MB peak memory, the fastest of
 every tool benchmarked.
 
 </td>
@@ -102,28 +102,33 @@ every tool benchmarked.
 Numbers from the [offline benchmark](docs/benchmark.md) (December 2026, 2-core
 arm64, fake hosts and keys, no network)<sup>[1]</sup>.
 
-| | **submorph** | Sub-Store | Sublink Worker | subconverter<sup>[2]</sup> | SubBoost |
-|---|:---:|:---:|:---:|:---:|:---:|
-| Nodes kept → mihomo | **97/97** | 86/97 | 71/97 | 74/97 | 86/97 |
-| Nodes kept → sing-box | **95/95** | 84/95 | 81/95 | 72/95 | — |
-| Loads in mihomo | **6/6** | 5/6 | 2/6 | 5/6 | 4/6 |
-| Loads in sing-box 1.12 and 1.14 | **6/6** | 3/6 | 0/6 | 0/6 | — |
-| Loads in Clash Premium | **6/6** | 1/6 | 0/6 | 0/6 | — |
-| Own rules kept (16 in `full.yaml`) | **16/16** | nodes only | 0/16 | 0/16 | 0/16 |
-| Dropped items named (named / dropped) | **6 / 6** | 0 / 22 | 1 / 161 | 0 / 178 | 0 / 61 |
-| Bad inputs clearly rejected | **7/7** | 0/7 | 1/7 | 3/7 | 3/7 |
-| Time, 5,000 nodes → mihomo | **0.19 s** | 3.75 s | 29.07 s | 1.94 s | 0.65 s |
-| Peak memory, same run | **26 MB** | 220 MB | 70 MB | 110 MB | 109 MB |
+| | **submorph** | Sub-Store | Sublink Worker | subconverter<sup>[2]</sup> | SubConverter-Extended | SubBoost |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|
+| Nodes kept → mihomo | **97/97** | 86/97 | 71/97 | 74/97 | 81/97 | 86/97 |
+| Nodes kept → sing-box | **95/95** | 84/95 | 81/95 | 72/95 | 91/95 | — |
+| Loads in mihomo | **6/6** | 5/6 | 2/6 | 5/6 | 4/6 | 4/6 |
+| Loads in sing-box 1.12 and 1.14 | **6/6** | 3/6 | 0/6 | 0/6 | 0/6<sup>[3]</sup> | — |
+| Loads in Clash Premium | **6/6** | 1/6 | 0/6 | 0/6 | 0/6 | — |
+| Own rules kept (16 in `full.yaml`) | **16/16** | nodes only | 0/16 | 0/16 | 0/16 | 0/16 |
+| Dropped items named (named / dropped) | **6 / 6** | 0 / 22 | 0 / 149 | 0 / 178 | 0 / 150 | 0 / 61 |
+| Bad inputs clearly rejected | **7/7** | 0/7 | 0/7 | 3/7 | 0/7 | 3/7 |
+| Time, 5,000 nodes → mihomo | **0.09 s** | 1.35 s | 23.53 s | 2.00 s | 0.25 s<sup>[4]</sup> | 0.67 s |
+| Peak memory, same run | **26 MB** | 150 MB | 71 MB | 110 MB | 83 MB<sup>[4]</sup> | 111 MB |
 
 Where it's a tie, it's a tie: on Clash YAML/JSON and share-link input,
 Sub-Store and SubBoost also keep 100% of nodes with 100% of fields correct.
-submorph's lead on node counts comes only from sing-box JSON input, which
-they don't read. Sublink Worker also keeps all 6 groups and all 6 DNS servers
-of `full.yaml` (but replaces its 16 rules with 13 of its own).
+submorph's lead over them on node counts comes only from sing-box JSON input,
+which they don't read. SubConverter-Extended also keeps 17/17 nodes with 100%
+of fields on Clash YAML/JSON → mihomo, and its sing-box output loads in
+sing-box 1.14 as often as submorph's (6/6). Sublink Worker also keeps all 6
+groups and all 6 DNS servers of `full.yaml` (but replaces its 16 rules with 13
+of its own).
 
 <sub>
-[1] Versions: Sub-Store 2.44.18, Sublink Worker 2.4.2, subconverter v0.9.9, SubBoost <code>@subboost/core</code> 0.1.0, mihomo v1.19.34, sing-box 1.12.12 and 1.14.4, Clash Premium 2023.08.17. Node counts cover 5 samples, load checks 6. "—" means the tool has no such target or the case wasn't run. Times for Node/Python tools include process start-up; subconverter's don't (it was measured as a running server). The benchmark found 4 bugs in submorph's input parsers; they were fixed afterwards and the numbers were not re-run. Full method, every sample and the cases where submorph is behind are in <a href="docs/benchmark.md">docs/benchmark.md</a>.<br>
-[2] The actively maintained asdlokj1qpi233 fork. The original tindy2013 build and the MetaCubeX fork score lower; see the benchmark.
+[1] Run on 2026-12-20. Versions: Sub-Store 2.44.55, Sublink Worker 2.5.0, subconverter v0.9.9, SubConverter-Extended v1.16.0, SubBoost <code>@subboost/core</code> 0.1.0, mihomo v1.19.34, sing-box 1.12.12 and 1.14.10, Clash Premium 2023.08.17. Node counts cover 5 samples, load checks 6. "—" means the tool has no such target or the case wasn't run. Times for Node/Python tools include process start-up; the subconverter builds' don't (they were measured as a running server). The earlier run (2026-12-16) found 4 bugs in submorph's input parsers; they are fixed, and these numbers are from after the fix. Full method, every sample and the cases where submorph is behind are in <a href="docs/benchmark.md">docs/benchmark.md</a>.<br>
+[2] The actively maintained asdlokj1qpi233 fork. The original tindy2013 build and the MetaCubeX fork score lower; see the benchmark.<br>
+[3] It writes fields sing-box 1.12 doesn't know; in sing-box 1.14 all 6 load.<br>
+[4] Node list only (<code>list=true</code>): its Clash target turns a remote subscription into a <code>proxy-providers</code> entry instead of converting it, and a 5,000-node file is too large to pass inline.
 </sub>
 
 ## Formats

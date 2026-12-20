@@ -44,6 +44,7 @@ TOOLS = {
     'subconverter-tindy': {'surge': 'surge&ver=4', 'surfboard': 'surfboard', 'quantumultx': 'quanx', 'loon': 'loon', 'clash': 'clash'},
     'subconverter-asd': {'surge': 'surge&ver=4', 'surfboard': 'surfboard', 'quantumultx': 'quanx', 'loon': 'loon', 'clash': 'clash'},
     'subconverter-mcx': {'surge': 'surge&ver=4', 'surfboard': 'surfboard', 'quantumultx': 'quanx', 'loon': 'loon', 'clash': 'clash'},
+    'subconverter-ext': {'surge': 'surge&ver=4', 'surfboard': 'surfboard', 'quantumultx': 'quanx', 'loon': 'loon', 'clash': 'clash'},
 }
 SURGE_LIKE = {'surge', 'surfboard', 'loon', 'shadowrocket'}
 REPARSE = {'surge', 'surfboard', 'loon', 'quantumultx', 'clash', 'stash'}
@@ -95,7 +96,7 @@ def wrap(target, text):
 
 def sc_call(tool, arg, path):
     tgt, _, extra = arg.partition('&')
-    q = {'target': tgt, 'url': run.sc_url_param(path)}
+    q = run.sc_query(tool, tgt, path)
     if extra:
         k, _, v = extra.partition('=')
         q[k] = v

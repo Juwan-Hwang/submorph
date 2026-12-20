@@ -5,8 +5,8 @@
 #
 # CONVERTERS points at the directory holding the competitors' sources and
 # the core binaries (bin/sing-box-1.12.12, bin/sing-box (1.14.x), bin/mihomo,
-# bin/sc-asd, bin/sc-tindy, bin/sc-mcx). Default: ../converters next to the
-# repository.
+# bin/sc-asd, bin/sc-tindy, bin/sc-mcx, bin/sc-ext/SubConverter-Extended).
+# Default: ../converters next to the repository.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 CONV="${CONVERTERS:-$(cd "$HERE/../.." && pwd)/converters}"
@@ -43,12 +43,36 @@ for fork in sc-tindy sc-asd sc-mcx; do
   src="$CONV/bin/$fork/subconverter"
   dst="$CACHE/$fork"
   if [ ! -d "$dst" ]; then
-    cp -r "$src" "$dst"
+    cp -R "$src" "$dst"
     [ -f "$dst/pref.toml" ] || cp "$dst/pref.example.toml" "$dst/pref.toml"
   fi
   sed -i -E "s/^port = [0-9]+/port = $port/; s/^listen = .*/listen = \"127.0.0.1\"/" "$dst/pref.toml"
   port=$((port + 1))
 done
+# SubConverter-Extended v1.16.0 (Aethersailor; GPL-3.0), linux-arm64 release
+# (bin/sc-ext/SubConverter-Extended). Its portable layout keeps the config in
+# base/pref.toml and starts through start.sh with a bundled glibc loader. It
+# always applies an external config, by default Custom_Clash.ini fetched from
+# jsDelivr; a copy of that file (bin/sc-ext/Custom_Clash.ini, fetched once)
+# is used from disk instead so the run stays offline. Auto-update is skipped
+# by run.py (SUBCONVERTER_SKIP_AUTO_UPDATE).
+src="$CONV/bin/sc-ext/SubConverter-Extended"
+dst="$CACHE/sc-ext"
+if [ -d "$src" ]; then
+  [ -d "$dst" ] || cp -R "$src" "$dst"
+  [ -f "$CONV/bin/sc-ext/Custom_Clash.ini" ] || curl -fsSL -o "$CONV/bin/sc-ext/Custom_Clash.ini" \
+    "https://testingcf.jsdelivr.net/gh/Aethersailor/Custom_OpenClash_Rules@refs/heads/main/cfg/Custom_Clash.ini"
+  cp "$CONV/bin/sc-ext/Custom_Clash.ini" "$dst/base/Custom_Clash.ini"
+  # For targets other than clash it downloads and converts the remote
+  # clash-domain / clash-classic rule sets while converting, which cannot
+  # work offline; run.py asks those targets for this copy without them.
+  grep -vE '^ruleset=.*,(clash-domain|clash-classic|clash-ipcidr):https?://' \
+    "$dst/base/Custom_Clash.ini" > "$dst/base/Custom_Clash.offline.ini"
+  [ -f "$dst/base/pref.toml" ] || cp "$dst/base/pref.example.toml" "$dst/base/pref.toml"
+  sed -i -E "s/^port = [0-9]+/port = $port/; s/^listen = .*/listen = \"127.0.0.1\"/; s|^default_external_config = .*|default_external_config = \"Custom_Clash.ini\"|" "$dst/base/pref.toml"
+else
+  echo "warning: $src missing; subconverter ext will fail"
+fi
 # memtime: process time and peak RSS (stand-in for /usr/bin/time).
 "${CC:-cc}" -O2 -o "$CACHE/memtime" "$HERE/runners/memtime.c" 2>/dev/null || gcc -O2 -o "$CACHE/memtime" "$HERE/runners/memtime.c" \
   || echo "warning: no C compiler; run.py measures RSS from Python (includes ~12 MB of Python)"

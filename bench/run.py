@@ -34,8 +34,12 @@ ERROR_SAMPLES = sorted(os.listdir(os.path.join(SAMPLES, 'errors'))) if os.path.i
 LARGE_SAMPLES = ['large.yaml', 'large.b64']
 TARGETS = ['mihomo', 'sing-box']
 
-SC_PORTS = {'subconverter-tindy': 25501, 'subconverter-asd': 25502, 'subconverter-mcx': 25503}
-SC_DIRS = {'subconverter-tindy': 'sc-tindy', 'subconverter-asd': 'sc-asd', 'subconverter-mcx': 'sc-mcx'}
+SC_PORTS = {'subconverter-tindy': 25501, 'subconverter-asd': 25502, 'subconverter-mcx': 25503, 'subconverter-ext': 25504}
+SC_DIRS = {'subconverter-tindy': 'sc-tindy', 'subconverter-asd': 'sc-asd', 'subconverter-mcx': 'sc-mcx', 'subconverter-ext': 'sc-ext'}
+# SubConverter-Extended's portable release starts through start.sh (bundled
+# glibc loader, config in base/pref.toml); skip its self-update check.
+SC_CMDS = {'subconverter-ext': ['./start.sh']}
+SC_ENV = {'subconverter-ext': {'SUBCONVERTER_SKIP_AUTO_UPDATE': '1'}}
 
 # tool -> target -> how it is asked for that target (None: not offered)
 TOOLS = {
@@ -45,16 +49,18 @@ TOOLS = {
     'subconverter-tindy': {'mihomo': 'clash', 'sing-box': None},
     'subconverter-asd': {'mihomo': 'clash', 'sing-box': 'singbox'},
     'subconverter-mcx': {'mihomo': 'clash', 'sing-box': 'singbox'},
+    'subconverter-ext': {'mihomo': 'clash', 'sing-box': 'singbox'},
     'subboost': {'mihomo': 'mihomo', 'sing-box': None},
     'configflow': {'mihomo': 'mihomo', 'sing-box': None},
 }
 TOOL_INFO = {
     'submorph': 'this project',
-    'sub-store': 'Sub-Store 2.44.18 proxy-utils (also the core of SubCase, and what ConfigFlow calls for links)',
+    'sub-store': 'Sub-Store 2.44.55 proxy-utils (also the core of SubCase, and what ConfigFlow calls for links)',
     'sublink-worker': 'Sublink Worker (sublink-worker builders; also deployed at sub.haitunt.org)',
     'subconverter-tindy': 'subconverter v0.9.0 release, tindy2013 (backend of sub-web.wcc.best)',
     'subconverter-asd': 'subconverter v0.9.9, asdlokj1qpi233 fork (the active fork; sub-web style sites such as sub.v1.mk, amyconvert.com, sublink.dev run subconverter backends)',
     'subconverter-mcx': 'subconverter v0.9.2 (reports v0.9.1-mihomo), MetaCubeX fork',
+    'subconverter-ext': 'SubConverter-Extended v1.16.0 release, Aethersailor fork (default_external_config cleared)',
     'subboost': 'SubBoost @subboost/core parser and Clash generator',
     'configflow': 'ConfigFlow backend parser and Mihomo node converter',
 }
@@ -117,7 +123,8 @@ class SubconverterServers:
 
     def start(self, tool):
         d = os.path.join(CACHE, SC_DIRS[tool])
-        p = subprocess.Popen(['./subconverter'], cwd=d, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        env = dict(os.environ, **SC_ENV.get(tool, {}))
+        p = subprocess.Popen(SC_CMDS.get(tool, ['./subconverter']), cwd=d, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         self.procs[tool] = p
         for _ in range(100):
             try:
@@ -144,12 +151,58 @@ class SubconverterServers:
             self.stop(t)
 
 
-def sc_url_param(path):
+# SubConverter-Extended reads local files only from its own trusted config
+# (a /sub request naming a file path is refused as an untrusted source), and
+# its clash target turns an http(s) subscription into a proxy-provider that
+# mihomo fetches later instead of converting it. So it gets each file inline
+# as a data: URL, which it parses on the server for every target. The large
+# samples exceed its request size limit as data: URLs; those are served from
+# a loopback HTTP server, and the clash target asks for the node list
+# (list=true), its only server-side conversion of a remote subscription.
+# setup.sh points its default external config (normally fetched from
+# jsDelivr) at a local copy.
+SAMPLE_HTTP_PORT = 25599
+SC_INLINE = {'subconverter-ext'}
+_sample_server = None
+
+
+def sample_server():
+    """Serves bench/samples on loopback (started once, in a daemon thread)."""
+    global _sample_server
+    if _sample_server is None:
+        import functools, http.server, threading
+        class Quiet(http.server.SimpleHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+        handler = functools.partial(Quiet, directory=SAMPLES)
+        _sample_server = http.server.ThreadingHTTPServer(('127.0.0.1', SAMPLE_HTTP_PORT), handler)
+        threading.Thread(target=_sample_server.serve_forever, daemon=True).start()
+    return _sample_server
+
+
+def sc_url_param(path, tool=None):
     # A sub-web front end sends pasted links joined by '|'; a subscription
     # (file or Base64) is passed as its location.
     if path.endswith('links.txt'):
         return '|'.join(l.strip() for l in open(path) if l.strip())
+    if tool in SC_INLINE:
+        if os.path.basename(path) in LARGE_SAMPLES:
+            sample_server()
+            return f'http://127.0.0.1:{SAMPLE_HTTP_PORT}/' + urllib.parse.quote(os.path.basename(path))
+        import base64
+        return 'data:text/plain;base64,' + base64.b64encode(open(path, 'rb').read()).decode()
     return path
+
+
+def sc_query(tool, target_arg, path):
+    q = {'target': target_arg, 'url': sc_url_param(path, tool)}
+    if tool in SC_INLINE and target_arg == 'clash' and os.path.basename(path) in LARGE_SAMPLES:
+        q['list'] = 'true'
+    if tool in SC_INLINE and target_arg != 'clash':
+        # Its default external config minus the remote rule sets it would
+        # download while converting for these targets (see setup.sh).
+        q['config'] = 'Custom_Clash.offline.ini'
+    return q
 
 
 def run_one(tool, target_arg, path, out_path, servers):
@@ -166,7 +219,7 @@ def run_one(tool, target_arg, path, out_path, servers):
     elif tool == 'configflow':
         rc, _, err, s, m = timed([os.path.join(CACHE, 'cfvenv', 'bin', 'python'), os.path.join(HERE, 'runners', 'configflow.py'), path, out_path], env=env)
     elif tool.startswith('subconverter'):
-        q = urllib.parse.urlencode({'target': target_arg, 'url': sc_url_param(path)})
+        q = urllib.parse.urlencode(sc_query(tool, target_arg, path))
         url = f'http://127.0.0.1:{SC_PORTS[tool]}/sub?{q}'
         t0 = time.perf_counter()
         try:

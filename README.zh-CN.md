@@ -80,7 +80,7 @@ mihomo、sing-box、Clash、Stash、Surge、Surfboard、Quantumult X、Loon、Sh
 <td width="33%" valign="top">
 
 **速度快，占用少**<br>
-5000 个节点转 mihomo 用时 0.19 秒，峰值内存 26 MB，是对比基准里所有工具中最快的。
+5000 个节点转 mihomo 用时 0.09 秒，峰值内存 26 MB，是对比基准里所有工具中最快的。
 
 </td>
 </tr>
@@ -90,24 +90,26 @@ mihomo、sing-box、Clash、Stash、Surge、Surfboard、Quantumult X、Loon、Sh
 
 数据来自[离线对比基准](docs/benchmark.md)（2026 年 12 月，2 核 arm64，样例中的主机和密钥都是假的，全程断网）<sup>[1]</sup>。
 
-| | **submorph** | Sub-Store | Sublink Worker | subconverter<sup>[2]</sup> | SubBoost |
-|---|:---:|:---:|:---:|:---:|:---:|
-| 保留的节点 → mihomo | **97/97** | 86/97 | 71/97 | 74/97 | 86/97 |
-| 保留的节点 → sing-box | **95/95** | 84/95 | 81/95 | 72/95 | — |
-| 能被 mihomo 加载 | **6/6** | 5/6 | 2/6 | 5/6 | 4/6 |
-| 能被 sing-box 1.12 和 1.14 加载 | **6/6** | 3/6 | 0/6 | 0/6 | — |
-| 能被 Clash Premium 加载 | **6/6** | 1/6 | 0/6 | 0/6 | — |
-| 保留原有规则（`full.yaml` 的 16 条） | **16/16** | 只转节点 | 0/16 | 0/16 | 0/16 |
-| 丢失项被点名（点名 / 丢失） | **6 / 6** | 0 / 22 | 1 / 161 | 0 / 178 | 0 / 61 |
-| 坏输入被拒绝并说明原因 | **7/7** | 0/7 | 1/7 | 3/7 | 3/7 |
-| 用时：5000 个节点 → mihomo | **0.19 s** | 3.75 s | 29.07 s | 1.94 s | 0.65 s |
-| 峰值内存：同一次运行 | **26 MB** | 220 MB | 70 MB | 110 MB | 109 MB |
+| | **submorph** | Sub-Store | Sublink Worker | subconverter<sup>[2]</sup> | SubConverter-Extended | SubBoost |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|
+| 保留的节点 → mihomo | **97/97** | 86/97 | 71/97 | 74/97 | 81/97 | 86/97 |
+| 保留的节点 → sing-box | **95/95** | 84/95 | 81/95 | 72/95 | 91/95 | — |
+| 能被 mihomo 加载 | **6/6** | 5/6 | 2/6 | 5/6 | 4/6 | 4/6 |
+| 能被 sing-box 1.12 和 1.14 加载 | **6/6** | 3/6 | 0/6 | 0/6 | 0/6<sup>[3]</sup> | — |
+| 能被 Clash Premium 加载 | **6/6** | 1/6 | 0/6 | 0/6 | 0/6 | — |
+| 保留原有规则（`full.yaml` 的 16 条） | **16/16** | 只转节点 | 0/16 | 0/16 | 0/16 | 0/16 |
+| 丢失项被点名（点名 / 丢失） | **6 / 6** | 0 / 22 | 0 / 149 | 0 / 178 | 0 / 150 | 0 / 61 |
+| 坏输入被拒绝并说明原因 | **7/7** | 0/7 | 0/7 | 3/7 | 0/7 | 3/7 |
+| 用时：5000 个节点 → mihomo | **0.09 s** | 1.35 s | 23.53 s | 2.00 s | 0.25 s<sup>[4]</sup> | 0.67 s |
+| 峰值内存：同一次运行 | **26 MB** | 150 MB | 71 MB | 110 MB | 83 MB<sup>[4]</sup> | 111 MB |
 
-持平的地方照实说：在 Clash YAML / JSON 和分享链接输入上，Sub-Store 和 SubBoost 同样保留了 100% 的节点，字段也全部正确；submorph 在节点数上的领先只来自 sing-box JSON 输入，这两个工具读不了这种格式。Sublink Worker 也完整保留了 `full.yaml` 的 6 个策略组和 6 个 DNS 服务器（但把 16 条规则换成了它自己的 13 条）。
+持平的地方照实说：在 Clash YAML / JSON 和分享链接输入上，Sub-Store 和 SubBoost 同样保留了 100% 的节点，字段也全部正确；submorph 对它们在节点数上的领先只来自 sing-box JSON 输入，这两个工具读不了这种格式。SubConverter-Extended 在 Clash YAML / JSON → mihomo 上也保留了 17/17 个节点、字段全部正确，它的 sing-box 输出在 sing-box 1.14 上和 submorph 一样 6/6 能加载。Sublink Worker 也完整保留了 `full.yaml` 的 6 个策略组和 6 个 DNS 服务器（但把 16 条规则换成了它自己的 13 条）。
 
 <sub>
-[1] 版本：Sub-Store 2.44.18、Sublink Worker 2.4.2、subconverter v0.9.9、SubBoost <code>@subboost/core</code> 0.1.0、mihomo v1.19.34、sing-box 1.12.12 和 1.14.4、Clash Premium 2023.08.17。节点数统计 5 个样例，加载检查 6 个样例。「—」表示该工具没有这个目标，或这一项没有测。Node / Python 工具的用时包含进程启动，subconverter 不包含（以已启动的服务方式测量）。基准测试发现了 submorph 输入解析器的 4 个 bug，之后已经修复，但上面的数据没有重跑。完整方法、全部样例以及 submorph 落后的地方，见 <a href="docs/benchmark.md">docs/benchmark.md</a>。<br>
-[2] 指仍在维护的 asdlokj1qpi233 分支。tindy2013 原版和 MetaCubeX 分支的得分更低，详见基准文档。
+[1] 测试日期 2026-12-20。版本：Sub-Store 2.44.55、Sublink Worker 2.5.0、subconverter v0.9.9、SubConverter-Extended v1.16.0、SubBoost <code>@subboost/core</code> 0.1.0、mihomo v1.19.34、sing-box 1.12.12 和 1.14.10、Clash Premium 2023.08.17。节点数统计 5 个样例，加载检查 6 个样例。「—」表示该工具没有这个目标，或这一项没有测。Node / Python 工具的用时包含进程启动，subconverter 系列不包含（以已启动的服务方式测量）。上一次（2026-12-16）基准发现了 submorph 输入解析器的 4 个 bug，已经修复，上面的数据是修复后重跑的。完整方法、全部样例以及 submorph 落后的地方，见 <a href="docs/benchmark.md">docs/benchmark.md</a>。<br>
+[2] 指仍在维护的 asdlokj1qpi233 分支。tindy2013 原版和 MetaCubeX 分支的得分更低，详见基准文档。<br>
+[3] 它写出了 sing-box 1.12 不认识的字段；只用 sing-box 1.14 时 6 份都能加载。<br>
+[4] 只是节点列表（<code>list=true</code>）：它的 Clash 目标把远程订阅写成 <code>proxy-providers</code>，不在服务端转换，而 5000 个节点的文件太大，不能内联传入。
 </sub>
 
 ## 支持的格式
