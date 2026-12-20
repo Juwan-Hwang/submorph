@@ -1617,8 +1617,9 @@ impl<'a> Renderer<'a> {
                 "proxy-providers",
                 None,
                 format!(
-                    "{} cannot be declared in a Shadowrocket config; add each provider URL as a subscription in the app",
-                    names.join(", ")
+                    "{} cannot be declared in a Shadowrocket config; add each provider URL as a subscription in the app ({})",
+                    names.join(", "),
+                    crate::proxy_providers::FETCH_HINT
                 ),
             );
         }

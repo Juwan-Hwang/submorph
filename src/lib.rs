@@ -22,6 +22,7 @@ pub mod input;
 pub mod merge;
 pub mod model;
 pub mod output;
+pub mod proxy_providers;
 #[cfg(feature = "server")]
 pub mod server;
 pub mod value;
@@ -41,6 +42,11 @@ pub struct ConvertOptions {
     /// Rule-provider contents supplied by the caller, by provider name. The
     /// lines are inlined (sing-box cannot read Clash rule lists remotely).
     pub provider_contents: Vec<(String, String)>,
+    /// Proxy-provider contents supplied by the caller (downloaded node
+    /// lists in any input format), by provider name. Targets that cannot read
+    /// a provider get its nodes written into the config; see
+    /// [`proxy_providers`].
+    pub proxy_provider_contents: Vec<(String, Vec<u8>)>,
     pub parse: ParseOptions,
 }
 
@@ -49,6 +55,7 @@ impl Default for ConvertOptions {
         ConvertOptions {
             add_defaults: true,
             provider_contents: Vec::new(),
+            proxy_provider_contents: Vec::new(),
             parse: ParseOptions::default(),
         }
     }
@@ -103,15 +110,7 @@ pub fn convert_bytes(
     target: &str,
     opts: &ConvertOptions,
 ) -> Result<Converted, ConvertError> {
-    let t = target_by_id(target).ok_or_else(|| ConvertError::UnknownTarget(target.to_string()))?;
-    let (mut cfg, mut d) = parse_bytes(input, &opts.parse).map_err(ConvertError::Parse)?;
-    apply_provider_contents(&mut cfg, opts, &mut d);
-    let output = t.render(&cfg, opts, &mut d);
-    Ok(Converted {
-        output,
-        diagnostics: d,
-        nodes_in: cfg.proxies.len(),
-    })
+    convert_sources(&[input], target, opts)
 }
 
 /// Converts several subscriptions merged into one (see [`merge::merge`]):
@@ -122,10 +121,22 @@ pub fn convert_sources(
     target: &str,
     opts: &ConvertOptions,
 ) -> Result<Converted, ConvertError> {
-    if inputs.len() == 1 {
-        return convert_bytes(inputs[0], target, opts);
-    }
     let t = target_by_id(target).ok_or_else(|| ConvertError::UnknownTarget(target.to_string()))?;
+    let (cfg, d) = parse_sources(inputs, opts)?;
+    Ok(convert_config(&cfg, d, t.as_ref(), opts))
+}
+
+/// The parsing half of [`convert_sources`]: one config from one or more
+/// subscriptions, with the caller's rule-provider contents applied.
+pub fn parse_sources(
+    inputs: &[&[u8]],
+    opts: &ConvertOptions,
+) -> Result<(Config, Diagnostics), ConvertError> {
+    if let [input] = inputs {
+        let (mut cfg, mut d) = parse_bytes(input, &opts.parse).map_err(ConvertError::Parse)?;
+        apply_provider_contents(&mut cfg, opts, &mut d);
+        return Ok((cfg, d));
+    }
     let mut d = Diagnostics::default();
     let mut cfgs = Vec::new();
     let mut first_err = None;
@@ -156,12 +167,23 @@ pub fn convert_sources(
     }
     let mut cfg = merge::merge(cfgs, &mut d);
     apply_provider_contents(&mut cfg, opts, &mut d);
-    let output = t.render(&cfg, opts, &mut d);
-    Ok(Converted {
+    Ok((cfg, d))
+}
+
+/// The rendering half of [`convert_sources`]: `cfg` (with the diagnostics
+/// from parsing it) rendered for `target`.
+pub fn convert_config(
+    cfg: &Config,
+    mut d: Diagnostics,
+    target: &dyn Target,
+    opts: &ConvertOptions,
+) -> Converted {
+    let output = target.render(cfg, opts, &mut d);
+    Converted {
         output,
         diagnostics: d,
         nodes_in: cfg.proxies.len(),
-    })
+    }
 }
 
 /// Fills rule-provider payloads from caller-supplied contents.

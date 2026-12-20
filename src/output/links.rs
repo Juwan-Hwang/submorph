@@ -155,7 +155,7 @@ fn report_config_level(cfg: &Config, d: &mut Diagnostics) {
             Kind::Unsupported,
             format!("proxy-provider {name:?}"),
             None,
-            "a share-link list cannot reference a remote node list; its nodes are not included (fetch that provider and convert it separately, or use the mihomo target)",
+            format!("a share-link list cannot reference a remote node list; its nodes are not included ({}, or use the mihomo target)", crate::proxy_providers::FETCH_HINT),
         );
     }
     let mut parts: Vec<String> = Vec::new();

@@ -26,8 +26,23 @@ pub trait Target {
     fn id(&self) -> &'static str;
     /// File extension of the rendered output.
     fn extension(&self) -> &'static str;
+    /// Whether the client loads proxy providers of this kind (`http`,
+    /// `file` or `inline`) itself. Nodes of the other providers are written
+    /// into the config when submorph has them (see [`crate::proxy_providers`]).
+    fn reads_proxy_providers(&self, kind: &str) -> bool {
+        let _ = kind;
+        false
+    }
+    /// Writes the config in this target's format, pushing a diagnostic for
+    /// anything not carried over. Called by [`Target::render`], which first
+    /// writes in the nodes of proxy providers the client cannot read.
+    fn emit(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String;
     /// Renders the config, pushing a diagnostic for anything not carried over.
-    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String;
+    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+        let cfg =
+            crate::proxy_providers::inline(cfg, &|kind| self.reads_proxy_providers(kind), opts, d);
+        self.emit(&cfg, opts, d)
+    }
 }
 
 /// mihomo / Clash.Meta YAML.
@@ -36,13 +51,16 @@ pub struct Mihomo;
 pub struct SingBox;
 
 impl Target for Mihomo {
+    fn reads_proxy_providers(&self, kind: &str) -> bool {
+        matches!(kind, "http" | "file" | "inline")
+    }
     fn id(&self) -> &'static str {
         "mihomo"
     }
     fn extension(&self) -> &'static str {
         "yaml"
     }
-    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+    fn emit(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
         mihomo::render(cfg, opts, d)
     }
 }
@@ -54,7 +72,7 @@ impl Target for SingBox {
     fn extension(&self) -> &'static str {
         "json"
     }
-    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+    fn emit(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
         singbox::render(cfg, opts, d)
     }
 }
@@ -71,7 +89,7 @@ impl Target for V2ray {
     fn extension(&self) -> &'static str {
         "txt"
     }
-    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+    fn emit(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
         links::render_base64(cfg, opts, d)
     }
 }
@@ -83,7 +101,7 @@ impl Target for Uri {
     fn extension(&self) -> &'static str {
         "txt"
     }
-    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+    fn emit(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
         links::render_uri(cfg, opts, d)
     }
 }
@@ -92,13 +110,16 @@ impl Target for Uri {
 pub struct QuantumultX;
 
 impl Target for QuantumultX {
+    fn reads_proxy_providers(&self, kind: &str) -> bool {
+        kind == "http"
+    }
     fn id(&self) -> &'static str {
         "quantumultx"
     }
     fn extension(&self) -> &'static str {
         "conf"
     }
-    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+    fn emit(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
         quanx::render(cfg, opts, d)
     }
 }
@@ -115,19 +136,22 @@ impl Target for Shadowrocket {
     fn extension(&self) -> &'static str {
         "conf"
     }
-    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+    fn emit(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
         shadowrocket::render(cfg, opts, d)
     }
 }
 
 impl Target for Egern {
+    fn reads_proxy_providers(&self, kind: &str) -> bool {
+        kind == "http"
+    }
     fn id(&self) -> &'static str {
         "egern"
     }
     fn extension(&self) -> &'static str {
         "yaml"
     }
-    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+    fn emit(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
         egern::render(cfg, opts, d)
     }
 }
@@ -136,13 +160,16 @@ impl Target for Egern {
 pub struct Loon;
 
 impl Target for Loon {
+    fn reads_proxy_providers(&self, kind: &str) -> bool {
+        kind == "http"
+    }
     fn id(&self) -> &'static str {
         "loon"
     }
     fn extension(&self) -> &'static str {
         "conf"
     }
-    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+    fn emit(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
         loon::render(cfg, opts, d)
     }
 }
@@ -151,13 +178,16 @@ impl Target for Loon {
 pub struct Stash;
 
 impl Target for Stash {
+    fn reads_proxy_providers(&self, kind: &str) -> bool {
+        matches!(kind, "http" | "file")
+    }
     fn id(&self) -> &'static str {
         "stash"
     }
     fn extension(&self) -> &'static str {
         "yaml"
     }
-    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+    fn emit(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
         clash_family::render_stash(cfg, opts, d)
     }
 }
@@ -166,13 +196,16 @@ impl Target for Stash {
 pub struct Clash;
 
 impl Target for Clash {
+    fn reads_proxy_providers(&self, kind: &str) -> bool {
+        matches!(kind, "http" | "file")
+    }
     fn id(&self) -> &'static str {
         "clash"
     }
     fn extension(&self) -> &'static str {
         "yaml"
     }
-    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+    fn emit(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
         clash_family::render_clash(cfg, opts, d)
     }
 }
@@ -187,7 +220,7 @@ impl Target for Surge {
     fn extension(&self) -> &'static str {
         "conf"
     }
-    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+    fn emit(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
         surge::render(cfg, opts, d, surge::Flavor::Surge)
     }
 }
@@ -202,7 +235,7 @@ impl Target for Surfboard {
     fn extension(&self) -> &'static str {
         "conf"
     }
-    fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+    fn emit(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
         surge::render(cfg, opts, d, surge::Flavor::Surfboard)
     }
 }

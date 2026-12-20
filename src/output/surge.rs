@@ -498,9 +498,10 @@ impl<'a> Renderer<'a> {
                     format!("proxy-provider {name:?}"),
                     None,
                     format!(
-                        "{} cannot read Clash proxy providers (`policy-path` expects {} proxy lines); its nodes are not included. Convert the provider URL with submorph and merge it, or use the provider's {} subscription link",
+                        "{} cannot read Clash proxy providers (`policy-path` expects {} proxy lines); its nodes are not included ({}, or use the provider's {} subscription link)",
                         self.f.client(),
                         self.f.client(),
+                        crate::proxy_providers::FETCH_HINT,
                         self.f.client()
                     ),
                 );

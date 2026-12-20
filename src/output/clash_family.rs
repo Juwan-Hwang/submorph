@@ -282,7 +282,7 @@ fn regexes(pat: &Option<String>) -> Vec<regex::Regex> {
 }
 
 /// mihomo adapter type names, for `exclude-type`.
-fn adapter_name(clash_type: &str) -> &'static str {
+pub(crate) fn adapter_name(clash_type: &str) -> &'static str {
     match clash_type {
         "ss" => "Shadowsocks",
         "ssr" => "ShadowsocksR",
@@ -304,7 +304,9 @@ fn adapter_name(clash_type: &str) -> &'static str {
     }
 }
 
-fn type_excluded(clash_type: &str, tokens: &[String]) -> bool {
+/// Whether mihomo's `exclude-type` tokens name this node type (by its
+/// config name, `ss`, or its adapter name, `Shadowsocks`).
+pub(crate) fn type_excluded(clash_type: &str, tokens: &[String]) -> bool {
     tokens.iter().any(|t| {
         t.eq_ignore_ascii_case(clash_type) || t.eq_ignore_ascii_case(adapter_name(clash_type))
     })

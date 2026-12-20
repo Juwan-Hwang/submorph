@@ -151,6 +151,19 @@ fn to_json(cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> J {
         }
     }
 
+    // providers whose nodes could not be written in (see proxy_providers)
+    for (name, _) in &cfg.proxy_providers {
+        ctx.d.warn(
+            Kind::Unsupported,
+            format!("proxy-provider {name:?}"),
+            None,
+            format!(
+                "sing-box cannot read proxy providers; its nodes are not included ({})",
+                crate::proxy_providers::FETCH_HINT
+            ),
+        );
+    }
+
     // ---- groups
     let group_names: HashSet<String> = groups.iter().map(|g| g.name.clone()).collect();
     let mut group_out: Vec<J> = Vec::new();
@@ -969,14 +982,6 @@ fn group_json(
     outbounds: &mut Vec<J>,
 ) -> Vec<J> {
     let loc = group_loc(&g.name);
-    if !g.use_providers.is_empty() || g.include_all_providers {
-        ctx.d.warn(
-            Kind::FieldDropped,
-            &loc,
-            Some("use"),
-            "sing-box has no proxy providers; nodes from providers are not included",
-        );
-    }
     // expand include-all / filter offline, as mihomo does at runtime
     let mut members: Vec<String> = Vec::new();
     for m in &g.members {

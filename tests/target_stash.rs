@@ -211,10 +211,18 @@ fn assert_nothing_silently_lost(input: &str, o: &Out) {
             rp.name
         );
     }
+    // a provider the client cannot read may instead have its nodes written in
+    let inlined = |name: &str| {
+        o.diags.iter().any(|d| {
+            d.location == format!("proxy-provider {name:?}")
+                && d.message.contains("written into the config")
+        })
+    };
     for (name, _) in &cfg.proxy_providers {
         assert!(
             o.provider("proxy-providers", name).is_some()
-                || lost(format!("proxy-provider {name:?}")),
+                || lost(format!("proxy-provider {name:?}"))
+                || inlined(name),
             "proxy provider {name:?} vanished without an error"
         );
     }
@@ -1212,21 +1220,17 @@ fn proxy_providers() {
         "own schedule",
     );
     assert!(o.provider("proxy-providers", "prov3").is_none());
+    // an inline provider is written into the config instead
+    assert!(o.has_proxy("x"));
     o.expect(
-        Error,
-        Unsupported,
+        Info,
+        Approximated,
         "proxy-provider \"prov3\"",
         None,
-        "no \"inline\" proxy providers",
+        "its 1 node(s) as of this conversion were written into the config",
     );
     assert_eq!(o.group("allp").get("use").unwrap().as_str_list(), ["prov1"]);
-    o.expect(
-        Warning,
-        FieldDropped,
-        &g("allp"),
-        Some("use"),
-        "provider \"prov3\" was dropped",
-    );
+    assert_eq!(o.group("allp").get("proxies").unwrap().as_str_list(), ["x"]);
 }
 
 #[test]
