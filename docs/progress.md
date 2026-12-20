@@ -21,7 +21,7 @@
 
 ## 验证方式与结果
 
-- 内核加载：mihomo v1.19.34、sing-box 1.12.12 和 1.14.4。bench/samples 和 30 份真实订阅转 mihomo / sing-box 的输出全部能加载。
+- 内核加载：mihomo v1.19.34、sing-box 1.12.12 和 1.14.10。bench/samples 和 30 份真实订阅转 mihomo / sing-box 的输出全部能加载。
 - 其他目标：真实订阅转每个目标都成功；Surge、Surfboard、Loon、QX、Stash、Clash 的输出再用 submorph 读回并转 mihomo，全部能被 mihomo 加载。Egern 没有输入解析器，不做读回；Shadowrocket 也没有专门的解析器（它的 `.conf` 会被当成 Surge 读，多数节点按 Surge 语法报错丢弃），所以 CI 对这两个只做形状检查。
 - 原版 Clash 输出在 Clash Premium 2023.08.17 上全部能加载；开源 Clash 1.18 只拒绝 Premium 专有功能（RULE-SET、`mode: script`），输出里有诊断说明。
 - **没测**：Stash、Surge、Surfboard、Loon、Quantumult X、Shadowrocket、Egern 这些客户端本身没有可用的 Linux 检查器，输出只按官方文档核对、并经 submorph 读回检查，没在真机 App 里加载过。

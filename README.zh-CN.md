@@ -7,7 +7,7 @@
   </picture>
 </a>
 
-<p><strong>在 12 种客户端之间转换代理订阅，配置原样保留。<br>转不过去的内容，逐项告诉你。</strong></p>
+<p><strong>在 12 种客户端之间转换代理订阅，配置原样保留。<br>转不过去的内容，都会写明原因。</strong></p>
 
 <p>
   <a href="https://github.com/Juwan-Hwang/submorph/actions/workflows/ci.yml"><img src="https://github.com/Juwan-Hwang/submorph/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
