@@ -81,7 +81,7 @@ pub trait Target {
 
 ### 代理集合（`proxy_providers.rs`）
 
-mihomo 能读全部三种代理集合，Stash 和 Clash 读 http / file，Loon、Quantumult X、Egern 只读 http 订阅；sing-box、Surge、Surfboard、Shadowrocket 和分享链接一种都读不了。对客户端读不了的代理集合，只要 submorph 拿得到内容（`inline` 集合的 `payload`，或调用方放进 `ConvertOptions::proxy_provider_contents` 的下载内容），就按 mihomo 的方式把节点写进配置：
+mihomo 能读全部三种代理集合，Stash 和 Clash 读 http / file，Loon、Quantumult X、Egern 只读 http 订阅；sing-box、Xray、Surge、Surfboard、Shadowrocket 和分享链接一种都读不了。对客户端读不了的代理集合，只要 submorph 拿得到内容（`inline` 集合的 `payload`，或调用方放进 `ConvertOptions::proxy_provider_contents` 的下载内容），就按 mihomo 的方式把节点写进配置：
 
 - 先用集合自己的 `filter`、`exclude-filter`、`exclude-type` 按原名筛选，再套 `override`（`proxy-name`、`additional-prefix/suffix` 改名，以及 udp、tfo、mptcp、skip-cert-verify、dialer-proxy、interface-name、routing-mark、ip-version、up/down、udp-over-tcp）。
 - `use` 了这个集合的策略组，按组自己的过滤器（看改名后的名字）加入这些节点；`include-all` 本来就包含集合节点，`include-all-proxies` 只包含配置自己的节点，必要时先展开。
@@ -109,7 +109,7 @@ mihomo 能读全部三种代理集合，Stash 和 Clash 读 http / file，Loon�
 - 按 Xray-core v26.11.9 的配置加载代码（`infra/conf`）写：扁平的出站 `settings`、`streamSettings`（`rawSettings` / `xhttpSettings` / `hysteriaSettings`），Hysteria2 的混淆、端口跳跃和带宽写进 `finalmask`。v26 已删除的 HTTP/2 和 QUIC 传输、`allowInsecure` 等写不出的内容丢弃并报告。SSR、TUIC、AnyTLS 等 Xray 没有的协议丢弃并报告。
 - Xray 没有策略组：`select` 取第一个成员；`url-test`、`fallback`、`load-balance` 转成负载均衡器（`leastPing` / `roundRobin` / `random`），由 observatory 测延迟。负载均衡器按标签前缀选成员，所以一个标签是另一个标签开头的节点会被改名。`relay` 转成逐跳的 `dialerProxy`。
 - 规则：`GEOSITE` / `GEOIP` 用 Xray 自带数据库的 `geosite:` / `geoip:`；MetaCubeX meta-rules-dat 和 SagerNet sing-geosite / sing-geoip 的规则集按分类名换成 `geosite:` / `geoip:`；其他规则集需要 `--provider NAME=FILE` 内联。用到 Xray-core 发布包自带的 geoip.dat 里没有的 GEOIP 代码时提示换用完整的 geoip.dat。
-- 端口、`tun`、`listeners`、`tunnels` 转成入站；监听器的 `proxy` 转成按 `inboundTag` 匹配的路由规则。
+- 端口、`tun`、`listeners`（mixed / http / socks / redir / tproxy / tun / tunnel / shadowsocks / vmess）、`tunnels` 转成入站（`xray/inbounds.rs`），语义与 sing-box 目标一致：`authentication` 用于没有自己 `users` 的 HTTP / SOCKS / mixed 入站；监听器或隧道的 `proxy`、监听器的 `rule`（子规则展开，其余走 DIRECT）转成按 `inboundTag` 匹配的路由规则，排在 DNS 劫持和其他规则之前；`IN-TYPE` 匹配该类型的全部入站；同名入站改名并报告；只有一个入站都没有时才补 127.0.0.1:7890 的 mixed 入站。其余顶层键逐个报告。
 - `xray` 指这个目标；v2rayN、v2rayNG 用的分享链接仍是 `v2ray` / `v2rayn` / `base64`。
 
 ## 诊断（`diag.rs`）

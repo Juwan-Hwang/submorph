@@ -21,6 +21,8 @@ use crate::value::Value;
 use serde_json::{Value as J, json};
 use std::collections::{HashMap, HashSet};
 
+mod inbounds;
+
 type Map = serde_json::Map<String, J>;
 
 const CLIENT: &str = "Xray";
@@ -116,10 +118,13 @@ struct Balancer {
 /// inside one field.
 type Cond = Vec<(&'static str, Vec<String>)>;
 
+#[derive(Default)]
 struct UserRules {
     rules: Vec<(Cond, Route)>,
     /// Some rule matches on the destination IP of a domain request.
     resolve_ip: bool,
+    /// Some IP rule is marked `no-resolve`.
+    no_resolve: bool,
     /// The rules end with a catch-all (`MATCH`).
     has_final: bool,
 }
@@ -145,6 +150,8 @@ struct Renderer<'a> {
     /// Final tag of an outbound id, when it differs from the id.
     tags: HashMap<String, String>,
     reject_used: bool,
+    /// Inbound tags by mihomo inbound type, for `IN-TYPE`.
+    inbound_types: HashMap<&'static str, Vec<String>>,
 }
 
 fn obj(pairs: Vec<(&str, J)>) -> J {
@@ -177,13 +184,14 @@ impl<'a> Renderer<'a> {
             providers: HashMap::new(),
             tags: HashMap::new(),
             reject_used: false,
+            inbound_types: HashMap::new(),
         }
     }
 
     fn run(mut self, opts: &ConvertOptions) -> J {
         let cfg = self.cfg;
         let (groups, rules) = crate::output::default_groups(cfg, opts, self.d);
-        self.report_general();
+        let sources = self.report_general();
 
         // ---- nodes
         for p in &cfg.proxies {
@@ -228,25 +236,32 @@ impl<'a> Renderer<'a> {
         }
         self.dialer_proxies();
 
+        // ---- inbounds (first, so rules can name them)
+        let inbounds = inbounds::build(cfg, &sources, fake_ip(cfg), opts, self.d);
+        self.inbound_types = inbounds.by_type;
+
         // ---- rules (before tags are final: they only name ids)
-        let mut route_rules: Vec<(Cond, Route)> = Vec::new();
-        let tun = cfg.tun.as_ref().filter(|t| t.enable);
-        let hijack = tun.is_some_and(|t| !t.dns_hijack.is_empty());
+        // listeners and tunnels bound to a policy are routed before anything
+        // else, DNS hijacking included, as mihomo does
+        let mut user = UserRules::default();
+        for (loc, r) in &inbounds.rules {
+            self.add_rule(r, loc, &mut user);
+        }
+        let mut route_rules: Vec<(Cond, Route)> = std::mem::take(&mut user.rules);
+        let hijack = !inbounds.dns_hijack.is_empty();
         if hijack {
             route_rules.push((
                 vec![
-                    ("inboundTag", vec!["tun-in".into()]),
+                    ("inboundTag", inbounds.dns_hijack),
                     ("port", vec!["53".into()]),
                 ],
                 Route::Outbound(DNS_OUT.into()),
             ));
         }
-        let (inbounds, inbound_rules) = self.inbounds(opts);
-        route_rules.extend(inbound_rules);
         let (dns, fake_dns, dns_rules) = self.dns();
         route_rules.extend(dns_rules);
-        let user = self.rules(&rules);
-        route_rules.extend(user.rules);
+        self.rules(&rules, &mut user);
+        route_rules.extend(std::mem::take(&mut user.rules));
         self.report_geoip(&route_rules);
 
         // ---- outbounds and tags
@@ -315,8 +330,8 @@ impl<'a> Renderer<'a> {
         if let Some(f) = fake_dns {
             root.insert("fakeDns".into(), f);
         }
-        if !inbounds.is_empty() {
-            root.insert("inbounds".into(), J::Array(inbounds));
+        if !inbounds.list.is_empty() {
+            root.insert("inbounds".into(), J::Array(inbounds.list));
         }
         root.insert("outbounds".into(), J::Array(outbounds));
         root.insert("routing".into(), J::Object(routing));
@@ -330,7 +345,9 @@ impl<'a> Renderer<'a> {
         self.tags.get(id).cloned().unwrap_or_else(|| id.to_string())
     }
 
-    fn report_general(&mut self) {
+    /// Reports the general settings Xray has no place for, and reads the
+    /// top-level keys that decide the inbounds.
+    fn report_general(&mut self) -> inbounds::Sources<'a> {
         let cfg = self.cfg;
         let g = &cfg.general;
         let mut dropped: Vec<String> = Vec::new();
@@ -345,12 +362,6 @@ impl<'a> Renderer<'a> {
                 dropped.push(k.into());
             }
         }
-        dropped.extend(
-            cfg.extra
-                .iter()
-                .map(|(k, _)| k.clone())
-                .filter(|k| k != "listeners" && k != "tunnels"),
-        );
         if !dropped.is_empty() {
             self.d.info(
                 Kind::FieldDropped,
@@ -372,6 +383,21 @@ impl<'a> Renderer<'a> {
                 format!("{CLIENT} has no {m:?} mode; rules are written as for rule mode"),
             );
         }
+        let mut src = inbounds::Sources::default();
+        for (k, v) in &cfg.extra {
+            match k.as_str() {
+                "listeners" => src.listeners = Some(v),
+                "tunnels" => src.tunnels = Some(v),
+                "authentication" => src.authentication = Some(v),
+                _ => self.d.warn(
+                    Kind::FieldDropped,
+                    "general",
+                    Some(k),
+                    format!("{CLIENT} has no `{k}` setting; left out"),
+                ),
+            }
+        }
+        src
     }
 
     // ------------------------------------------------------------ nodes
@@ -1664,47 +1690,13 @@ impl<'a> Renderer<'a> {
         J::Object(o)
     }
 
-    /// The user rules as conditions and routes.
-    fn rules(&mut self, rules: &[Rule]) -> UserRules {
-        let flat = iosutil::flatten_rules(rules, self.cfg, self.d);
-        let mut out = Vec::new();
-        let (mut resolve, mut no_resolve, mut has_final) = (false, false, false);
-        for r in &flat {
+    /// The user rules as conditions and routes, added to `acc`.
+    fn rules(&mut self, rules: &[Rule], acc: &mut UserRules) {
+        for r in &iosutil::flatten_rules(rules, self.cfg, self.d) {
             let loc = rule_loc(r.index, &r.raw);
-            let Some(route) = self.resolve(&r.target, &mut Vec::new()) else {
-                self.d.error(
-                    Kind::Unsupported,
-                    &loc,
-                    None,
-                    format!("target {:?} does not exist or was dropped", r.target),
-                );
-                continue;
-            };
-            if r.matcher == Matcher::Match {
-                out.push((vec![("network", vec!["tcp".into(), "udp".into()])], route));
-                has_final = true;
-                continue;
-            }
-            match self.conds(&r.matcher) {
-                Ok(conds) => {
-                    if conds.iter().any(|c| c.iter().any(|(k, _)| *k == "ip")) {
-                        if r.no_resolve {
-                            no_resolve = true;
-                        } else {
-                            resolve = true;
-                        }
-                    }
-                    out.extend(conds.into_iter().map(|c| (c, route.clone())));
-                }
-                Err(why) => self.d.error(
-                    Kind::Unsupported,
-                    &loc,
-                    None,
-                    format!("{why}; rule dropped"),
-                ),
-            }
+            self.add(&r.matcher, &r.target, r.no_resolve, &loc, acc);
         }
-        if resolve && no_resolve {
+        if acc.resolve_ip && acc.no_resolve {
             self.d.info(
                 Kind::Approximated,
                 "routing",
@@ -1712,10 +1704,66 @@ impl<'a> Renderer<'a> {
                 format!("{CLIENT} resolves domains for every IP rule once any rule needs it (domainStrategy IPOnDemand); `no-resolve` is not kept per rule"),
             );
         }
-        UserRules {
-            rules: out,
-            resolve_ip: resolve,
-            has_final,
+    }
+
+    /// Adds a rule binding an inbound to its policy (a `SUB-RULE` expands to
+    /// one rule per sub-rule entry), reporting at `loc`.
+    fn add_rule(&mut self, r: &Rule, loc: &str, acc: &mut UserRules) {
+        let Matcher::SubRule(cond, name) = &r.matcher else {
+            return self.add(&r.matcher, &r.target, r.no_resolve, loc, acc);
+        };
+        let cfg = self.cfg;
+        let Some((_, list)) = cfg.sub_rules.iter().find(|(n, _)| n == name) else {
+            self.d.error(
+                Kind::Invalid,
+                loc,
+                Some("rule"),
+                format!("sub-rule {name:?} does not exist; dropped"),
+            );
+            return;
+        };
+        for sr in list {
+            let m = if sr.matcher == Matcher::Match {
+                (**cond).clone()
+            } else {
+                Matcher::And(vec![(**cond).clone(), sr.matcher.clone()])
+            };
+            self.add(&m, &sr.target, sr.no_resolve, loc, acc);
+        }
+    }
+
+    /// Adds the conditions of one rule sending `m` to `target`.
+    fn add(&mut self, m: &Matcher, target: &str, no_resolve: bool, loc: &str, acc: &mut UserRules) {
+        let Some(route) = self.resolve(target, &mut Vec::new()) else {
+            self.d.error(
+                Kind::Unsupported,
+                loc,
+                None,
+                format!("target {target:?} does not exist or was dropped"),
+            );
+            return;
+        };
+        if *m == Matcher::Match {
+            acc.rules
+                .push((vec![("network", vec!["tcp".into(), "udp".into()])], route));
+            acc.has_final = true;
+            return;
+        }
+        match self.conds(m) {
+            Ok(conds) => {
+                if conds.iter().any(|c| c.iter().any(|(k, _)| *k == "ip")) {
+                    if no_resolve {
+                        acc.no_resolve = true;
+                    } else {
+                        acc.resolve_ip = true;
+                    }
+                }
+                acc.rules
+                    .extend(conds.into_iter().map(|c| (c, route.clone())));
+            }
+            Err(why) => self
+                .d
+                .error(Kind::Unsupported, loc, None, format!("{why}; rule dropped")),
         }
     }
 
@@ -1740,9 +1788,15 @@ impl<'a> Renderer<'a> {
             Matcher::InName(p) => one("inboundTag", p.clone()),
             Matcher::InUser(p) => one("user", p.clone()),
             Matcher::InType(p) => {
-                let tag = match p.to_ascii_uppercase().as_str() {
+                let ty = p.to_ascii_uppercase();
+                let ty = if ty == "SOCKS" { "SOCKS5" } else { ty.as_str() };
+                if let Some(tags) = self.inbound_types.get(ty) {
+                    return Ok(vec![vec![("inboundTag", tags.clone())]]);
+                }
+                // no such inbound: keep the tag it would have, so the rule still loads
+                let tag = match ty {
                     "HTTP" => "http-in",
-                    "SOCKS" | "SOCKS5" => "socks-in",
+                    "SOCKS5" => "socks-in",
                     "MIXED" => "mixed-in",
                     "TUN" => "tun-in",
                     "REDIR" => "redir-in",
@@ -1886,387 +1940,6 @@ impl<'a> Renderer<'a> {
             return Err(format!("rule provider {:?} could not be converted", p.name));
         }
         Ok(compact_conds(conds))
-    }
-
-    // ----------------------------------------------------------- inbounds
-
-    /// Inbounds, and the rules that send a listener's traffic to its proxy.
-    fn inbounds(&mut self, opts: &ConvertOptions) -> (Vec<J>, Vec<(Cond, Route)>) {
-        let cfg = self.cfg;
-        let g = &cfg.general;
-        let fakeip = fake_ip(cfg);
-        let sniffing = json!({
-            "enabled": true,
-            "destOverride": if fakeip { json!(["http", "tls", "quic", "fakedns"]) } else { json!(["http", "tls", "quic"]) },
-            "routeOnly": !fakeip,
-        });
-        let listen = if g.allow_lan == Some(true) {
-            g.bind_address
-                .clone()
-                .filter(|b| b != "*")
-                .unwrap_or_else(|| "0.0.0.0".into())
-        } else {
-            "127.0.0.1".into()
-        };
-        let mut v = Vec::new();
-        let mut rules = Vec::new();
-        let inbound = |tag: &str, protocol: &str, listen: &str, port: J, settings: J| {
-            let mut o = Map::new();
-            o.insert("tag".into(), json!(tag));
-            o.insert("protocol".into(), json!(protocol));
-            o.insert("listen".into(), json!(listen));
-            o.insert("port".into(), port);
-            o.insert("settings".into(), settings);
-            o.insert("sniffing".into(), sniffing.clone());
-            o
-        };
-        let transparent = |mut o: Map, mode: &str| {
-            o.insert(
-                "streamSettings".into(),
-                json!({"sockopt": {"tproxy": mode}}),
-            );
-            J::Object(o)
-        };
-        if let Some(p) = g.mixed_port {
-            v.push(J::Object(inbound(
-                "mixed-in",
-                "mixed",
-                &listen,
-                json!(p),
-                json!({"udp": true}),
-            )));
-        }
-        if let Some(p) = g.socks_port {
-            v.push(J::Object(inbound(
-                "socks-in",
-                "socks",
-                &listen,
-                json!(p),
-                json!({"udp": true}),
-            )));
-        }
-        if let Some(p) = g.http_port {
-            v.push(J::Object(inbound(
-                "http-in",
-                "http",
-                &listen,
-                json!(p),
-                json!({}),
-            )));
-        }
-        if let Some(p) = g.redir_port {
-            let o = inbound(
-                "redir-in",
-                "tunnel",
-                &listen,
-                json!(p),
-                json!({"network": "tcp", "followRedirect": true}),
-            );
-            v.push(transparent(o, "redirect"));
-        }
-        if let Some(p) = g.tproxy_port {
-            let o = inbound(
-                "tproxy-in",
-                "tunnel",
-                &listen,
-                json!(p),
-                json!({"network": "tcp,udp", "followRedirect": true}),
-            );
-            v.push(transparent(o, "tproxy"));
-        }
-        if let Some(t) = cfg.tun.as_ref().filter(|t| t.enable) {
-            v.push(self.tun(t, &sniffing));
-        }
-        for (k, val) in &cfg.extra {
-            match k.as_str() {
-                "listeners" => {
-                    for l in val.as_seq().map(Vec::as_slice).unwrap_or_default() {
-                        if let Some((o, rule)) = self.listener(l, &sniffing) {
-                            v.push(o);
-                            rules.extend(rule);
-                        }
-                    }
-                }
-                "tunnels" => {
-                    for (i, t) in val
-                        .as_seq()
-                        .map(Vec::as_slice)
-                        .unwrap_or_default()
-                        .iter()
-                        .enumerate()
-                    {
-                        if let Some((o, rule)) = self.tunnel(i, t) {
-                            v.push(o);
-                            rules.extend(rule);
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        if v.is_empty() && opts.add_defaults {
-            self.d.info(
-                Kind::Repaired,
-                "inbounds",
-                None,
-                "the input has no listening ports; added a mixed inbound on 127.0.0.1:7890",
-            );
-            v.push(J::Object(inbound(
-                "mixed-in",
-                "mixed",
-                "127.0.0.1",
-                json!(7890),
-                json!({"udp": true}),
-            )));
-        }
-        (v, rules)
-    }
-
-    fn tun(&mut self, t: &Tun, sniffing: &J) -> J {
-        let loc = "tun";
-        let routes: Vec<String> = if !t.route_address.is_empty() {
-            t.route_address.clone()
-        } else if t.auto_route != Some(false) {
-            vec!["0.0.0.0/0".into(), "::/0".into()]
-        } else {
-            Vec::new()
-        };
-        let mut dropped: Vec<&str> = Vec::new();
-        for (k, set) in [
-            ("stack", t.stack.is_some()),
-            ("strict-route", t.strict_route.is_some()),
-            ("route-exclude-address", !t.route_exclude_address.is_empty()),
-            ("inet6-address", !t.inet6_address.is_empty()),
-        ] {
-            if set {
-                dropped.push(k);
-            }
-        }
-        dropped.extend(t.extra.iter().map(|(k, _)| k.as_str()));
-        if !dropped.is_empty() {
-            self.d.info(
-                Kind::FieldDropped,
-                loc,
-                None,
-                format!(
-                    "{CLIENT} TUN has no equivalent for: {}; dropped",
-                    dropped.join(", ")
-                ),
-            );
-        }
-        let gateway: Vec<String> = t.inet4_address.clone();
-        let auto_iface = match t.auto_detect_interface {
-            Some(false) => J::Null,
-            _ if routes.is_empty() => J::Null,
-            _ => json!("auto"),
-        };
-        json!({
-            "tag": "tun-in",
-            "protocol": "tun",
-            "settings": obj(vec![
-                ("name", opt_s(&t.device)),
-                ("mtu", t.mtu.map_or(J::Null, |m| json!(m))),
-                ("gateway", strs(&gateway)),
-                ("autoSystemRoutingTable", strs(&routes)),
-                ("autoOutboundsInterface", auto_iface),
-            ]),
-            "sniffing": sniffing,
-        })
-    }
-
-    /// A mihomo `listeners` entry as an inbound, plus the rule for its `proxy`.
-    fn listener(&mut self, l: &Value, sniffing: &J) -> Option<(J, Option<(Cond, Route)>)> {
-        let text = |k: &str| l.get(k).and_then(Value::as_string);
-        let name = text("name").unwrap_or_default();
-        let ty = text("type").unwrap_or_default().to_ascii_lowercase();
-        let loc = format!("listener {name:?}");
-        let port = l.get("port").and_then(Value::as_string);
-        let (Some(port), false) = (port, name.is_empty()) else {
-            self.d.warn(
-                Kind::Invalid,
-                &loc,
-                None,
-                "listener without a name or port; dropped",
-            );
-            return None;
-        };
-        let port = port
-            .parse::<u16>()
-            .map_or_else(|_| json!(port.replace('/', ",")), |n| json!(n));
-        let listen = text("listen").unwrap_or_else(|| "0.0.0.0".into());
-        let users: Vec<J> = l
-            .get("users")
-            .and_then(Value::as_seq)
-            .map(|s| {
-                s.iter()
-                    .filter_map(|u| {
-                        Some(json!({"user": u.get("username")?.as_string()?, "pass": u.get("password")?.as_string()?}))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let auth = |mut s: Map| {
-            if !users.is_empty() {
-                s.insert("accounts".into(), json!(users));
-                if ty != "http" {
-                    s.insert("auth".into(), json!("password"));
-                }
-            }
-            J::Object(s)
-        };
-        let udp = || {
-            let mut m = Map::new();
-            m.insert(
-                "udp".into(),
-                json!(l.get("udp").and_then(Value::as_bool).unwrap_or(true)),
-            );
-            m
-        };
-        let (protocol, settings, tproxy) = match ty.as_str() {
-            "mixed" => ("mixed", auth(udp()), None),
-            "socks" => ("socks", auth(udp()), None),
-            "http" => ("http", auth(Map::new()), None),
-            "redir" => (
-                "tunnel",
-                json!({"network": "tcp", "followRedirect": true}),
-                Some("redirect"),
-            ),
-            "tproxy" => (
-                "tunnel",
-                json!({"network": "tcp,udp", "followRedirect": true}),
-                Some("tproxy"),
-            ),
-            "tunnel" => {
-                let Some((host, tport)) = text("target").as_deref().and_then(split_host_port)
-                else {
-                    self.d.warn(
-                        Kind::Invalid,
-                        &loc,
-                        Some("target"),
-                        "tunnel without a host:port target; dropped",
-                    );
-                    return None;
-                };
-                let network = l.get("network").map(Value::as_str_list).unwrap_or_default();
-                let network = if network.is_empty() {
-                    "tcp,udp".to_string()
-                } else {
-                    network.join(",")
-                };
-                (
-                    "tunnel",
-                    json!({"address": host, "port": tport, "network": network}),
-                    None,
-                )
-            }
-            _ => {
-                self.d.warn(
-                    Kind::Unsupported,
-                    &loc,
-                    Some("type"),
-                    format!("{CLIENT} inbounds are written for mixed, socks, http, redir, tproxy and tunnel listeners only; `{ty}` dropped"),
-                );
-                return None;
-            }
-        };
-        let mut o = Map::new();
-        o.insert("tag".into(), json!(name));
-        o.insert("protocol".into(), json!(protocol));
-        o.insert("listen".into(), json!(listen));
-        o.insert("port".into(), port);
-        o.insert("settings".into(), settings);
-        if let Some(mode) = tproxy {
-            o.insert(
-                "streamSettings".into(),
-                json!({"sockopt": {"tproxy": mode}}),
-            );
-        }
-        if ty != "tunnel" {
-            o.insert("sniffing".into(), sniffing.clone());
-        }
-        if l.get("rule").is_some() {
-            self.d.warn(
-                Kind::FieldDropped,
-                &loc,
-                Some("rule"),
-                format!("{CLIENT} has no sub-rules; the listener uses the main rules"),
-            );
-        }
-        let rule = self.listener_route(&name, text("proxy"), &loc);
-        Some((J::Object(o), rule))
-    }
-
-    /// A mihomo `tunnels` entry (`network,address,target,proxy` text or a map).
-    fn tunnel(&mut self, i: usize, t: &Value) -> Option<(J, Option<(Cond, Route)>)> {
-        let loc = format!("tunnel #{}", i + 1);
-        let (network, address, target, proxy) = match t {
-            Value::Map(_) => (
-                t.get("network").map(Value::as_str_list).unwrap_or_default(),
-                t.get("address").and_then(Value::as_string),
-                t.get("target").and_then(Value::as_string),
-                t.get("proxy").and_then(Value::as_string),
-            ),
-            _ => {
-                let s = t.as_text().unwrap_or_default();
-                let parts: Vec<&str> = s.split(',').map(str::trim).collect();
-                (
-                    parts
-                        .first()
-                        .map(|n| n.split('/').map(str::to_string).collect())
-                        .unwrap_or_default(),
-                    parts.get(1).map(|x| x.to_string()),
-                    parts.get(2).map(|x| x.to_string()),
-                    parts.get(3).map(|x| x.to_string()),
-                )
-            }
-        };
-        let listen = address.as_deref().and_then(split_host_port);
-        let target = target.as_deref().and_then(split_host_port);
-        let (Some((lhost, lport)), Some((thost, tport))) = (listen, target) else {
-            self.d.warn(
-                Kind::Invalid,
-                &loc,
-                None,
-                "tunnel needs `address` and `target` as host:port; dropped",
-            );
-            return None;
-        };
-        let tag = format!("tunnel-{}", i + 1);
-        let network = if network.is_empty() {
-            "tcp,udp".into()
-        } else {
-            network.join(",")
-        };
-        let o = json!({
-            "tag": tag,
-            "protocol": "tunnel",
-            "listen": lhost,
-            "port": lport,
-            "settings": {"address": thost, "port": tport, "network": network},
-        });
-        let rule = self.listener_route(&tag, proxy, &loc);
-        Some((o, rule))
-    }
-
-    fn listener_route(
-        &mut self,
-        tag: &str,
-        proxy: Option<String>,
-        loc: &str,
-    ) -> Option<(Cond, Route)> {
-        let proxy = proxy?;
-        match self.resolve(&proxy, &mut Vec::new()) {
-            Some(r) => Some((vec![("inboundTag", vec![tag.to_string()])], r)),
-            None => {
-                self.d.warn(
-                    Kind::FieldDropped,
-                    loc,
-                    Some("proxy"),
-                    format!("proxy {proxy:?} does not exist or was dropped; the main rules apply"),
-                );
-                None
-            }
-        }
     }
 
     // --------------------------------------------------------------- DNS

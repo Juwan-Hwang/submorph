@@ -8,7 +8,7 @@
 //! here with `xray run -test` (XRAY_LOCATION_ASSET may point at a full
 //! geoip.dat; the one shipped with Xray-core has a few codes only).
 
-use serde_json::Value as J;
+use serde_json::{Value as J, json};
 use submorph::{ConvertOptions, Converted, Kind, Severity, convert, target_by_id};
 
 fn conv(input: &str) -> Converted {
@@ -1083,14 +1083,10 @@ rules:
     assert_eq!(b["settings"]["address"], "1.1.1.1");
     assert_eq!(b["settings"]["port"], 53);
     assert_eq!(b["settings"]["network"], "udp");
-    assert!(ins.iter().all(|i| i["tag"] != "in-c"));
-    assert!(has(
-        &c,
-        Severity::Warning,
-        Kind::Unsupported,
-        "listener \"in-c\"",
-        "shadowsocks"
-    ));
+    let ss = get("in-c");
+    assert_eq!(ss["protocol"], "shadowsocks");
+    assert_eq!(ss["settings"]["method"], "aes-128-gcm");
+    assert_eq!(ss["settings"]["network"], "tcp,udp");
     let t1 = get("tunnel-1");
     assert_eq!(t1["listen"], "127.0.0.1");
     assert_eq!(t1["port"], 6553);
@@ -1108,10 +1104,10 @@ rules:
     assert!(rule_with(&d, "inboundTag", "tunnel-2").is_none());
     assert!(has(
         &c,
-        Severity::Warning,
-        Kind::FieldDropped,
-        "tunnel #2",
-        "\"Nope\""
+        Severity::Error,
+        Kind::Unsupported,
+        "tunnels[1]",
+        "\"Nope\" does not exist"
     ));
     assert!(has(
         &c,
@@ -1198,4 +1194,164 @@ fn every_sample_converts_to_valid_json() {
         }
         assert!(c.output.ends_with("}\n"));
     }
+}
+
+#[test]
+fn listeners_match_the_sing_box_semantics() {
+    let c = conv(
+        r#"
+mixed-port: 7890
+authentication: ["alice:pw", "broken"]
+profile: {store-selected: true}
+listeners:
+  - {name: mixed-in, type: mixed, port: 8000}
+  - {name: open, type: socks, port: 8001, users: [], udp: false}
+  - {name: sub, type: mixed, port: 8002, rule: inner}
+  - {name: both, type: http, port: 8003, proxy: P, rule: inner}
+  - {name: vm, type: vmess, port: 8004, users: [{username: v, uuid: 9d5f4a3c-8c1e-4f7a-9b2d-0c6e5a4b3c2d, alterId: 2}], ws-path: /ws, certificate: /c.pem, private-key: /k.pem}
+  - {name: tun-l, type: tun, dns-hijack: [any:53], inet4-address: [198.18.0.1/16]}
+  - {type: redir, port: 8005, sniff: true}
+  - {name: hy, type: hysteria2, port: 8006}
+  - {name: noport, type: mixed}
+proxies:
+  - {name: P, type: trojan, server: p.example.com, port: 443, password: p}
+sub-rules:
+  inner:
+    - DOMAIN-SUFFIX,example.com,P
+    - MATCH,REJECT
+rules:
+  - IN-TYPE,MIXED,P
+  - MATCH,DIRECT
+"#,
+    );
+    let d = doc(&c);
+    let ins = d["inbounds"].as_array().unwrap();
+    let get = |t: &str| ins.iter().find(|i| i["tag"] == t).unwrap();
+    // `authentication` applies to every HTTP/SOCKS/mixed inbound without its own users
+    assert_eq!(get("mixed-in")["settings"]["accounts"][0]["user"], "alice");
+    assert!(has(
+        &c,
+        Severity::Warning,
+        Kind::Invalid,
+        "general",
+        "\"broken\""
+    ));
+    // a listener named like a built-in inbound is renamed
+    assert_eq!(get("mixed-in-2")["port"], 8000);
+    assert!(has(
+        &c,
+        Severity::Warning,
+        Kind::Renamed,
+        "listener \"mixed-in\"",
+        "renamed"
+    ));
+    // an empty user list turns authentication off; `udp: false` is kept
+    assert!(get("open")["settings"].get("accounts").is_none());
+    assert_eq!(get("open")["settings"]["udp"], false);
+    // a listener's sub-rule is expanded for its inbound, with the rest DIRECT,
+    // ahead of the main rules
+    let rules = d["routing"]["rules"].as_array().unwrap();
+    let pos = |f: &dyn Fn(&J) -> bool| rules.iter().position(f).unwrap();
+    let sub_p =
+        pos(&|r| r["inboundTag"] == json!(["sub"]) && r["domain"] == json!(["domain:example.com"]));
+    let sub_rej = pos(&|r| r["inboundTag"] == json!(["sub"]) && r["outboundTag"] == "REJECT");
+    let sub_direct = pos(&|r| r["inboundTag"] == json!(["sub"]) && r["outboundTag"] == "DIRECT");
+    assert_eq!(rules[sub_p]["outboundTag"], "P");
+    assert!(sub_p < sub_rej && sub_rej < sub_direct);
+    // `proxy` wins over `rule`, as in mihomo
+    assert_eq!(
+        rule_with(&d, "inboundTag", "both").unwrap()["outboundTag"],
+        "P"
+    );
+    assert!(has(
+        &c,
+        Severity::Warning,
+        Kind::FieldDropped,
+        "listener \"both\"",
+        "never used"
+    ));
+    // IN-TYPE matches every inbound of that type, listeners included
+    let in_type = pos(&|r| {
+        r["inboundTag"].as_array().is_some_and(|t| t.len() == 3) && r["outboundTag"] == "P"
+    });
+    assert_eq!(
+        rules[in_type]["inboundTag"],
+        json!(["mixed-in", "mixed-in-2", "sub"])
+    );
+    assert!(sub_direct < in_type);
+    // VMess listener: clients, transport and TLS; alterId is reported
+    let vm = get("vm");
+    assert_eq!(vm["protocol"], "vmess");
+    assert_eq!(vm["settings"]["clients"][0]["email"], "v");
+    assert_eq!(vm["streamSettings"]["network"], "ws");
+    assert_eq!(vm["streamSettings"]["security"], "tls");
+    assert_eq!(
+        vm["streamSettings"]["tlsSettings"]["certificates"][0]["keyFile"],
+        "/k.pem"
+    );
+    assert!(has(
+        &c,
+        Severity::Warning,
+        Kind::FieldDropped,
+        "listener \"vm\"",
+        "alterId"
+    ));
+    // a TUN listener, with its DNS hijacked
+    assert_eq!(get("tun-l")["protocol"], "tun");
+    let hijack = rule_with(&d, "inboundTag", "tun-l").unwrap();
+    assert_eq!(hijack["port"], "53");
+    assert_eq!(hijack["outboundTag"], "dns-out");
+    // an unnamed listener gets a name; unknown keys are reported
+    assert_eq!(get("listener-7")["protocol"], "tunnel");
+    assert!(has(
+        &c,
+        Severity::Warning,
+        Kind::FieldDropped,
+        "listener \"listener-7\"",
+        "`sniff`"
+    ));
+    // what cannot be converted is an error
+    assert!(has(
+        &c,
+        Severity::Error,
+        Kind::Unsupported,
+        "listener \"hy\"",
+        "hysteria2"
+    ));
+    assert!(has(
+        &c,
+        Severity::Error,
+        Kind::Invalid,
+        "listener \"noport\"",
+        "`port`"
+    ));
+    // every other top-level key is reported by name
+    assert!(has(
+        &c,
+        Severity::Warning,
+        Kind::FieldDropped,
+        "general",
+        "`profile`"
+    ));
+}
+
+#[test]
+fn unconvertible_listeners_still_get_the_default_inbound() {
+    let c = conv(
+        r#"
+listeners:
+  - {name: hy, type: hysteria2, port: 8006}
+proxies:
+  - {name: P, type: trojan, server: p.example.com, port: 443, password: p}
+"#,
+    );
+    let d = doc(&c);
+    assert_eq!(d["inbounds"][0]["tag"], "mixed-in");
+    assert!(has(
+        &c,
+        Severity::Info,
+        Kind::Repaired,
+        "inbounds",
+        "none of the input's listening ports could be converted"
+    ));
 }
