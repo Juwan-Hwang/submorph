@@ -97,7 +97,7 @@ jobs:
       - id: seen
         name: Were these versions already checked? (daily run only)
         if: github.event.schedule == env.DAILY_CRON
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: kernel-tags
           key: kernel-tags-${{ steps.r.outputs.key }}
@@ -227,7 +227,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: echo "${{ needs.resolve.outputs.key }}" > kernel-tags
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         with:
           path: kernel-tags
           key: kernel-tags-${{ needs.resolve.outputs.key }}
