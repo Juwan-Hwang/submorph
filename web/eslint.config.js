@@ -11,8 +11,6 @@ export default tseslint.config(
     rules: {
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
       '@typescript-eslint/no-non-null-assertion': 'off',
-      // Added to js recommended in ESLint 10; flags defensive initialisers such as `let ok = false` before try/catch.
-      'no-useless-assignment': 'off',
     },
   },
   {

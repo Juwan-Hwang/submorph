@@ -452,13 +452,7 @@ function useServer(base: string) {
   draw();
   props.onServer();
   if (!v || v === state.siteBase) return;
-  let ok = false;
-  try {
-    normaliseBase(v);
-    ok = isHttpUrl(v);
-  } catch {
-    ok = false;
-  }
+  const ok = isValidBase(v);
   const seq = ++checkSeq;
   if (!ok) {
     state.serverInfo = null;
@@ -471,6 +465,15 @@ function useServer(base: string) {
     draw();
     props.onServer();
   });
+}
+
+function isValidBase(v: string): boolean {
+  try {
+    normaliseBase(v);
+    return isHttpUrl(v);
+  } catch {
+    return false;
+  }
 }
 
 function loadTokenFor(base: string) {
