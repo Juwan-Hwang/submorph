@@ -1355,3 +1355,39 @@ proxies:
         "none of the input's listening ports could be converted"
     ));
 }
+
+#[test]
+fn one_observatory_serves_every_balancer() {
+    let c = conv(
+        r#"
+proxies:
+  - {name: A, type: trojan, server: a.example.com, port: 443, password: p}
+  - {name: B, type: trojan, server: b.example.com, port: 443, password: p}
+proxy-groups:
+  - {name: Fast, type: url-test, proxies: [A, B], url: "https://cp.example.com/204", interval: 60}
+  - {name: Same, type: url-test, proxies: [B, A], url: "https://cp.example.com/204"}
+  - {name: Slow, type: url-test, proxies: [A, B], url: "https://other.example.com/", interval: 600}
+rules:
+  - MATCH,Fast
+"#,
+    );
+    let d = doc(&c);
+    assert_eq!(d["observatory"]["probeURL"], "https://cp.example.com/204");
+    assert_eq!(d["observatory"]["probeInterval"], "60s");
+    assert!(has(
+        &c,
+        Severity::Info,
+        Kind::Approximated,
+        "group \"Slow\"",
+        "one observatory"
+    ));
+    for g in ["Fast", "Same"] {
+        assert!(
+            !c.diagnostics
+                .items
+                .iter()
+                .any(|x| x.location == format!("group {g:?}") && x.message.contains("observatory")),
+            "{g}"
+        );
+    }
+}

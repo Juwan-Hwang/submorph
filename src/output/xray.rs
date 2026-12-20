@@ -1601,7 +1601,7 @@ impl<'a> Renderer<'a> {
         }
     }
 
-    fn balancers_json(&self, routing: &mut Map) -> Option<J> {
+    fn balancers_json(&mut self, routing: &mut Map) -> Option<J> {
         if self.balancers.is_empty() {
             return None;
         }
@@ -1628,8 +1628,30 @@ impl<'a> Renderer<'a> {
                 }
             }
         }
+        // one observatory probes every member, with the first group's settings
         let url = self.balancers.iter().find_map(|b| b.url.clone());
         let interval = self.balancers.iter().find_map(|b| b.interval);
+        let differ: Vec<String> = self
+            .balancers
+            .iter()
+            .filter(|b| {
+                b.url.as_ref().is_some_and(|u| Some(u) != url.as_ref())
+                    || b.interval.is_some_and(|i| Some(i) != interval)
+            })
+            .map(|b| b.id.clone())
+            .collect();
+        for id in differ {
+            self.d.info(
+                Kind::Approximated,
+                group_loc(&id),
+                Some("url"),
+                format!(
+                    "{CLIENT} has one observatory for all balancers; members are probed with {} every {}",
+                    url.as_deref().unwrap_or("the default URL"),
+                    interval.map_or("default interval".to_string(), |i| format!("{i}s"))
+                ),
+            );
+        }
         Some(obj(vec![
             ("subjectSelector", json!(subjects)),
             ("probeURL", opt_s(&url)),
