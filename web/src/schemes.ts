@@ -40,7 +40,7 @@ export const shadowrocketLink = (url: string, name: string) => `shadowrocket://a
 
 /**
  * The import link for a target, or null when the client has no scheme
- * (Surfboard, V2Ray-style lists and plain URI lists are copied or scanned instead).
+ * (Surfboard, Xray JSON, V2Ray-style lists and plain URI lists are copied or scanned instead).
  */
 export function importLink(target: TargetId, url: string, name: string): ImportLink | null {
   switch (target) {

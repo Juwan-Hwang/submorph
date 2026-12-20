@@ -1,7 +1,7 @@
 //! Output targets.
 //!
 //! Each target implements [`Target`]. Adding a client (Surge, Stash, Loon,
-//! Quantumult X, Shadowrocket, Surfboard, Egern, V2Ray...) means adding one
+//! Quantumult X, Shadowrocket, Surfboard, Egern, Xray...) means adding one
 //! module that renders a [`Config`] and reports what it cannot express.
 
 pub mod clash_family;
@@ -15,6 +15,7 @@ pub mod rulesets;
 pub mod shadowrocket;
 pub mod singbox;
 pub mod surge;
+pub mod xray;
 
 use crate::ConvertOptions;
 use crate::diag::{Diagnostics, Kind};
@@ -74,6 +75,21 @@ impl Target for SingBox {
     }
     fn emit(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
         singbox::render(cfg, opts, d)
+    }
+}
+
+/// Xray-core JSON configuration.
+pub struct Xray;
+
+impl Target for Xray {
+    fn id(&self) -> &'static str {
+        "xray"
+    }
+    fn extension(&self) -> &'static str {
+        "json"
+    }
+    fn emit(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+        xray::render(cfg, opts, d)
     }
 }
 
@@ -245,6 +261,7 @@ pub fn targets() -> Vec<Box<dyn Target>> {
     vec![
         Box::new(Mihomo),
         Box::new(SingBox),
+        Box::new(Xray),
         Box::new(V2ray),
         Box::new(Uri),
         Box::new(QuantumultX),
@@ -263,7 +280,8 @@ pub fn target_by_id(id: &str) -> Option<Box<dyn Target>> {
     match id.to_ascii_lowercase().as_str() {
         "mihomo" | "clash-meta" | "clashmeta" | "meta" => Some(Box::new(Mihomo)),
         "sing-box" | "singbox" | "sb" => Some(Box::new(SingBox)),
-        "v2ray" | "v2rayn" | "xray" | "base64" => Some(Box::new(V2ray)),
+        "xray" | "xray-core" => Some(Box::new(Xray)),
+        "v2ray" | "v2rayn" | "base64" => Some(Box::new(V2ray)),
         "uri" | "links" => Some(Box::new(Uri)),
         "quantumultx" | "quanx" | "qx" => Some(Box::new(QuantumultX)),
         "shadowrocket" | "sr" => Some(Box::new(Shadowrocket)),

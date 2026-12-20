@@ -5,6 +5,51 @@
 //! (branches `meta` and `sing`), SagerNet/sing-geosite and SagerNet/sing-geoip
 //! (branch `rule-set`). Anything else is reported rather than guessed.
 
+/// The geo database a rule list was built from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Geo {
+    Site,
+    Ip,
+}
+
+/// The geo category a public rule-list URL is a build of: a
+/// MetaCubeX/meta-rules-dat `geo` / `geo-lite` list (any branch, any format)
+/// or a SagerNet sing-geosite / sing-geoip rule set. Clients with geosite and
+/// geoip databases (Xray) can match the category directly instead of
+/// fetching the list.
+pub fn geo_category(url: &str) -> Option<(Geo, String)> {
+    let path = url.split(['?', '#']).next()?;
+    let (dir, file) = path.rsplit_once('/')?;
+    let (stem, ext) = file.rsplit_once('.')?;
+    if !matches!(
+        ext,
+        "mrs" | "srs" | "yaml" | "yml" | "list" | "txt" | "json"
+    ) || stem.is_empty()
+    {
+        return None;
+    }
+    if path.contains("meta-rules-dat") && (dir.contains("/geo/") || dir.contains("/geo-lite/")) {
+        return match dir.rsplit('/').next()? {
+            "geosite" => Some((Geo::Site, stem.to_ascii_lowercase())),
+            "geoip" => Some((Geo::Ip, stem.to_ascii_lowercase())),
+            _ => None,
+        };
+    }
+    if ext == "srs" {
+        if path.contains("sing-geosite")
+            && let Some(n) = stem.strip_prefix("geosite-")
+        {
+            return Some((Geo::Site, n.to_ascii_lowercase()));
+        }
+        if path.contains("sing-geoip")
+            && let Some(n) = stem.strip_prefix("geoip-")
+        {
+            return Some((Geo::Ip, n.to_ascii_lowercase()));
+        }
+    }
+    None
+}
+
 /// sing-box rule-set URL for `GEOSITE,<name>`.
 pub fn geosite_srs(name: &str) -> String {
     format!(
@@ -164,6 +209,27 @@ mod tests {
             Some("https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geoip/cn.srs")
         );
         assert_eq!(mihomo_to_srs("https://example.com/my.yaml"), None);
+        assert_eq!(
+            geo_category(
+                "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/cn.mrs"
+            ),
+            Some((Geo::Ip, "cn".into()))
+        );
+        assert_eq!(
+            geo_category(
+                "https://github.com/MetaCubeX/meta-rules-dat/raw/meta/geo-lite/geosite/geolocation-!cn.yaml?raw=1"
+            ),
+            Some((Geo::Site, "geolocation-!cn".into()))
+        );
+        assert_eq!(
+            geo_category(&geosite_srs("OpenAI")),
+            Some((Geo::Site, "openai".into()))
+        );
+        assert_eq!(
+            geo_category("https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/classical/x.yaml").map(|g| g.0),
+            None
+        );
+        assert_eq!(geo_category("https://example.com/geosite/cn.mrs"), None);
         assert_eq!(
             srs_to_mrs(&geosite_srs("cn")).as_deref(),
             Some(

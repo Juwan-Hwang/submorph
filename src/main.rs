@@ -15,10 +15,11 @@ several INPUTs the first one's groups and rules are kept and the others add
 their nodes.
 
 options:
-  -t, --target ID          mihomo (clash-meta), sing-box, stash,
-                           clash (original Clash / Premium), surge, surfboard,
-                           quantumultx (quanx, qx), loon, shadowrocket (sr),
-                           egern, v2ray (base64 links), uri (plain links)
+  -t, --target ID          mihomo (clash-meta), sing-box, xray (Xray-core JSON),
+                           stash, clash (original Clash / Premium), surge,
+                           surfboard, quantumultx (quanx, qx), loon,
+                           shadowrocket (sr), egern, v2ray (base64 links),
+                           uri (plain links)
   -o, --output FILE        write the config to FILE instead of stdout
       --provider NAME=FILE inline a rule provider's list (repeatable)
       --no-defaults        do not add a group, final rule or port to bare node lists

@@ -209,9 +209,11 @@ fn diagnostics_have_ui_fields() {
 #[test]
 fn targets_and_options_lists() {
     let t: Value = serde_json::from_str(&targets_json()).unwrap();
-    assert_eq!(t.as_array().unwrap().len(), 12);
+    assert_eq!(t.as_array().unwrap().len(), 13);
     assert_eq!(t[1]["id"], "sing-box");
     assert_eq!(t[1]["fileExt"], "json");
+    assert_eq!(t[2]["id"], "xray");
+    assert_eq!(t[2]["fileExt"], "json");
     let o: Value = serde_json::from_str(&options_json()).unwrap();
     let keys: Vec<&str> = o
         .as_array()

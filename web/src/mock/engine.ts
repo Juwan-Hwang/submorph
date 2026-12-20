@@ -43,6 +43,11 @@ export const CAPS: Record<TargetId, Caps> = {
     protocols: set('ss', 'vmess', 'vless', 'trojan', 'hysteria', 'hysteria2', 'tuic', 'anytls', 'wireguard', 'socks', 'http', 'ssh'),
     ss2022: true,
   },
+  xray: {
+    protocols: set('ss', 'vmess', 'vless', 'trojan', 'hysteria2', 'wireguard', 'socks', 'http'),
+    noNetworks: set('h2', 'quic'),
+    ss2022: true,
+  },
   stash: {
     protocols: set('ss', 'ssr', 'vmess', 'vless', 'trojan', 'hysteria', 'hysteria2', 'tuic', 'wireguard', 'socks', 'http', 'snell'),
     ss2022: true,

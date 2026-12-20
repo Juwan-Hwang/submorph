@@ -431,7 +431,10 @@ fn convert_endpoints_match_the_library() {
         serde_json::json!({"input": LINKS}).to_string().into(),
     );
     let v: serde_json::Value = serde_json::from_slice(&m.body).unwrap();
-    assert_eq!(v["result"]["targets"].as_array().unwrap().len(), 12);
+    assert_eq!(
+        v["result"]["targets"].as_array().unwrap().len(),
+        crate::api::UI_ORDER.len()
+    );
     assert_eq!(
         req(&st, "POST", "/api/convert", vec![], b"not json".to_vec()).status,
         400

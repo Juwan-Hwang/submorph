@@ -6,7 +6,7 @@ const { chromium } = await import(process.env.PLAYWRIGHT ?? 'playwright');
 
 const UI = 'system-ui, "DejaVu Sans", "WenQuanYi Micro Hei", "Noto Sans CJK SC", sans-serif';
 const DISPLAY = '"P052", "Palatino Linotype", Palatino, Georgia, serif';
-const clients = ['mihomo', 'sing-box', 'Surge', 'Quantumult X', 'Loon', 'Shadowrocket', 'Stash', 'Egern', 'V2Ray'];
+const clients = ['mihomo', 'sing-box', 'Xray', 'Surge', 'Quantumult X', 'Loon', 'Shadowrocket', 'Stash', 'Egern', 'V2Ray'];
 
 const html = `<!doctype html><meta charset="utf-8"><style>
   :root { --bg: #f3f1ec; --ink: #15140f; --ink-2: #3a3830; --line: #d9d4c8; --accent: #bf3f0b; }

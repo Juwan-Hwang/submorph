@@ -6,6 +6,9 @@ as a failing check instead of as a broken profile on a user's device.
 Kernels come from the environment; each one that is set is checked:
 
   SUBMORPH_KERNEL_SINGBOX        sing-box binary   <- -t sing-box   (`check -c`)
+  SUBMORPH_KERNEL_XRAY           Xray-core binary  <- -t xray       (`run -test -c`),
+                                 with the geoip.dat / geosite.dat of its
+                                 release next to it
   SUBMORPH_KERNEL_MIHOMO         mihomo binary     <- -t mihomo, clash  (`-t`)
   SUBMORPH_KERNEL_CLASH_PREMIUM  Clash Premium     <- -t clash      (`-t`)
   SUBMORPH_CLASH_MMDB            Country.mmdb for Premium (default: next to
@@ -24,8 +27,8 @@ only. Skip that part with --no-roundtrip.
 Clash Premium downloads every http rule provider and proxy provider while
 testing, so for Premium each provider URL is pointed at a loopback server
 answering with a small list in the format and behavior the provider declares
-(this needs PyYAML). mihomo and sing-box do not fetch providers in their
-test modes; mihomo downloads its geodata once into a shared home directory.
+(this needs PyYAML). mihomo, sing-box and Xray do not fetch providers in
+their test modes; mihomo downloads its geodata once into a shared home directory.
 
 Writes every output and kernel log under --out (default
 target/kernel-check), prints a table and appends it as Markdown to
@@ -53,6 +56,7 @@ NOT_INPUTS = re.compile(r'\.(truth|keywords)\.json$')
 # target -> kernels that load it
 KERNEL_TARGETS = {
     'sing-box': ['sing-box'],
+    'xray': ['xray'],
     'mihomo': ['mihomo'],
     'clash': ['mihomo', 'clash-premium'],
 }
@@ -64,10 +68,11 @@ ROUNDTRIP_TARGETS = ['stash', 'surge', 'surfboard', 'quantumultx', 'loon', 'v2ra
 SHAPE_TARGETS = ['shadowrocket', 'egern']
 KERNEL_ENV = {
     'sing-box': 'SUBMORPH_KERNEL_SINGBOX',
+    'xray': 'SUBMORPH_KERNEL_XRAY',
     'mihomo': 'SUBMORPH_KERNEL_MIHOMO',
     'clash-premium': 'SUBMORPH_KERNEL_CLASH_PREMIUM',
 }
-EXT = {'sing-box': 'json', 'mihomo': 'yaml', 'stash': 'yaml', 'clash': 'yaml',
+EXT = {'sing-box': 'json', 'xray': 'json', 'mihomo': 'yaml', 'stash': 'yaml', 'clash': 'yaml',
        'egern': 'yaml', 'v2ray': 'txt', 'uri': 'txt'}
 TIMEOUT = 180
 
@@ -93,7 +98,7 @@ def kernel_error(out):
     """The most telling line of a failed kernel run."""
     lines = [l.strip() for l in strip_ansi(out).splitlines() if l.strip()]
     for l in lines:
-        if re.search(r'level=(error|fatal)| (ERR|FTL) |FATAL|ERROR|decode config', l):
+        if re.search(r'level=(error|fatal)| (ERR|FTL) |FATAL|ERROR|decode config|Failed to start', l):
             return short(l)
     return short(lines[-1]) if lines else 'no output'
 
@@ -101,7 +106,7 @@ def kernel_error(out):
 # ---------- kernels ----------
 
 def version(kind, path):
-    if kind == 'sing-box':
+    if kind in ('sing-box', 'xray'):
         _, out, err = run([path, 'version'])
     else:
         _, out, err = run([path, '-v'])
@@ -126,6 +131,10 @@ class Kernel:
         if self.kind == 'sing-box':
             rc, out, err = run([self.path, 'check', '-c', conf])
             return rc == 0, out + err
+        if self.kind == 'xray':
+            rc, out, err = run([self.path, 'run', '-test', '-c', conf])
+            log = out + err
+            return rc == 0 and 'Configuration OK' in log, log
         if self.kind == 'clash-premium':
             local = conf + '.premium.yaml'
             with open(conf, encoding='utf-8') as f:

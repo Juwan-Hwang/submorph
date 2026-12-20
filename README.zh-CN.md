@@ -7,7 +7,7 @@
   </picture>
 </a>
 
-<p><strong>在 12 种客户端之间转换代理订阅，配置原样保留。<br>转不过去的内容，都会写明原因。</strong></p>
+<p><strong>在 13 种客户端之间转换代理订阅，配置原样保留。<br>转不过去的内容，都会写明原因。</strong></p>
 
 <p>
   <a href="https://github.com/Juwan-Hwang/submorph/actions/workflows/ci.yml"><img src="https://github.com/Juwan-Hwang/submorph/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
@@ -60,15 +60,15 @@ submorph 读取常见格式的代理订阅，转换成另一个客户端的配�
 <td width="33%" valign="top">
 
 **在真实内核里验证**<br>
-CI 把输出放进 sing-box、mihomo 和 Clash Premium 加载，内核发布新版本后也会随之检查。
+CI 把输出放进 sing-box、Xray、mihomo 和 Clash Premium 加载，内核发布新版本后也会随之检查。
 
 </td>
 </tr>
 <tr>
 <td width="33%" valign="top">
 
-**一套引擎，12 种客户端**<br>
-mihomo、sing-box、Clash、Stash、Surge、Surfboard、Quantumult X、Loon、Shadowrocket、Egern、V2Ray 和纯链接。
+**一套引擎，13 种客户端**<br>
+mihomo、sing-box、Xray、Clash、Stash、Surge、Surfboard、Quantumult X、Loon、Shadowrocket、Egern、V2Ray 和纯链接。
 
 </td>
 <td width="33%" valign="top">
@@ -132,6 +132,7 @@ mihomo、sing-box、Clash、Stash、Surge、Surfboard、Quantumult X、Loon、Sh
 |---|---|---|---|
 | mihomo（Clash.Meta） | `mihomo` | `clash-meta` `clashmeta` `meta` | `mihomo -t` |
 | sing-box 1.12+ | `sing-box` | `singbox` `sb` | `sing-box check` |
+| Xray-core | `xray` | `xray-core` | `xray run -test` |
 | Clash / Clash Premium | `clash` | `clash-premium` `clashpremium` | `mihomo -t` 和 Clash Premium `-t` |
 | Stash | `stash` | | 由 submorph 读回检查 |
 | Surge | `surge` | `surge5` `surge-mac` | 由 submorph 读回检查 |
@@ -140,10 +141,10 @@ mihomo、sing-box、Clash、Stash、Surge、Surfboard、Quantumult X、Loon、Sh
 | Loon | `loon` | | 由 submorph 读回检查 |
 | Shadowrocket | `shadowrocket` | `sr` | 结构检查 |
 | Egern | `egern` | | 结构检查 |
-| V2Ray / Xray（Base64） | `v2ray` | `v2rayn` `xray` `base64` | 由 submorph 读回检查 |
+| V2Ray / v2rayN（Base64） | `v2ray` | `v2rayn` `base64` | 由 submorph 读回检查 |
 | 纯分享链接 | `uri` | `links` | 由 submorph 读回检查 |
 
-sing-box 输出采用 1.12+ 格式：规则使用 `rule_set`，不再使用已移除的 `geoip` / `geosite` 字段，DNS 使用新的服务器格式。mihomo 的 `listeners` 和 `tunnels` 转成入站。`clash` 面向原版 Clash 和 Premium 内核；`clash-meta` 仍然指 mihomo。
+sing-box 输出采用 1.12+ 格式：规则使用 `rule_set`，不再使用已移除的 `geoip` / `geosite` 字段，DNS 使用新的服务器格式。mihomo 的 `listeners` 和 `tunnels` 转成入站。`xray` 输出完整的 Xray-core 配置（v26.11.9 格式），包括路由、DNS 和负载均衡；v2rayN、v2rayNG 订阅请用 `v2ray`（分享链接）。`clash` 面向原版 Clash 和 Premium 内核；`clash-meta` 仍然指 mihomo。
 
 代理集合（proxy-providers）在客户端自己能读时保持原样（mihomo，以及 Stash、Clash、Loon、Quantumult X、Egern 的 http 集合）。其他客户端由命令行和 `submorph serve` 下载集合，按 mihomo 的方式套用集合的 `filter`、`exclude-filter`、`exclude-type` 和 `override`，把节点写进输出；`--no-fetch-providers` 可以关闭。网页版不下载代理集合，会逐个报告，并指出因此只剩 DIRECT 的策略组。
 
@@ -195,10 +196,11 @@ several INPUTs the first one's groups and rules are kept and the others add
 their nodes.
 
 options:
-  -t, --target ID          mihomo (clash-meta), sing-box, stash,
-                           clash (original Clash / Premium), surge, surfboard,
-                           quantumultx (quanx, qx), loon, shadowrocket (sr),
-                           egern, v2ray (base64 links), uri (plain links)
+  -t, --target ID          mihomo (clash-meta), sing-box, xray (Xray-core JSON),
+                           stash, clash (original Clash / Premium), surge,
+                           surfboard, quantumultx (quanx, qx), loon,
+                           shadowrocket (sr), egern, v2ray (base64 links),
+                           uri (plain links)
   -o, --output FILE        write the config to FILE instead of stdout
       --provider NAME=FILE inline a rule provider's list (repeatable)
       --no-defaults        do not add a group, final rule or port to bare node lists
@@ -331,6 +333,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - **CI**，每次 push 和 pull request 都运行：`cargo fmt --check`、对全部目标和特性运行 clippy（`-D warnings`）、在默认特性和全部特性下运行 `cargo test`、构建 `wasm32-unknown-unknown` 版引擎、网页版的类型检查、ESLint 和 Vitest（其中一项测试要求 WebAssembly 输出与命令行逐字节一致），以及构建 Docker 镜像。
 - **内核**：把 [`bench/samples`](bench/samples) 里的每个样例转成每个目标，再放进真实内核加载：
   - sing-box **v1.12.0**（支持的最低版本）、最新稳定版和最新预发布版（`sing-box check`）
+  - Xray-core **v26.11.9**（固定版本）、最新稳定版和最新预发布版（`xray run -test`）
   - mihomo **v1.19.34**（固定版本）、最新稳定版和 Prerelease-Alpha（`mihomo -t`）
   - Clash Premium **2023.08.17**，即最后一个版本（`-t`）
 
@@ -343,6 +346,7 @@ cargo build --release
 scripts/fetch-kernel.sh mihomo v1.19.34 /tmp/kernels      # 打印内核路径
 SUBMORPH_KERNEL_MIHOMO=/tmp/kernels/mihomo-v1.19.34 \
 SUBMORPH_KERNEL_SINGBOX=/path/to/sing-box \
+SUBMORPH_KERNEL_XRAY=/path/to/xray \
   python3 scripts/kernel-check.py
 ```
 
@@ -353,6 +357,7 @@ SUBMORPH_KERNEL_SINGBOX=/path/to/sing-box \
 - **Egern** 没有输入解析器；**Shadowrocket** 没有专门的解析器（它的 `.conf` 按 Surge 格式读取）。
 - Quantumult X、Shadowrocket 和 Egern 上的 **GEOSITE** 映射到 blackmatrix7 规则列表（近似处理，会给出警告）；不在映射表里的分类会被丢弃并报告。
 - **原版 Clash**：GEOSITE 转成 RULE-SET，只有 Premium 内核能加载。
+- **Xray** 没有可选择的策略组：`select` 组走它的第一个成员，`url-test`、`fallback` 和 `load-balance` 转成负载均衡器。Xray-core 自带的 geoip.dat 里没有的 GEOIP 代码需要换用完整的 geoip.dat（会报告）。
 - Shadowrocket 的 AnyTLS 写法和 `mport` 等键参照分享链接格式，官方手册中没有说明。
 - Docker 镜像在 CI 中构建，但 systemd 单元和 Caddy / Nginx 示例还没有在真实服务器上运行过。
 - 转换过程不连接你的服务器，所以无法判断节点是否真的可用。

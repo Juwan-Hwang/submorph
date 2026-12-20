@@ -6,8 +6,9 @@ use serde_json::{Value as J, json};
 use submorph::{ConvertOptions, Diagnostics, Kind, Severity, convert};
 
 /// Every target that reads no proxy provider at all.
-const NO_PROVIDERS: [&str; 6] = [
+const NO_PROVIDERS: [&str; 7] = [
     "sing-box",
+    "xray",
     "surge",
     "surfboard",
     "shadowrocket",
@@ -235,7 +236,7 @@ proxy-groups:
 rules:
   - MATCH,WithDirect
 "#;
-    for t in ["sing-box", "surge", "surfboard", "shadowrocket"] {
+    for t in ["sing-box", "xray", "surge", "surfboard", "shadowrocket"] {
         let out = convert(y, t, &ConvertOptions::default()).unwrap();
         let d = &out.diagnostics;
         for g in ["Only", "WithDirect"] {

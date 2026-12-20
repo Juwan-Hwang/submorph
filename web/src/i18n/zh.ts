@@ -43,6 +43,7 @@ export const zh: Record<CoreKey, string> = {
   'target.legacy': '旧版',
   'target.clashNote': '原版 Clash 内核，已停止更新。Clash Verge、FlClash 等 Clash Meta 客户端请选 mihomo',
   'target.mihomoNote': 'Clash Meta 内核，Clash Verge、FlClash、Clash Meta for Android 等使用',
+  'target.xrayNote': '完整的 Xray-core JSON 配置。v2rayN、v2rayNG 订阅请选 V2Ray（分享链接）',
   'output.title': '结果',
   'output.converting': '正在转换…',
   'output.ms': '{ms} 毫秒',

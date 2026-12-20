@@ -15,8 +15,8 @@ const LINKS = [
 const b64 = (s: string) => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
 
 describe('engine contract', () => {
-  it('lists twelve targets with unique ids and aliases', () => {
-    expect(TARGETS).toHaveLength(12);
+  it('lists thirteen targets with unique ids and aliases', () => {
+    expect(TARGETS).toHaveLength(13);
     const keys = TARGETS.flatMap((t) => [t.id, ...t.aliases]);
     expect(new Set(keys).size).toBe(keys.length);
   });
@@ -24,6 +24,9 @@ describe('engine contract', () => {
     expect(resolveTarget(' QX ')?.id).toBe('quantumultx');
     expect(resolveTarget('clash-meta')?.id).toBe('mihomo');
     expect(resolveTarget('SingBox')?.id).toBe('sing-box');
+    // `xray` is Xray-core JSON; share links stay under v2ray / v2rayn / base64
+    expect(resolveTarget('Xray')?.id).toBe('xray');
+    expect(resolveTarget('v2rayN')?.id).toBe('v2ray');
     expect(resolveTarget('nope')).toBeUndefined();
   });
   it('loadEngine returns the wasm engine, or the mock with a reason when wasm cannot load', async () => {
@@ -31,7 +34,7 @@ describe('engine contract', () => {
     // Node cannot fetch the file:// wasm URL, so this is the fallback path.
     if (e.kind === 'mock') expect(e.fallbackReason).toBeTruthy();
     else expect(e.kind).toBe('wasm');
-    expect(e.targets()).toHaveLength(12);
+    expect(e.targets()).toHaveLength(13);
     expect(e.options().map((o) => o.key)).toContain('strict');
   });
   it('has a capability row for every target', () => {
@@ -57,6 +60,9 @@ describe('mock conversion', () => {
   });
   it('sing-box output is valid JSON', () => {
     expect(() => JSON.parse(convertSync({ input: SAMPLE_INPUT, target: 'sing-box' }).output)).not.toThrow();
+  });
+  it('xray output is valid JSON', () => {
+    expect(() => JSON.parse(convertSync({ input: SAMPLE_INPUT, target: 'xray' }).output)).not.toThrow();
   });
   it('Clash Premium drops VLESS, Hysteria2, TUIC, AnyTLS and SS-2022', () => {
     const r = convertSync({ input: SAMPLE_INPUT, target: 'clash' });

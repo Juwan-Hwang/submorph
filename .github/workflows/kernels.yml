@@ -42,6 +42,8 @@ env:
   CARGO_TERM_COLOR: always
   # Oldest sing-box whose config format submorph writes (1.12+).
   SINGBOX_MIN: v1.12.0
+  # Xray-core release whose config loader the xray target follows.
+  XRAY_PINNED: v26.11.9
   MIHOMO_PINNED: v1.19.34
   # The last Clash Premium release; scripts/fetch-kernel.sh pins its image.
   CLASH_PREMIUM: '2023.08.17'
@@ -67,6 +69,10 @@ jobs:
           sb_pre=$(gh api 'repos/SagerNet/sing-box/releases?per_page=30' --jq \
             "map(select(.draft | not)) | (map(.tag_name) | index(\"$sb_latest\")) as \$i
              | .[:\$i] | map(select(.prerelease)) | .[0].tag_name // empty")
+          xr_latest=$(gh api repos/XTLS/Xray-core/releases/latest --jq .tag_name)
+          xr_pre=$(gh api 'repos/XTLS/Xray-core/releases?per_page=30' --jq \
+            "map(select(.draft | not)) | (map(.tag_name) | index(\"$xr_latest\")) as \$i
+             | .[:\$i] | map(select(.prerelease)) | .[0].tag_name // empty")
           mh_latest=$(gh api repos/MetaCubeX/mihomo/releases/latest --jq .tag_name)
           mh_alpha=$(gh api repos/MetaCubeX/mihomo/releases/tags/Prerelease-Alpha --jq \
             '.assets[].name | capture("^mihomo-linux-amd64-(?<v>alpha-[0-9a-f]+)\\.gz$").v' 2>/dev/null | head -n1 || true)
@@ -77,6 +83,9 @@ jobs:
             entry sing-box minimum "$SINGBOX_MIN" "$SINGBOX_MIN" false
             [ "$sb_latest" = "$SINGBOX_MIN" ] || entry sing-box stable "$sb_latest" "$sb_latest" false
             [ -z "$sb_pre" ] || entry sing-box prerelease "$sb_pre" "$sb_pre" true
+            entry xray pinned "$XRAY_PINNED" "$XRAY_PINNED" false
+            [ "$xr_latest" = "$XRAY_PINNED" ] || entry xray stable "$xr_latest" "$xr_latest" false
+            [ -z "$xr_pre" ] || entry xray prerelease "$xr_pre" "$xr_pre" true
             entry mihomo pinned "$MIHOMO_PINNED" "$MIHOMO_PINNED" false
             [ "$mh_latest" = "$MIHOMO_PINNED" ] || entry mihomo stable "$mh_latest" "$mh_latest" false
             [ -z "$mh_alpha" ] || entry mihomo prerelease Prerelease-Alpha "$mh_alpha" true
@@ -166,6 +175,7 @@ jobs:
           bin=$(scripts/fetch-kernel.sh "$KERNEL" "$TAG" "$RUNNER_TEMP/kernel" | tail -n1)
           case $KERNEL in
             sing-box) echo "SUBMORPH_KERNEL_SINGBOX=$bin" ;;
+            xray) echo "SUBMORPH_KERNEL_XRAY=$bin" ;;
             mihomo) echo "SUBMORPH_KERNEL_MIHOMO=$bin" ;;
             clash-premium) echo "SUBMORPH_KERNEL_CLASH_PREMIUM=$bin" ;;
           esac >> "$GITHUB_ENV"

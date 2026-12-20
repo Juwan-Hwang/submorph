@@ -7,7 +7,7 @@
   </picture>
 </a>
 
-<p><strong>Convert proxy subscriptions between 12 clients without losing your config.<br>Everything it can't carry over, it tells you about.</strong></p>
+<p><strong>Convert proxy subscriptions between 13 clients without losing your config.<br>Everything it can't carry over, it tells you about.</strong></p>
 
 <p>
   <a href="https://github.com/Juwan-Hwang/submorph/actions/workflows/ci.yml"><img src="https://github.com/Juwan-Hwang/submorph/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
@@ -67,7 +67,7 @@ Each dropped, approximated or repaired item gets a diagnostic. With
 <td width="33%" valign="top">
 
 **Checked in real kernels**<br>
-CI loads the output in sing-box, mihomo and Clash Premium, including the
+CI loads the output in sing-box, Xray, mihomo and Clash Premium, including the
 newest releases as they ship.
 
 </td>
@@ -75,8 +75,8 @@ newest releases as they ship.
 <tr>
 <td width="33%" valign="top">
 
-**12 clients, one engine**<br>
-mihomo, sing-box, Clash, Stash, Surge, Surfboard, Quantumult X, Loon,
+**13 clients, one engine**<br>
+mihomo, sing-box, Xray, Clash, Stash, Surge, Surfboard, Quantumult X, Loon,
 Shadowrocket, Egern, V2Ray and plain links.
 
 </td>
@@ -152,6 +152,7 @@ the rest add their nodes.
 |---|---|---|---|
 | mihomo (Clash.Meta) | `mihomo` | `clash-meta` `clashmeta` `meta` | `mihomo -t` |
 | sing-box 1.12+ | `sing-box` | `singbox` `sb` | `sing-box check` |
+| Xray-core | `xray` | `xray-core` | `xray run -test` |
 | Clash / Clash Premium | `clash` | `clash-premium` `clashpremium` | `mihomo -t` and Clash Premium `-t` |
 | Stash | `stash` | | read back by submorph |
 | Surge | `surge` | `surge5` `surge-mac` | read back by submorph |
@@ -160,13 +161,15 @@ the rest add their nodes.
 | Loon | `loon` | | read back by submorph |
 | Shadowrocket | `shadowrocket` | `sr` | shape check |
 | Egern | `egern` | | shape check |
-| V2Ray / Xray (Base64) | `v2ray` | `v2rayn` `xray` `base64` | read back by submorph |
+| V2Ray / v2rayN (Base64) | `v2ray` | `v2rayn` `base64` | read back by submorph |
 | Plain share links | `uri` | `links` | read back by submorph |
 
 sing-box output uses the 1.12+ format: `rule_set` instead of the removed
 `geoip` / `geosite` fields, and the new DNS server format. mihomo
-`listeners` and `tunnels` become inbounds. `clash` targets
-the original Clash and Premium cores; `clash-meta` still means mihomo.
+`listeners` and `tunnels` become inbounds. `xray` writes a full Xray-core
+config (v26.11.9 format) with routing, DNS and balancers; for a v2rayN or
+v2rayNG subscription use `v2ray`, the share links. `clash` targets the
+original Clash and Premium cores; `clash-meta` still means mihomo.
 
 Proxy providers stay providers where the client reads them (mihomo, and the
 http ones in Stash, Clash, Loon, Quantumult X and Egern). For every other
@@ -227,10 +230,11 @@ several INPUTs the first one's groups and rules are kept and the others add
 their nodes.
 
 options:
-  -t, --target ID          mihomo (clash-meta), sing-box, stash,
-                           clash (original Clash / Premium), surge, surfboard,
-                           quantumultx (quanx, qx), loon, shadowrocket (sr),
-                           egern, v2ray (base64 links), uri (plain links)
+  -t, --target ID          mihomo (clash-meta), sing-box, xray (Xray-core JSON),
+                           stash, clash (original Clash / Premium), surge,
+                           surfboard, quantumultx (quanx, qx), loon,
+                           shadowrocket (sr), egern, v2ray (base64 links),
+                           uri (plain links)
   -o, --output FILE        write the config to FILE instead of stdout
       --provider NAME=FILE inline a rule provider's list (repeatable)
       --no-defaults        do not add a group, final rule or port to bare node lists
@@ -382,6 +386,7 @@ contents in `ConvertOptions::proxy_provider_contents`.
 - **Kernels**: every sample in [`bench/samples`](bench/samples) is converted
   to every target and loaded in real cores:
   - sing-box **v1.12.0** (oldest supported), the latest stable and the latest prerelease (`sing-box check`)
+  - Xray-core **v26.11.9** (pinned), the latest stable and the latest prerelease (`xray run -test`)
   - mihomo **v1.19.34** (pinned), the latest stable and Prerelease-Alpha (`mihomo -t`)
   - Clash Premium **2023.08.17**, its last release (`-t`)
 
@@ -398,6 +403,7 @@ cargo build --release
 scripts/fetch-kernel.sh mihomo v1.19.34 /tmp/kernels      # prints the binary path
 SUBMORPH_KERNEL_MIHOMO=/tmp/kernels/mihomo-v1.19.34 \
 SUBMORPH_KERNEL_SINGBOX=/path/to/sing-box \
+SUBMORPH_KERNEL_XRAY=/path/to/xray \
   python3 scripts/kernel-check.py
 ```
 
@@ -413,6 +419,10 @@ SUBMORPH_KERNEL_SINGBOX=/path/to/sing-box \
   (approximate, with a warning); categories outside that table are dropped
   and reported.
 - **Original Clash**: GEOSITE becomes RULE-SET, which only Premium can load.
+- **Xray** has no selectable groups: a `select` group routes to its first
+  member, and `url-test`, `fallback` and `load-balance` become balancers.
+  GEOIP codes outside the geoip.dat shipped with Xray-core need a full
+  geoip.dat (reported).
 - Shadowrocket's AnyTLS line and keys like `mport` follow the share-link
   format; its manual doesn't document them.
 - The Docker image is built in CI, but the systemd unit and the Caddy/Nginx

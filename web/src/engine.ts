@@ -9,6 +9,7 @@
 export type TargetId =
   | 'mihomo'
   | 'sing-box'
+  | 'xray'
   | 'stash'
   | 'clash'
   | 'surge'
@@ -144,10 +145,11 @@ export interface Engine {
   options(): OptionSpec[];
 }
 
-/** The twelve targets, in the order the UI shows them. Same ids and aliases as the CLI. */
+/** The thirteen targets, in the order the UI shows them. Same ids and aliases as the CLI. */
 export const TARGETS: readonly TargetInfo[] = [
   { id: 'mihomo', name: 'mihomo', aliases: ['clash-meta', 'meta', 'clashmeta'], fileExt: 'yaml', mime: 'text/yaml', syntax: 'yaml' },
   { id: 'sing-box', name: 'sing-box', aliases: ['singbox', 'sb'], fileExt: 'json', mime: 'application/json', syntax: 'json' },
+  { id: 'xray', name: 'Xray', aliases: ['xray-core'], fileExt: 'json', mime: 'application/json', syntax: 'json' },
   { id: 'stash', name: 'Stash', aliases: [], fileExt: 'yaml', mime: 'text/yaml', syntax: 'yaml' },
   { id: 'clash', name: 'Clash', legacy: true, aliases: ['clash-premium', 'clashpremium'], fileExt: 'yaml', mime: 'text/yaml', syntax: 'yaml' },
   { id: 'surge', name: 'Surge', aliases: ['surge5', 'surge-mac'], fileExt: 'conf', mime: 'text/plain', syntax: 'ini' },
@@ -156,7 +158,7 @@ export const TARGETS: readonly TargetInfo[] = [
   { id: 'loon', name: 'Loon', aliases: [], fileExt: 'conf', mime: 'text/plain', syntax: 'ini' },
   { id: 'shadowrocket', name: 'Shadowrocket', aliases: ['sr'], fileExt: 'conf', mime: 'text/plain', syntax: 'ini' },
   { id: 'egern', name: 'Egern', aliases: [], fileExt: 'yaml', mime: 'text/yaml', syntax: 'yaml' },
-  { id: 'v2ray', name: 'V2Ray', aliases: ['v2rayn', 'xray', 'base64'], fileExt: 'txt', mime: 'text/plain', syntax: 'text' },
+  { id: 'v2ray', name: 'V2Ray', aliases: ['v2rayn', 'base64'], fileExt: 'txt', mime: 'text/plain', syntax: 'text' },
   { id: 'uri', name: 'URI', aliases: ['links'], fileExt: 'txt', mime: 'text/plain', syntax: 'text' },
 ];
 

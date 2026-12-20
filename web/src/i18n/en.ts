@@ -41,6 +41,7 @@ export const en = {
   'target.legacy': 'Legacy',
   'target.clashNote': 'Original Clash core. No longer updated. For Clash Verge, FlClash and other Clash Meta apps, pick mihomo',
   'target.mihomoNote': 'Clash Meta core, used by Clash Verge, FlClash, Clash Meta for Android and more',
+  'target.xrayNote': 'Full Xray-core JSON config. For a v2rayN or v2rayNG subscription, pick V2Ray (share links)',
   'output.title': 'Result',
   'output.converting': 'Converting…',
   'output.ms': '{ms} ms',

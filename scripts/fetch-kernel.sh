@@ -3,11 +3,12 @@
 # of its binary on the last line of stdout.
 #
 #   scripts/fetch-kernel.sh sing-box v1.12.0 DIR
+#   scripts/fetch-kernel.sh xray v26.11.9 DIR
 #   scripts/fetch-kernel.sh mihomo v1.19.34 DIR
 #   scripts/fetch-kernel.sh mihomo Prerelease-Alpha DIR
 #   scripts/fetch-kernel.sh clash-premium 2023.08.17 DIR
 #
-# sing-box and mihomo come from their GitHub releases through `gh` (set
+# sing-box, Xray-core and mihomo come from their GitHub releases through `gh` (set
 # GH_TOKEN or sign in with `gh auth login`). Clash Premium's GitHub releases
 # were deleted with its repository in 2023; its author's official Docker Hub
 # image is still published, so the binary and the Country.mmdb shipped with
@@ -27,6 +28,17 @@ case $kind in
     gh release download "$tag" -R SagerNet/sing-box -p "sing-box-$v-linux-$arch.tar.gz" -O - \
       | tar xz -C "$dir"
     bin="$dir/sing-box-$v-linux-$arch/sing-box"
+    ;;
+  xray)
+    case $arch in amd64) xarch=64 ;; arm64) xarch=arm64-v8a ;; esac
+    # the release zip carries geoip.dat and geosite.dat, which Xray reads
+    # from its own directory
+    gh release download "$tag" -R XTLS/Xray-core -p "Xray-linux-$xarch.zip" -O "$dir/xray-$tag.zip"
+    mkdir -p "$dir/xray-$tag"
+    unzip -oq "$dir/xray-$tag.zip" -d "$dir/xray-$tag"
+    rm "$dir/xray-$tag.zip"
+    bin="$dir/xray-$tag/xray"
+    chmod +x "$bin"
     ;;
   mihomo)
     if [ "$tag" = Prerelease-Alpha ]; then
@@ -48,7 +60,10 @@ case $kind in
     docker rm "$id" >/dev/null
     bin="$dir/clash-premium"
     ;;
-  *) echo "fetch-kernel: unknown kernel $kind (sing-box, mihomo, clash-premium)" >&2; exit 1 ;;
+  *) echo "fetch-kernel: unknown kernel $kind (sing-box, xray, mihomo, clash-premium)" >&2; exit 1 ;;
 esac
-if [ "$kind" = sing-box ]; then "$bin" version >&2; else "$bin" -v >&2; fi
+case $kind in
+  sing-box | xray) "$bin" version >&2 ;;
+  *) "$bin" -v >&2 ;;
+esac
 echo "$bin"

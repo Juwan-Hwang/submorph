@@ -77,7 +77,7 @@ pub trait Target {
 }
 ```
 
-新加一个客户端（Surge、Stash、Loon、Quantumult X、Shadowrocket、Surfboard、Egern、V2Ray）就是新加一个实现 `Target` 的模块，并在 `output::targets()` 里注册。它只需要关心「怎么把 IR 写成自己的格式」以及「哪些东西写不出来，要报什么诊断」。输入端同理：新输入格式只需产出 `Config`。
+新加一个客户端（Surge、Stash、Loon、Quantumult X、Shadowrocket、Surfboard、Egern、V2Ray、Xray）就是新加一个实现 `Target` 的模块，并在 `output::targets()` 里注册。它只需要关心「怎么把 IR 写成自己的格式」以及「哪些东西写不出来，要报什么诊断」。输入端同理：新输入格式只需产出 `Config`。
 
 ### 代理集合（`proxy_providers.rs`）
 
@@ -103,6 +103,14 @@ mihomo 能读全部三种代理集合，Stash 和 Clash 读 http / file，Loon�
 - 其余 sing-box 没有对应项的顶层设置逐个报告；`external-ui` / `external-ui-url` 写进 Clash API。
 - Clash API 的 `default_mode` 用小写（`rule` / `global` / `direct`）。有选择组时开启 `cache_file`，重启后保留选择（对应 mihomo 默认开启的 `profile.store-selected`；设为 `false` 则不开启）；fake-ip 时同时 `store_fakeip`（`profile.store-fake-ip: false` 关闭）。
 - 裸节点列表（没有策略组和规则）会补一个 `PROXY` 选择组、最终规则；整份配置一个入站都没有时，再补一个本地 mixed 入站，保证输出能直接用；`--no-defaults` 关掉。
+
+### Xray-core（`xray.rs`）
+
+- 按 Xray-core v26.11.9 的配置加载代码（`infra/conf`）写：扁平的出站 `settings`、`streamSettings`（`rawSettings` / `xhttpSettings` / `hysteriaSettings`），Hysteria2 的混淆、端口跳跃和带宽写进 `finalmask`。v26 已删除的 HTTP/2 和 QUIC 传输、`allowInsecure` 等写不出的内容丢弃并报告。SSR、TUIC、AnyTLS 等 Xray 没有的协议丢弃并报告。
+- Xray 没有策略组：`select` 取第一个成员；`url-test`、`fallback`、`load-balance` 转成负载均衡器（`leastPing` / `roundRobin` / `random`），由 observatory 测延迟。负载均衡器按标签前缀选成员，所以一个标签是另一个标签开头的节点会被改名。`relay` 转成逐跳的 `dialerProxy`。
+- 规则：`GEOSITE` / `GEOIP` 用 Xray 自带数据库的 `geosite:` / `geoip:`；MetaCubeX meta-rules-dat 和 SagerNet sing-geosite / sing-geoip 的规则集按分类名换成 `geosite:` / `geoip:`；其他规则集需要 `--provider NAME=FILE` 内联。用到 Xray-core 发布包自带的 geoip.dat 里没有的 GEOIP 代码时提示换用完整的 geoip.dat。
+- 端口、`tun`、`listeners`、`tunnels` 转成入站；监听器的 `proxy` 转成按 `inboundTag` 匹配的路由规则。
+- `xray` 指这个目标；v2rayN、v2rayNG 用的分享链接仍是 `v2ray` / `v2rayn` / `base64`。
 
 ## 诊断（`diag.rs`）
 

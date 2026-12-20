@@ -368,9 +368,11 @@ fn base64_target_is_the_uri_output_encoded() {
 
 #[test]
 fn aliases_and_registry() {
-    for id in ["v2ray", "v2rayn", "xray", "base64", "V2RayN"] {
+    for id in ["v2ray", "v2rayn", "base64", "V2RayN"] {
         assert_eq!(target_by_id(id).unwrap().id(), "v2ray");
     }
+    // `xray` is Xray-core JSON, not share links
+    assert_eq!(target_by_id("xray").unwrap().id(), "xray");
     for id in ["uri", "links"] {
         assert_eq!(target_by_id(id).unwrap().id(), "uri");
     }

@@ -98,6 +98,35 @@ function singbox(nodes: RawNode[]): string {
   return JSON.stringify(cfg, null, 2) + '\n';
 }
 
+/* ---------- Xray-core ---------- */
+const XRAY_TYPE: Record<string, string> = { ss: 'shadowsocks', hysteria2: 'hysteria' };
+
+function xray(nodes: RawNode[]): string {
+  const outbounds: Record<string, unknown>[] = nodes.map((n) => {
+    const settings: Record<string, unknown> = { address: hostOf(n), port: portOf(n) };
+    if (n.protocol === 'vmess' || n.protocol === 'vless') settings.id = UUID;
+    else if (n.protocol === 'ss') Object.assign(settings, { method: n.cipher ?? 'aes-128-gcm', password: E });
+    else settings.password = E;
+    const o: Record<string, unknown> = { tag: n.name, protocol: XRAY_TYPE[n.protocol] ?? n.protocol, settings };
+    if (n.network && n.network !== 'tcp') o.streamSettings = { network: n.network };
+    return o;
+  });
+  const cfg = {
+    log: { loglevel: 'warning' },
+    inbounds: [{ tag: 'mixed-in', protocol: 'mixed', listen: '127.0.0.1', port: 7890, settings: { udp: true } }],
+    outbounds: [...outbounds, { protocol: 'freedom', tag: 'DIRECT' }],
+    routing: {
+      domainStrategy: 'IPOnDemand',
+      rules: [
+        { ip: ['geoip:private'], outboundTag: 'DIRECT' },
+        nodes.length ? { network: 'tcp,udp', outboundTag: nodes[0].name } : { network: 'tcp,udp', outboundTag: 'DIRECT' },
+      ],
+    },
+    _comment: 'MOCK OUTPUT — produced by the UI mock engine, not by submorph. Credentials are elided.',
+  };
+  return JSON.stringify(cfg, null, 2) + '\n';
+}
+
 /* ---------- Surge-like INI (Surge, Surfboard, Shadowrocket) ---------- */
 const SURGE_TYPE: Record<string, string> = { socks: 'socks5', ss: 'ss' };
 
@@ -227,6 +256,8 @@ export function render(t: TargetInfo, nodes: RawNode[], _opts: RenderOpts): stri
       return clash(t, nodes);
     case 'sing-box':
       return singbox(nodes);
+    case 'xray':
+      return xray(nodes);
     case 'surge':
     case 'surfboard':
     case 'shadowrocket':

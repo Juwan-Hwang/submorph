@@ -177,7 +177,7 @@ describe.skipIf(!existsSync(join(PKG, 'submorph_wasm_bg.wasm')))('pipeline on th
     const e = new WasmEngine(mod);
     const pivot = await e.convert({ input: SAMPLE_INPUT, target: 'sing-box', options: { add_defaults: false } });
     const { cfg } = applyOps(JSON.parse(pivot.output), ops({ exclude: 'Home', flag: 'remove', autoGroup: true, regionGroups: true, rules: 'balanced', udp: 'on', scv: 'on' }));
-    for (const target of ['mihomo', 'surge', 'loon', 'quantumultx', 'stash', 'egern', 'shadowrocket', 'sing-box']) {
+    for (const target of ['mihomo', 'surge', 'loon', 'quantumultx', 'stash', 'egern', 'shadowrocket', 'sing-box', 'xray']) {
       const r = await e.convert({ input: JSON.stringify(cfg), target });
       expect(r.output.length).toBeGreaterThan(100);
       expect(r.nodes.map((n) => n.name)).toContain('HK 01');

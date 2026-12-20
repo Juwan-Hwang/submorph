@@ -16,9 +16,10 @@ use serde_json::{Map, Value, json};
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Target ids in the order the web UI shows them.
-pub const UI_ORDER: [&str; 12] = [
+pub const UI_ORDER: [&str; 13] = [
     "mihomo",
     "sing-box",
+    "xray",
     "stash",
     "clash",
     "surge",

@@ -34,6 +34,7 @@ export const DEPLOY_DOCS = 'https://github.com/Juwan-Hwang/submorph/blob/main/de
 const MARKS: Record<TargetId, [string, string]> = {
   mihomo: ['M', '#4f46e5'],
   'sing-box': ['S', '#0f766e'],
+  xray: ['X', '#1e3a8a'],
   stash: ['St', '#b45309'],
   clash: ['C', '#1d4ed8'],
   surge: ['Su', '#be123c'],

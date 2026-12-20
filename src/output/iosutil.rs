@@ -1,7 +1,7 @@
-//! Helpers shared by the Shadowrocket and Egern targets: offline group
+//! Helpers shared by the Shadowrocket, Egern and Xray targets: offline group
 //! expansion, sub-rule flattening, rule-provider planning and pattern
-//! conversion. Both clients take remote rule lists in the Surge text format
-//! only, so the provider planning is the same for both.
+//! conversion. Shadowrocket and Egern take remote rule lists in the Surge
+//! text format only, so the provider planning is the same for both.
 
 use crate::diag::{Diagnostics, Kind, group_loc, rule_loc};
 use crate::model::*;
