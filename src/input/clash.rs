@@ -806,7 +806,8 @@ fn parse_dns(v: Value) -> Dns {
     dns
 }
 
-fn parse_tun(v: Value) -> Tun {
+/// Reads mihomo `tun` settings (also the body of a `type: tun` listener).
+pub fn parse_tun(v: Value) -> Tun {
     let mut m = v.as_map().cloned().unwrap_or_default();
     Tun {
         enable: b(&mut m, "enable").unwrap_or(false),

@@ -2,10 +2,13 @@
 //! rule-set references instead of the removed geoip/geosite fields, and
 //! WireGuard as an endpoint.
 
+mod inbounds;
+
 use crate::ConvertOptions;
 use crate::diag::{Diagnostics, Kind, group_loc, proxy_loc, rule_loc};
 use crate::model::*;
 use crate::output::rulesets;
+use crate::value::Value;
 use serde_json::{Map, Value as J, json};
 use std::collections::{HashMap, HashSet};
 
@@ -28,6 +31,8 @@ struct Ctx<'a> {
     /// Clash rule-provider names that converted to a sing-box rule set.
     providers_ok: HashSet<String>,
     providers: HashMap<String, RuleProvider>,
+    /// Inbound tags by mihomo inbound type, for `IN-TYPE`.
+    inbound_types: HashMap<&'static str, Vec<String>>,
 }
 
 impl Ctx<'_> {
@@ -94,7 +99,10 @@ fn to_json(cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> J {
             .iter()
             .map(|p| (p.name.clone(), p.clone()))
             .collect(),
+        inbound_types: HashMap::new(),
     };
+    let clash_api = cfg.general.external_controller.is_some();
+    let extra = read_extra(cfg, clash_api, ctx.d);
     let fakeip = cfg
         .dns
         .as_ref()
@@ -175,7 +183,6 @@ fn to_json(cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> J {
         }
     }
 
-    let clash_api = cfg.general.external_controller.is_some();
     let mode = cfg
         .general
         .mode
@@ -203,98 +210,62 @@ fn to_json(cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> J {
     let mut all_out: Vec<J> = group_out;
     all_out.extend(outbounds);
     all_out.push(json!({"type": "direct", "tag": DIRECT}));
+    let has_selector = all_out.iter().any(|o| o["type"] == "selector");
 
     // ---- rule providers
     for p in &cfg.rule_providers {
         provider_json(p, cfg, &mut ctx);
     }
 
+    // ---- inbounds (first, so rules can name them)
+    let inbounds = inbounds::build(cfg, &extra.inbounds, opts, ctx.d);
+    ctx.inbound_types = inbounds.by_type;
+
     // ---- route rules
     let mut route_rules: Vec<J> = vec![json!({"action": "sniff"})];
     let has_tun = cfg.tun.as_ref().is_some_and(|t| t.enable);
+    let sub_rules: HashMap<&str, &Vec<Rule>> =
+        cfg.sub_rules.iter().map(|(k, v)| (k.as_str(), v)).collect();
+    let mut resolved = fakeip;
+    // listeners and tunnels bound to a policy are routed before anything
+    // else, DNS hijacking included, as mihomo does
+    for (loc, r) in &inbounds.rules {
+        let mut rc = RuleCtx {
+            ctx: &mut ctx,
+            sub_rules: &sub_rules,
+            resolved: &mut resolved,
+            out: &mut route_rules,
+        };
+        rc.push(r, loc);
+    }
     route_rules.push(json!({"protocol": "dns", "action": "hijack-dns"}));
     if need_global {
         route_rules.push(json!({"clash_mode": "direct", "outbound": DIRECT}));
         route_rules.push(json!({"clash_mode": "global", "outbound": "GLOBAL"}));
     }
     let mut final_out: Option<String> = None;
-    let mut resolved = fakeip;
-    let sub_rules: HashMap<&str, &Vec<Rule>> =
-        cfg.sub_rules.iter().map(|(k, v)| (k.as_str(), v)).collect();
     for (i, r) in rules.iter().enumerate() {
+        let loc = rule_loc(i, &r.raw);
         if let Matcher::Match = r.matcher {
             match action_for(&r.target, &ctx) {
                 Some(Action::Route(t)) => final_out = Some(t),
                 Some(Action::Reject(drop)) => route_rules.push(reject(drop, None)),
                 None => ctx.d.error(
                     Kind::Unsupported,
-                    rule_loc(i, &r.raw),
+                    loc,
                     None,
                     format!("target {:?} does not exist", r.target),
                 ),
             }
             break;
         }
-        let expanded: Vec<(Matcher, String)> = match &r.matcher {
-            Matcher::SubRule(cond, name) => match sub_rules.get(name.as_str()) {
-                Some(list) => list
-                    .iter()
-                    .map(|sr| {
-                        let m = if sr.matcher == Matcher::Match {
-                            (**cond).clone()
-                        } else {
-                            Matcher::And(vec![(**cond).clone(), sr.matcher.clone()])
-                        };
-                        (m, sr.target.clone())
-                    })
-                    .collect(),
-                None => {
-                    ctx.d.error(
-                        Kind::Invalid,
-                        rule_loc(i, &r.raw),
-                        None,
-                        format!("sub-rule {name:?} does not exist"),
-                    );
-                    continue;
-                }
-            },
-            m => vec![(m.clone(), r.target.clone())],
+        let mut rc = RuleCtx {
+            ctx: &mut ctx,
+            sub_rules: &sub_rules,
+            resolved: &mut resolved,
+            out: &mut route_rules,
         };
-        for (m, target) in expanded {
-            let action = match action_for(&target, &ctx) {
-                Some(a) => a,
-                None => {
-                    ctx.d.error(
-                        Kind::Unsupported,
-                        rule_loc(i, &r.raw),
-                        None,
-                        format!("target {target:?} does not exist or was dropped"),
-                    );
-                    continue;
-                }
-            };
-            let loc = rule_loc(i, &r.raw);
-            let Some(mut body) = matcher_json(&m, &mut ctx, &loc) else {
-                continue;
-            };
-            if !resolved && !r.no_resolve && needs_ip(&m) {
-                route_rules.push(json!({"action": "resolve"}));
-                resolved = true;
-            }
-            let o = body.as_object_mut().unwrap();
-            match action {
-                Action::Route(t) => {
-                    o.insert("outbound".into(), json!(t));
-                }
-                Action::Reject(drop) => {
-                    o.insert("action".into(), json!("reject"));
-                    if drop {
-                        o.insert("method".into(), json!("drop"));
-                    }
-                }
-            }
-            route_rules.push(body);
-        }
+        rc.push(r, &loc);
     }
     if fakeip && rules.iter().any(|r| !r.no_resolve && needs_ip(&r.matcher)) {
         ctx.d.info(
@@ -340,9 +311,6 @@ fn to_json(cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> J {
     }
     route.insert("default_domain_resolver".into(), json!(resolver_tag));
 
-    // ---- inbounds
-    let inbounds = inbounds_json(cfg, opts, ctx.d);
-
     // ---- assemble
     let mut root = Map::new();
     let level = cfg.general.log_level.as_deref().unwrap_or("info");
@@ -355,8 +323,8 @@ fn to_json(cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> J {
         },
     );
     root.insert("dns".into(), dns);
-    if !inbounds.is_empty() {
-        root.insert("inbounds".into(), J::Array(inbounds));
+    if !inbounds.list.is_empty() {
+        root.insert("inbounds".into(), J::Array(inbounds.list));
     }
     root.insert("outbounds".into(), J::Array(all_out));
     if !endpoints.is_empty() {
@@ -372,17 +340,32 @@ fn to_json(cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> J {
                     "external_controller",
                     opt_s(&cfg.general.external_controller),
                 ),
+                ("external_ui", opt_s(&extra.external_ui)),
+                (
+                    "external_ui_download_url",
+                    opt_s(&extra.external_ui_download_url),
+                ),
                 ("secret", opt_s(&cfg.general.secret)),
-                ("default_mode", json!(capitalize(&mode))),
+                // sing-box matches modes case-insensitively and lists them
+                // in lower case, like mihomo
+                ("default_mode", json!(mode)),
             ]),
         );
     }
-    if clash_api || fakeip {
+    // The cache file keeps the member picked in each selector (and the
+    // Clash API mode) across restarts, which mihomo's `profile.store-selected`
+    // (on by default) does; sing-box has no separate switch for it.
+    let store_selected = has_selector && extra.store_selected != Some(false);
+    let store_fakeip = fakeip && extra.store_fake_ip != Some(false);
+    if store_selected || store_fakeip {
         exp.insert(
             "cache_file".into(),
             obj(vec![
                 ("enabled", json!(true)),
-                ("store_fakeip", if fakeip { json!(true) } else { J::Null }),
+                (
+                    "store_fakeip",
+                    if store_fakeip { json!(true) } else { J::Null },
+                ),
             ]),
         );
     }
@@ -394,17 +377,133 @@ fn to_json(cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> J {
     root
 }
 
-fn capitalize(s: &str) -> String {
-    let mut c = s.chars();
-    match c.next() {
-        Some(f) => f.to_uppercase().chain(c).collect(),
-        None => String::new(),
+/// Top-level mihomo settings kept outside the typed IR (`Config::extra`)
+/// that sing-box has a place for.
+#[derive(Default)]
+struct Extra<'a> {
+    inbounds: inbounds::Sources<'a>,
+    external_ui: Option<String>,
+    external_ui_download_url: Option<String>,
+    store_selected: Option<bool>,
+    store_fake_ip: Option<bool>,
+}
+
+/// Reads the top-level keys sing-box can carry and reports every other one.
+fn read_extra<'a>(cfg: &'a Config, clash_api: bool, d: &mut Diagnostics) -> Extra<'a> {
+    let mut e = Extra::default();
+    for (k, v) in &cfg.extra {
+        match k.as_str() {
+            "listeners" => e.inbounds.listeners = Some(v),
+            "tunnels" => e.inbounds.tunnels = Some(v),
+            "authentication" => e.inbounds.authentication = Some(v),
+            "external-ui" | "external-ui-url" if !clash_api => d.warn(
+                Kind::FieldDropped,
+                "general",
+                Some(k),
+                "sing-box serves a dashboard only through the Clash API, and the input sets no external-controller; left out",
+            ),
+            "external-ui" => e.external_ui = v.as_string(),
+            "external-ui-url" => e.external_ui_download_url = v.as_string(),
+            "profile" => {
+                for (pk, pv) in v.as_map().into_iter().flatten() {
+                    match pk.as_str() {
+                        "store-selected" => e.store_selected = pv.as_bool(),
+                        "store-fake-ip" => e.store_fake_ip = pv.as_bool(),
+                        _ => d.warn(
+                            Kind::FieldDropped,
+                            "profile",
+                            Some(pk),
+                            format!("sing-box has no `profile.{pk}` setting; left out"),
+                        ),
+                    }
+                }
+            }
+            _ => d.warn(
+                Kind::FieldDropped,
+                "general",
+                Some(k),
+                format!("sing-box has no `{k}` setting; left out"),
+            ),
+        }
     }
+    e
 }
 
 enum Action {
     Route(String),
     Reject(bool),
+}
+
+/// Converts rules (other than `MATCH`) into route rules.
+struct RuleCtx<'c, 'a, 'r> {
+    ctx: &'c mut Ctx<'a>,
+    sub_rules: &'r HashMap<&'r str, &'r Vec<Rule>>,
+    /// Whether a `resolve` action already precedes the rules being added.
+    resolved: &'c mut bool,
+    out: &'c mut Vec<J>,
+}
+
+impl RuleCtx<'_, '_, '_> {
+    /// Adds `r` (a `SUB-RULE` expands to one rule per sub-rule entry),
+    /// reporting at `loc` what cannot be converted.
+    fn push(&mut self, r: &Rule, loc: &str) {
+        let expanded: Vec<(Matcher, String)> = match &r.matcher {
+            Matcher::SubRule(cond, name) => match self.sub_rules.get(name.as_str()) {
+                Some(list) => list
+                    .iter()
+                    .map(|sr| {
+                        let m = if sr.matcher == Matcher::Match {
+                            (**cond).clone()
+                        } else {
+                            Matcher::And(vec![(**cond).clone(), sr.matcher.clone()])
+                        };
+                        (m, sr.target.clone())
+                    })
+                    .collect(),
+                None => {
+                    self.ctx.d.error(
+                        Kind::Invalid,
+                        loc,
+                        None,
+                        format!("sub-rule {name:?} does not exist"),
+                    );
+                    return;
+                }
+            },
+            m => vec![(m.clone(), r.target.clone())],
+        };
+        for (m, target) in expanded {
+            let Some(action) = action_for(&target, self.ctx) else {
+                self.ctx.d.error(
+                    Kind::Unsupported,
+                    loc,
+                    None,
+                    format!("target {target:?} does not exist or was dropped"),
+                );
+                continue;
+            };
+            let Some(mut body) = matcher_json(&m, self.ctx, loc) else {
+                continue;
+            };
+            if !*self.resolved && !r.no_resolve && needs_ip(&m) {
+                self.out.push(json!({"action": "resolve"}));
+                *self.resolved = true;
+            }
+            let o = body.as_object_mut().unwrap();
+            match action {
+                Action::Route(t) => {
+                    o.insert("outbound".into(), json!(t));
+                }
+                Action::Reject(drop) => {
+                    o.insert("action".into(), json!("reject"));
+                    if drop {
+                        o.insert("method".into(), json!("drop"));
+                    }
+                }
+            }
+            self.out.push(body);
+        }
+    }
 }
 
 fn action_for(target: &str, ctx: &Ctx) -> Option<Action> {
@@ -481,9 +580,19 @@ fn matcher_json(m: &Matcher, ctx: &mut Ctx, loc: &str) -> Option<J> {
         Matcher::InName(p) => one("inbound", json!([p])),
         Matcher::InUser(p) => one("auth_user", json!([p])),
         Matcher::InType(p) => {
-            let tag = match p.to_ascii_uppercase().as_str() {
+            let ty = p.to_ascii_uppercase();
+            let ty = match ty.as_str() {
+                "SOCKS" => "SOCKS5",
+                t => t,
+            };
+            let tags = ctx.inbound_types.get(ty).cloned().unwrap_or_default();
+            if !tags.is_empty() {
+                return one("inbound", json!(tags));
+            }
+            // no such inbound: keep the tag it would have, so the rule still loads
+            let tag = match ty {
                 "HTTP" => "http-in",
-                "SOCKS" | "SOCKS5" => "socks-in",
+                "SOCKS5" => "socks-in",
                 "MIXED" => "mixed-in",
                 "TUN" => "tun-in",
                 "REDIR" => "redir-in",
@@ -808,6 +917,7 @@ fn provider_json(p: &RuleProvider, cfg: &Config, ctx: &mut Ctx) {
                     tags: HashSet::new(),
                     providers_ok: HashSet::new(),
                     providers: HashMap::new(),
+                    inbound_types: HashMap::new(),
                 };
                 match matcher_json(&r.matcher, &mut sub, &loc) {
                     Some(j) => {
@@ -1793,8 +1903,6 @@ fn proxy_json(p: &Proxy, resolver: &str, d: &mut Diagnostics) -> Option<Out> {
     Some(Out::Outbound(list))
 }
 
-use crate::value::Value;
-
 // ------------------------------------------------------------------ DNS
 
 struct DnsBuild {
@@ -2265,67 +2373,6 @@ fn fix_dns_rule_set_refs(root: &mut J, d: &mut Diagnostics) {
         }
         true
     });
-}
-
-// -------------------------------------------------------------- inbounds
-
-fn inbounds_json(cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> Vec<J> {
-    let g = &cfg.general;
-    let listen = if g.allow_lan == Some(true) {
-        g.bind_address
-            .clone()
-            .filter(|b| b != "*")
-            .unwrap_or_else(|| "::".into())
-    } else {
-        "127.0.0.1".into()
-    };
-    let mut v = Vec::new();
-    let mut add = |ty: &str, tag: &str, port: Option<u16>| {
-        if let Some(p) = port {
-            v.push(json!({"type": ty, "tag": tag, "listen": listen, "listen_port": p}));
-        }
-    };
-    add("mixed", "mixed-in", g.mixed_port);
-    add("http", "http-in", g.http_port);
-    add("socks", "socks-in", g.socks_port);
-    add("redirect", "redir-in", g.redir_port);
-    add("tproxy", "tproxy-in", g.tproxy_port);
-    if let Some(t) = cfg.tun.as_ref().filter(|t| t.enable) {
-        let mut addr: Vec<String> = t
-            .inet4_address
-            .iter()
-            .chain(t.inet6_address.iter())
-            .cloned()
-            .collect();
-        if addr.is_empty() {
-            addr = vec!["172.19.0.1/30".into(), "fdfe:dcba:9876::1/126".into()];
-        }
-        let stack = t.stack.as_deref().map(|s| s.to_ascii_lowercase());
-        v.push(obj(vec![
-            ("type", json!("tun")),
-            ("tag", json!("tun-in")),
-            ("interface_name", opt_s(&t.device)),
-            ("address", json!(addr)),
-            ("mtu", opt_n(t.mtu)),
-            ("auto_route", json!(t.auto_route.unwrap_or(true))),
-            ("strict_route", opt_b(t.strict_route)),
-            ("stack", opt_s(&stack)),
-            ("route_address", strs(&t.route_address)),
-            ("route_exclude_address", strs(&t.route_exclude_address)),
-        ]));
-    }
-    if v.is_empty() && opts.add_defaults {
-        d.info(
-            Kind::Repaired,
-            "inbounds",
-            None,
-            "the input has no listening ports; added a mixed inbound on 127.0.0.1:7890",
-        );
-        v.push(
-            json!({"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 7890}),
-        );
-    }
-    v
 }
 
 /// Fields that sing-box ORs together inside one rule.
