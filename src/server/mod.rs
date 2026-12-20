@@ -8,9 +8,12 @@
 //! Routes:
 //! - `GET /api/health` — server info for the UI (never needs the token).
 //! - `GET /sub?target=ID&url=URL[&url=URL...]` — fetch, merge, convert.
-//!   Optional: `strict=1`, `add_defaults=0`, `ua=`, `filename=`, `token=`.
+//!   Optional: `strict=1`, `add_defaults=0`, `fetch_providers=0`, `ua=`,
+//!   `filename=`, `token=`. Proxy providers the target cannot read are
+//!   downloaded (through the same guard) unless `fetch_providers=0`.
 //! - `GET /s/TOKEN` — a short link made by `POST /api/short`.
-//! - `POST /convert?target=ID` — raw subscription body in, config out.
+//! - `POST /convert?target=ID` — raw subscription body in, config out
+//!   (same options as `/sub`, providers downloaded likewise).
 //! - `POST /api/convert`, `POST /api/matrix` — the web UI's JSON contract.
 //! - `POST /api/short` — `{"link": "<a /sub link or its query>"}`.
 //! - `GET /api/fetch?url=URL` — the raw subscription, for the web UI to
@@ -485,7 +488,7 @@ fn route(st: &State, rq: &Req) -> Resp {
             if !authorized(st, rq) {
                 return unauthorized();
             }
-            convert_raw(rq)
+            convert_raw(st, rq)
         }
         ("GET", "/api/fetch") => {
             if !authorized(st, rq) {
@@ -640,10 +643,12 @@ fn sub(st: &State, query: &str) -> Resp {
     }
     let mut opts = ConvertOptions::default();
     let mut strict = false;
+    let mut fetch_providers = true;
     for (k, v) in &params {
         match k.as_str() {
             "strict" => strict = flag(v).unwrap_or(false),
             "add_defaults" => opts.add_defaults = flag(v).unwrap_or(true),
+            "fetch_providers" => fetch_providers = flag(v).unwrap_or(true),
             _ => {}
         }
     }
@@ -697,7 +702,12 @@ fn sub(st: &State, query: &str) -> Resp {
         }
     }
     let slices: Vec<&[u8]> = bodies.iter().map(Vec::as_slice).collect();
-    let res = match crate::convert_sources(&slices, t.id(), &opts) {
+    let res = if fetch_providers {
+        fetch::convert_sources(&slices, t.id(), &opts, &fo)
+    } else {
+        crate::convert_sources(&slices, t.id(), &opts)
+    };
+    let res = match res {
         Ok(r) => r,
         Err(e) => return Resp::text(422, format!("cannot convert: {e}")),
     };
@@ -799,7 +809,7 @@ fn raw_fetch(st: &State, rq: &Req) -> Resp {
 }
 
 /// `POST /convert?target=`: raw body in, config out.
-fn convert_raw(rq: &Req) -> Resp {
+fn convert_raw(st: &State, rq: &Req) -> Resp {
     let params = rq.params();
     let get = |k: &str| params.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
     let Some(target) = get("target") else {
@@ -810,7 +820,12 @@ fn convert_raw(rq: &Req) -> Resp {
         opts.add_defaults = v;
     }
     let strict = get("strict").and_then(flag).unwrap_or(false);
-    match crate::convert_bytes(&rq.body, target.trim(), &opts) {
+    let res = if get("fetch_providers").and_then(flag).unwrap_or(true) {
+        fetch::convert_sources(&[&rq.body], target.trim(), &opts, &st.settings.fetch)
+    } else {
+        crate::convert_bytes(&rq.body, target.trim(), &opts)
+    };
+    match res {
         Err(e @ crate::ConvertError::UnknownTarget(_)) => Resp::text(400, e.to_string()),
         Err(e) => Resp::text(422, e.to_string()),
         Ok(res) => {

@@ -6,6 +6,10 @@
 //! address is checked, and the connection is made to the checked addresses
 //! (so a DNS answer cannot change between the check and the connect).
 //! Redirects are followed by hand so each hop is checked the same way.
+//!
+//! [`convert_sources`] also downloads the proxy providers a target cannot
+//! read, so their nodes are written into the output (see
+//! [`crate::proxy_providers`]); provider URLs go through the same guard.
 
 use std::io::Read;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
@@ -251,6 +255,81 @@ pub fn fetch(url: &str, o: &FetchOptions) -> Result<Fetched, FetchError> {
         return Ok(out);
     }
     Err(FetchError::TooManyRedirects)
+}
+
+/// Most proxy providers downloaded for one conversion; the rest are
+/// reported and left to the target.
+pub const MAX_PROXY_PROVIDERS: usize = 16;
+/// Provider downloads run at once.
+const PROVIDER_FETCHES_AT_ONCE: usize = 8;
+
+/// Downloads the `http` proxy providers in `cfg` that `target` cannot read
+/// itself, as [`crate::ConvertOptions::proxy_provider_contents`]. A failed
+/// download is reported in `d`; that provider stays for the target to report.
+pub fn fetch_proxy_providers(
+    cfg: &crate::Config,
+    target: &dyn crate::Target,
+    o: &FetchOptions,
+    d: &mut crate::Diagnostics,
+) -> Vec<(String, Vec<u8>)> {
+    let mut wanted = crate::proxy_providers::to_fetch(cfg, &|k| target.reads_proxy_providers(k));
+    for (name, _) in wanted.iter().skip(MAX_PROXY_PROVIDERS) {
+        d.warn(
+            crate::Kind::Unsupported,
+            format!("proxy-provider {name:?}"),
+            None,
+            format!("not downloaded: at most {MAX_PROXY_PROVIDERS} proxy providers are downloaded for one conversion"),
+        );
+    }
+    wanted.truncate(MAX_PROXY_PROVIDERS);
+    let mut out = Vec::new();
+    for batch in wanted.chunks(PROVIDER_FETCHES_AT_ONCE) {
+        let results: Vec<Result<Fetched, FetchError>> = std::thread::scope(|s| {
+            let hs: Vec<_> = batch
+                .iter()
+                .map(|(_, url)| s.spawn(move || fetch(url, o)))
+                .collect();
+            hs.into_iter()
+                .map(|h| {
+                    h.join().unwrap_or_else(|_| {
+                        Err(FetchError::Network("fetch thread panicked".into()))
+                    })
+                })
+                .collect()
+        });
+        for ((name, _), r) in batch.iter().zip(results) {
+            match r {
+                Ok(f) => out.push((name.clone(), f.body)),
+                Err(e) => d.warn(
+                    crate::Kind::Unsupported,
+                    format!("proxy-provider {name:?}"),
+                    Some("url"),
+                    format!("could not be downloaded ({e})"),
+                ),
+            }
+        }
+    }
+    out
+}
+
+/// [`crate::convert_sources`], downloading the proxy providers the target
+/// cannot read first, so their nodes are part of the output.
+pub fn convert_sources(
+    inputs: &[&[u8]],
+    target: &str,
+    opts: &crate::ConvertOptions,
+    o: &FetchOptions,
+) -> Result<crate::Converted, crate::ConvertError> {
+    let t = crate::target_by_id(target)
+        .ok_or_else(|| crate::ConvertError::UnknownTarget(target.to_string()))?;
+    let (cfg, mut d) = crate::parse_sources(inputs, opts)?;
+    let fetched = fetch_proxy_providers(&cfg, t.as_ref(), o, &mut d);
+    if fetched.is_empty() {
+        return Ok(crate::convert_config(&cfg, d, t.as_ref(), opts));
+    }
+    let mut opts = opts.clone();
+    opts.proxy_provider_contents.extend(fetched);
+    Ok(crate::convert_config(&cfg, d, t.as_ref(), &opts))
 }
 
 /// Parsed `subscription-userinfo`: `upload=..; download=..; total=..; expire=..`.

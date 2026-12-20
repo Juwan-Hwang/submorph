@@ -440,6 +440,55 @@ fn convert_endpoints_match_the_library() {
 }
 
 #[test]
+fn proxy_providers_are_downloaded_through_the_guard() {
+    let prov = upstream(vec![("/p", 200, vec![], LINKS.as_bytes().to_vec())]);
+    let config = format!(
+        "proxy-providers:\n  p: {{type: http, url: '{prov}/p'}}\nproxy-groups:\n  - {{name: G, type: select, use: [p]}}\nrules:\n  - MATCH,G\n"
+    );
+    let up = upstream(vec![("/c", 200, vec![], config.clone().into_bytes())]);
+    let open = state(|s| s.fetch.block_private = false);
+    let sub = |st: &State, extra: &str| {
+        get(
+            st,
+            &format!(
+                "/sub?target=sing-box&url={}{extra}",
+                enc(&format!("{up}/c"))
+            ),
+        )
+    };
+    let r = sub(&open, "");
+    assert_eq!(r.status, 200, "{}", body(&r));
+    assert!(body(&r).contains("jp.example.com"));
+    let r = sub(&open, "&fetch_providers=0");
+    assert!(!body(&r).contains("jp.example.com"));
+    assert!(
+        !r.get_header("X-Submorph-Diagnostics")
+            .unwrap()
+            .contains("warning=0")
+    );
+    // POST /convert downloads them too, and the private-address guard
+    // applies to provider URLs like to subscriptions
+    let r = req(
+        &open,
+        "POST",
+        "/convert?target=surge",
+        vec![],
+        config.clone().into(),
+    );
+    assert!(body(&r).contains("jp.example.com"), "{}", body(&r));
+    let guarded = state(|_| {});
+    let r = req(
+        &guarded,
+        "POST",
+        "/convert?target=surge",
+        vec![],
+        config.into(),
+    );
+    assert_eq!(r.status, 200);
+    assert!(!body(&r).contains("jp.example.com"));
+}
+
+#[test]
 fn short_links_round_trip_without_the_token_and_hide_the_query() {
     let up = upstream(vec![("/a", 200, vec![], LINKS.as_bytes().to_vec())]);
     let dir = std::env::temp_dir().join(format!("submorph-srv-{}", std::process::id()));

@@ -185,3 +185,42 @@ fn serve_without_the_feature_explains_how_to_get_it() {
         assert!(!ok && err.contains("--features server"), "{err}");
     }
 }
+
+#[test]
+fn proxy_providers_are_downloaded_for_targets_that_cannot_read_them() {
+    let (base, seen) = server();
+    let dir = std::env::temp_dir().join(format!("submorph-cli-prov-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = dir.join("prov.yaml");
+    let f = f.to_str().unwrap();
+    std::fs::write(
+        f,
+        format!(
+            "proxy-providers:\n  p: {{type: http, url: '{base}/links', filter: HK}}\n  gone: {{type: http, url: '{base}/gone'}}\nproxy-groups:\n  - {{name: G, type: select, use: [p, gone]}}\nrules:\n  - MATCH,G\n"
+        ),
+    )
+    .unwrap();
+
+    let (ok, out, err) = run(&["-t", "sing-box", f]);
+    assert!(ok, "{err}");
+    assert!(out.contains("hk.example.com"), "{out}");
+    assert!(err.contains("written into the config"), "{err}");
+    assert!(
+        err.contains(
+            "proxy-provider \"gone\" `url`: could not be downloaded (the server answered HTTP 404)"
+        ),
+        "{err}"
+    );
+
+    // off: nothing is downloaded, and the group left with only DIRECT says so
+    let before = seen.lock().unwrap().len();
+    let (ok, out, err) = run(&["-t", "sing-box", "--no-fetch-providers", f]);
+    assert!(ok, "{err}");
+    assert!(!out.contains("hk.example.com"));
+    assert!(err.contains("only DIRECT"), "{err}");
+    // mihomo reads providers itself: nothing to download either
+    let (ok, out, _) = run(&["-t", "mihomo", f]);
+    assert!(ok && out.contains(&format!("{base}/links")));
+    assert_eq!(seen.lock().unwrap().len(), before);
+    let _ = std::fs::remove_dir_all(&dir);
+}

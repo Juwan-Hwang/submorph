@@ -22,6 +22,9 @@ options:
   -o, --output FILE        write the config to FILE instead of stdout
       --provider NAME=FILE inline a rule provider's list (repeatable)
       --no-defaults        do not add a group, final rule or port to bare node lists
+      --no-fetch-providers do not download proxy providers; by default those the
+                           target cannot read are downloaded and their nodes
+                           written into the output
       --diagnostics FMT    text (default, to stderr), json (to stderr) or none
       --strict             exit with status 2 when any item was dropped
       --user-agent UA      User-Agent for URL inputs (default: clash.meta submorph/VERSION)
@@ -73,6 +76,7 @@ fn run() -> Result<ExitCode, String> {
     let mut output = None;
     let mut diag_fmt = "text".to_string();
     let mut strict = false;
+    let mut fetch_providers = true;
     let mut opts = submorph::ConvertOptions::default();
     let mut fetch = submorph::fetch::FetchOptions::default();
     while let Some(a) = args.next() {
@@ -90,6 +94,7 @@ fn run() -> Result<ExitCode, String> {
             "-o" | "--output" => output = Some(val(&a)?),
             "--diagnostics" => diag_fmt = val(&a)?,
             "--no-defaults" => opts.add_defaults = false,
+            "--no-fetch-providers" => fetch_providers = false,
             "--strict" => strict = true,
             "--user-agent" => fetch.user_agent = val(&a)?,
             "--timeout" => {
@@ -145,7 +150,12 @@ fn run() -> Result<ExitCode, String> {
         bodies.push(bytes);
     }
     let slices: Vec<&[u8]> = bodies.iter().map(Vec::as_slice).collect();
-    let res = submorph::convert_sources(&slices, &target, &opts).map_err(|e| e.to_string())?;
+    let res = if fetch_providers {
+        submorph::fetch::convert_sources(&slices, &target, &opts, &fetch)
+    } else {
+        submorph::convert_sources(&slices, &target, &opts)
+    }
+    .map_err(|e| e.to_string())?;
     match output {
         Some(path) => std::fs::write(&path, &res.output).map_err(|e| format!("{path}: {e}"))?,
         None => std::io::stdout()
