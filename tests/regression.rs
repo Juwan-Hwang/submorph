@@ -480,3 +480,31 @@ rules:
     );
     assert_eq!(outbound(&j, "X").unwrap()["detour"], "A 2");
 }
+
+/// References to a node skipped as invalid say so, instead of suggesting
+/// the name never existed.
+#[test]
+fn references_to_a_skipped_node_say_why_it_is_gone() {
+    let yaml = "\
+proxies:
+  - {name: Bad, type: tuic, server: t.example.com, port: 443, uuid: not-a-uuid, password: p}
+  - {name: Good, type: trojan, server: g.example.com, port: 443, password: p}
+proxy-groups:
+  - {name: All, type: select, proxies: [Bad, Good, Missing]}
+rules:
+  - MATCH,All
+";
+    let (_, d) = sb(yaml);
+    let removed = |m: &str| {
+        d.items
+            .iter()
+            .any(|x| x.location == "group \"All\"" && x.message == m)
+    };
+    assert!(removed(
+        "member \"Bad\" removed: the node was skipped above because no client accepts its credentials"
+    ));
+    // a name that was never there keeps the general message
+    assert!(removed(
+        "member \"Missing\" removed: no proxy or group has that name (it may have been skipped above)"
+    ));
+}

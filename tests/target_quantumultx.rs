@@ -52,8 +52,8 @@ fn section<'a>(out: &'a str, name: &str) -> Vec<&'a str> {
 fn parse_qx(text: &str) -> (Config, Diagnostics) {
     let mut d = Diagnostics::default();
     let mut cfg = quanx::parse(text, &mut d).expect("nothing parsed");
-    submorph::input::validate_proxies(&mut cfg, &mut d);
-    submorph::input::fix_references(&mut cfg, &mut d);
+    let skipped = submorph::input::validate_proxies(&mut cfg, &mut d);
+    submorph::input::fix_references(&mut cfg, &skipped, &mut d);
     (cfg, d)
 }
 

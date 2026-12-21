@@ -177,7 +177,7 @@ fn drop_foreign_items(cfg: &mut Config, d: &mut Diagnostics) {
     use crate::diag::{Kind, group_loc, proxy_loc, rule_loc};
     // NaiveProxy is only in mihomo Alpha builds so far, and a release kernel
     // rejects the whole config over one proxy of a type it does not know.
-    let nodes = cfg.proxies.len();
+    let mut dropped = crate::input::DroppedNodes::new();
     cfg.proxies.retain(|p| {
         let naive = matches!(p.protocol, Protocol::Naive { .. });
         if naive {
@@ -187,11 +187,15 @@ fn drop_foreign_items(cfg: &mut Config, d: &mut Diagnostics) {
                 None,
                 "node dropped: released mihomo has no NaiveProxy (only Alpha builds do) and would reject the whole config; use the sing-box target",
             );
+            dropped.insert(
+                p.name.clone(),
+                "was dropped above because released mihomo has no NaiveProxy".into(),
+            );
         }
         !naive
     });
-    if cfg.proxies.len() < nodes {
-        crate::input::fix_references(cfg, d);
+    if !dropped.is_empty() {
+        crate::input::fix_references(cfg, &dropped, d);
     }
     fn foreign(m: &Matcher) -> Option<String> {
         match m {

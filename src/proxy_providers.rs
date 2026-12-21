@@ -244,7 +244,8 @@ fn load(
             ),
             ..Config::default()
         };
-        crate::input::validate_proxies(&mut c, &mut sub);
+        // nothing refers to these nodes yet, so there is nothing to repair
+        let _ = crate::input::validate_proxies(&mut c, &mut sub);
         (c.proxies, sub)
     } else {
         let (_, body) = opts

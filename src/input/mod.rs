@@ -12,6 +12,8 @@ pub mod quanx;
 pub mod singbox;
 pub mod surge;
 
+use std::collections::HashMap;
+
 use crate::diag::{Diagnostics, Kind};
 use crate::model::{Config, SourceFormat};
 use crate::value::Value;
@@ -121,8 +123,8 @@ pub fn parse(input: &str, opts: &ParseOptions) -> Result<(Config, Diagnostics), 
     }
     let mut d = Diagnostics::default();
     let mut cfg = parse_inner(input, opts, &mut d, 0)?;
-    validate_proxies(&mut cfg, &mut d);
-    fix_references(&mut cfg, &mut d);
+    let skipped = validate_proxies(&mut cfg, &mut d);
+    fix_references(&mut cfg, &skipped, &mut d);
     if cfg.proxies.is_empty() && cfg.groups.is_empty() && cfg.proxy_providers.is_empty() {
         let mut e = err("no proxies were found in the input");
         e.details = d.items.iter().map(ToString::to_string).collect();
@@ -408,10 +410,16 @@ pub const BUILTIN_POLICIES: &[&str] = &[
     "GLOBAL",
 ];
 
+/// Nodes taken out of a config on purpose, by name, each with what became
+/// of it as a phrase that follows the name ("was dropped because …"), so the
+/// references [`fix_references`] removes can say why.
+pub type DroppedNodes = HashMap<String, String>;
+
 /// Removes references to proxies or groups that do not exist (for example a
 /// node that was skipped as invalid), so the output still loads. Every
-/// removal is reported.
-pub fn fix_references(cfg: &mut Config, d: &mut Diagnostics) {
+/// removal is reported, with the reason from `dropped` when the name is a
+/// node that was taken out on purpose.
+pub fn fix_references(cfg: &mut Config, dropped: &DroppedNodes, d: &mut Diagnostics) {
     use crate::diag::{group_loc, proxy_loc, rule_loc};
     use std::collections::HashSet;
     let mut known: HashSet<String> = cfg.proxies.iter().map(|p| p.name.clone()).collect();
@@ -432,7 +440,10 @@ pub fn fix_references(cfg: &mut Config, d: &mut Diagnostics) {
                 Kind::Invalid,
                 group_loc(&g.name),
                 Some("proxies"),
-                format!("member {m:?} removed: no proxy or group has that name (it may have been skipped above)"),
+                match dropped.get(m) {
+                    Some(why) => format!("member {m:?} removed: the node {why}"),
+                    None => format!("member {m:?} removed: no proxy or group has that name (it may have been skipped above)"),
+                },
             );
         }
         let dynamic = !g.use_providers.is_empty()
@@ -463,10 +474,13 @@ pub fn fix_references(cfg: &mut Config, d: &mut Diagnostics) {
             Kind::Invalid,
             rule_loc(n, &r.raw),
             None,
-            format!(
-                "rule dropped: its policy {:?} is not a proxy, group or built-in policy",
-                r.target
-            ),
+            match dropped.get(&r.target) {
+                Some(why) => format!("rule dropped: its policy {:?} {why}", r.target),
+                None => format!(
+                    "rule dropped: its policy {:?} is not a proxy, group or built-in policy",
+                    r.target
+                ),
+            },
         );
         false
     });
@@ -478,7 +492,10 @@ pub fn fix_references(cfg: &mut Config, d: &mut Diagnostics) {
                 Kind::FieldDropped,
                 proxy_loc(&p.name),
                 Some("dialer-proxy"),
-                format!("{det:?} does not exist; the node now connects directly"),
+                match dropped.get(det) {
+                    Some(why) => format!("{det:?} {why}; the node now connects directly"),
+                    None => format!("{det:?} does not exist; the node now connects directly"),
+                },
             );
             p.dial.detour = None;
         }
@@ -511,9 +528,11 @@ pub fn is_uuid(s: &str) -> bool {
 
 /// Drops nodes whose credentials no client would accept. VMess and VLESS
 /// take a UUID or, as in Xray, mihomo and sing-box, any 1 to 30 byte string
-/// that is mapped to a UUIDv5; TUIC v5 needs a real UUID.
-pub fn validate_proxies(cfg: &mut Config, d: &mut Diagnostics) {
+/// that is mapped to a UUIDv5; TUIC v5 needs a real UUID. Returns the nodes
+/// it dropped, for [`fix_references`].
+pub fn validate_proxies(cfg: &mut Config, d: &mut Diagnostics) -> DroppedNodes {
     use crate::model::Protocol;
+    let mut dropped = DroppedNodes::new();
     cfg.proxies.retain(|p| {
         let problem = match &p.protocol {
             Protocol::Vmess { uuid, .. } | Protocol::Vless { uuid, .. }
@@ -543,11 +562,16 @@ pub fn validate_proxies(cfg: &mut Config, d: &mut Diagnostics) {
                     Some("uuid"),
                     format!("node skipped: {why}"),
                 );
+                dropped.insert(
+                    p.name.clone(),
+                    "was skipped above because no client accepts its credentials".into(),
+                );
                 false
             }
             None => true,
         }
     });
+    dropped
 }
 
 #[cfg(test)]

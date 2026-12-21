@@ -63,8 +63,8 @@ fn general<'a>(out: &'a str, key: &str) -> Option<&'a str> {
 fn parse_loon(text: &str) -> (Config, Diagnostics) {
     let mut d = Diagnostics::default();
     let mut cfg = loon::parse(text, &mut d).expect("nothing parsed");
-    submorph::input::validate_proxies(&mut cfg, &mut d);
-    submorph::input::fix_references(&mut cfg, &mut d);
+    let skipped = submorph::input::validate_proxies(&mut cfg, &mut d);
+    submorph::input::fix_references(&mut cfg, &skipped, &mut d);
     (cfg, d)
 }
 

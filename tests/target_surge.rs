@@ -36,8 +36,8 @@ fn render_opts(cfg: &Config, target: &str, opts: &ConvertOptions) -> (String, Di
 fn surge_parse(text: &str) -> (Config, Diagnostics) {
     let mut d = Diagnostics::default();
     let mut c = surge::parse(text, &mut d).expect("not a Surge profile");
-    submorph::input::validate_proxies(&mut c, &mut d);
-    submorph::input::fix_references(&mut c, &mut d);
+    let skipped = submorph::input::validate_proxies(&mut c, &mut d);
+    submorph::input::fix_references(&mut c, &skipped, &mut d);
     (c, d)
 }
 

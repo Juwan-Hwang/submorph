@@ -274,6 +274,40 @@ rules:
     let rules = doc.get("rules").unwrap().as_str_list();
     assert_eq!(rules, ["MATCH,All"]);
     assert!(!out.output.contains("dialer-proxy"));
+    // the repairs say the node was dropped, not that it never existed
+    let why = "was dropped above because released mihomo has no NaiveProxy";
+    let d = &out.diagnostics;
+    assert!(has(
+        d,
+        "group \"All\"",
+        Some("proxies"),
+        &format!("member \"N\" removed: the node {why}")
+    ));
+    assert!(has(
+        d,
+        "group \"OnlyN\"",
+        Some("proxies"),
+        &format!("member \"N\" removed: the node {why}")
+    ));
+    assert!(has(
+        d,
+        "rule #1 (DOMAIN,naive.example.com,N)",
+        None,
+        &format!("its policy \"N\" {why}")
+    ));
+    assert!(has(
+        d,
+        "proxy \"T\"",
+        Some("dialer-proxy"),
+        &format!("\"N\" {why}; the node now connects directly")
+    ));
+    assert!(
+        !d.items
+            .iter()
+            .any(|x| x.message.contains("may have been skipped")
+                || x.message.contains("does not exist")
+                || x.message.contains("is not a proxy, group"))
+    );
     // the share-link targets write it
     let out = convert(y, "uri", &ConvertOptions::default()).unwrap();
     assert!(
