@@ -23,7 +23,7 @@
 //! Rewrites, scripts, plugins and MITM are out of scope and reported.
 
 use crate::diag::{Diagnostics, Kind, group_loc, proxy_loc, rule_loc};
-use crate::input::clash::{parse_rule, push_unique};
+use crate::input::clash::parse_rule;
 use crate::model::*;
 use crate::value::{Map, Value};
 
@@ -495,7 +495,7 @@ fn general_line(st: &mut State, l: &str, d: &mut Diagnostics) {
 fn proxy_line(st: &mut State, l: &str, loc: &str, d: &mut Diagnostics) {
     if crate::input::links::link_scheme(l).is_some() {
         match crate::input::links::parse_link(l, d) {
-            Ok(p) => push_unique(&mut st.cfg.proxies, p, d),
+            Ok(p) => st.cfg.proxies.push(p),
             Err(e) => d.error(Kind::Invalid, loc, None, format!("share link skipped: {e}")),
         }
         return;
@@ -515,7 +515,7 @@ fn proxy_line(st: &mut State, l: &str, loc: &str, d: &mut Diagnostics) {
             if let Some(sd) = sd {
                 st.server_dns.push((p.name.clone(), sd));
             }
-            push_unique(&mut st.cfg.proxies, p, d);
+            st.cfg.proxies.push(p);
         }
         Err(e) => {
             let ty = body.split(',').next().unwrap_or("").trim();
@@ -1947,6 +1947,7 @@ fn host_line(st: &mut State, l: &str, d: &mut Diagnostics) {
 // ---------------------------------------------------------------- resolve
 
 fn finish(mut st: State, d: &mut Diagnostics) -> Option<Config> {
+    crate::names::rename_duplicates(&mut st.cfg.proxies, d);
     // DNS
     let convert = |list: &[String], field: &str, d: &mut Diagnostics| -> Vec<String> {
         let mut out = Vec::new();
@@ -2124,6 +2125,15 @@ fn finish(mut st: State, d: &mut Diagnostics) -> Option<Config> {
             );
             continue;
         }
+        // the hops in between get free names, so the chain stays linked
+        let mut names = crate::names::Names::new(
+            st.cfg
+                .proxies
+                .iter()
+                .map(|p| p.name.as_str())
+                .chain(st.cfg.groups.iter().map(|g| g.name.as_str()))
+                .chain([name.as_str()]),
+        );
         let mut prev = hops[0].clone();
         for (k, h) in hops.iter().enumerate().skip(1) {
             let mut copy = st
@@ -2136,14 +2146,14 @@ fn finish(mut st: State, d: &mut Diagnostics) -> Option<Config> {
             copy.name = if k + 1 == hops.len() {
                 name.clone()
             } else {
-                format!("{name} ({})", k + 1)
+                names.claim(&format!("{name} ({})", k + 1))
             };
             copy.dial.detour = Some(prev.clone());
             if !udp {
                 copy.udp = Some(false);
             }
             prev = copy.name.clone();
-            push_unique(&mut st.cfg.proxies, copy, d);
+            st.cfg.proxies.push(copy);
         }
         d.info(
             Kind::Approximated,

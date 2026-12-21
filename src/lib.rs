@@ -22,6 +22,7 @@ pub mod fetch;
 pub mod input;
 pub mod merge;
 pub mod model;
+mod names;
 pub mod output;
 pub mod proxy_providers;
 #[cfg(feature = "server")]

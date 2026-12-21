@@ -68,6 +68,19 @@ describe('applyOps', () => {
     const clash = applyOps(CFG, ops({ rename: '.* => same' }));
     expect(new Set(tags(clash.cfg)).size).toBe(5);
   });
+  it('never numbers a renamed node into a name another node ends up with', () => {
+    const cfg: SingBox = {
+      outbounds: [
+        { type: 'selector', tag: 'Pick', outbounds: ['X', 'Y', 'A 2'] },
+        { type: 'trojan', tag: 'X', server: 'x.example.com', server_port: 443, password: 'p' },
+        { type: 'trojan', tag: 'Y', server: 'y.example.com', server_port: 443, password: 'p' },
+        { type: 'trojan', tag: 'A 2', server: 'a.example.com', server_port: 443, password: 'p' },
+      ],
+    };
+    const r = applyOps(cfg, ops({ rename: '^[XY]$ => A' }));
+    expect(tags(r.cfg)).toEqual(['A', 'A 3', 'A 2']);
+    expect(group(r.cfg, 'Pick').outbounds).toEqual(['A', 'A 3', 'A 2']);
+  });
   it('treats an invalid regex as plain text with a warning', () => {
     const r = applyOps(CFG, ops({ exclude: '(' }));
     expect(tags(r.cfg)).toHaveLength(5);

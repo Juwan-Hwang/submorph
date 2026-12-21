@@ -443,3 +443,40 @@ proxies:
         && x.severity == Severity::Info
         && x.message.starts_with("source #3: the same node as \"HK\"")));
 }
+
+/// A repeated name is renamed to a number no node is written with, so a
+/// group or chain that lists the literal `"A 2"` keeps reaching that node.
+#[test]
+fn a_duplicate_rename_never_takes_a_name_another_node_has() {
+    let yaml = "\
+proxies:
+  - {name: A, type: trojan, server: a1.example.com, port: 443, password: p}
+  - {name: A, type: trojan, server: a2.example.com, port: 443, password: p}
+  - {name: A 2, type: trojan, server: literal.example.com, port: 443, password: p}
+  - {name: X, type: trojan, server: x.example.com, port: 443, password: p, dialer-proxy: A 2}
+proxy-groups:
+  - {name: Pick, type: select, proxies: [A 2]}
+rules:
+  - MATCH,Pick
+";
+    let links = "trojan://p@a1.example.com:443#A\ntrojan://p@a2.example.com:443#A\ntrojan://p@literal.example.com:443#A%202\n";
+    for input in [yaml, links] {
+        let (j, d) = sb(input);
+        assert_eq!(outbound(&j, "A").unwrap()["server"], "a1.example.com");
+        assert_eq!(
+            outbound(&j, "A 2").unwrap()["server"],
+            "literal.example.com"
+        );
+        assert_eq!(outbound(&j, "A 3").unwrap()["server"], "a2.example.com");
+        assert!(
+            d.items.iter().any(|x| x.location == "proxy \"A\""
+                && x.message == "duplicate name, renamed to \"A 3\"")
+        );
+    }
+    let (j, _) = sb(yaml);
+    assert_eq!(
+        outbound(&j, "Pick").unwrap()["outbounds"],
+        serde_json::json!(["A 2"])
+    );
+    assert_eq!(outbound(&j, "X").unwrap()["detour"], "A 2");
+}

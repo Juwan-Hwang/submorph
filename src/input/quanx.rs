@@ -7,7 +7,6 @@
 //! reported, not converted.
 
 use crate::diag::{Diagnostics, Kind, group_loc, proxy_loc};
-use crate::input::clash::push_unique;
 use crate::model::*;
 use crate::value::{Map, Value};
 
@@ -713,7 +712,7 @@ pub fn parse(text: &str, d: &mut Diagnostics) -> Option<Config> {
         }
         match section.as_str() {
             "[server_local]" => match parse_server_line(l, d) {
-                Ok(p) => push_unique(&mut cfg.proxies, p, d),
+                Ok(p) => cfg.proxies.push(p),
                 Err(e) => {
                     let ty = l.split('=').next().unwrap_or("").trim();
                     d.error(Kind::Invalid, loc, None, format!("{ty} node skipped: {e}"));
@@ -919,6 +918,7 @@ pub fn parse(text: &str, d: &mut Diagnostics) -> Option<Config> {
             }
         }
     }
+    crate::names::rename_duplicates(&mut cfg.proxies, d);
     for s in out_of_scope {
         d.info(
             Kind::Unsupported,

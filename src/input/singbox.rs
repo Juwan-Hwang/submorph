@@ -114,11 +114,13 @@ pub fn from_json(j: &J, d: &mut Diagnostics) -> Config {
             "block" => block_tags.push(tag),
             "dns" | "shadowtls" => {}
             _ => match outbound(o, &ty, &tag, &shadowtls) {
-                Ok(p) => crate::input::clash::push_unique(&mut cfg.proxies, p, d),
+                Ok(p) => cfg.proxies.push(p),
                 Err(e) => d.error(Kind::Invalid, proxy_loc(&tag), None, e),
             },
         }
     }
+    // sing-box rejects repeated tags; renamed so the rest of the config stays usable
+    crate::names::rename_duplicates(&mut cfg.proxies, d);
     // Map special tags to Clash built-ins in group members.
     for g in &mut cfg.groups {
         for m in &mut g.members {

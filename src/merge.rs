@@ -26,6 +26,7 @@ use std::collections::{HashMap, HashSet};
 use crate::diag::Severity;
 use crate::diag::{Diagnostics, Kind, group_loc, proxy_loc};
 use crate::model::{Config, Proxy};
+use crate::names::Names;
 use crate::value::{Map, Value};
 
 /// Policies every client knows; never a node name.
@@ -171,55 +172,6 @@ pub fn merge(sources: Vec<(usize, Config)>, d: &mut Diagnostics) -> Config {
         );
     }
     base
-}
-
-/// Names in use, handing out `"<name> <n>"` (smallest free `n >= 2`) for a
-/// name that is taken.
-struct Names {
-    taken: HashSet<String>,
-    /// Per base name, the suffix below which every candidate is taken.
-    next: HashMap<String, usize>,
-}
-
-impl Names {
-    fn new<'a>(names: impl IntoIterator<Item = &'a str>) -> Names {
-        Names {
-            taken: names.into_iter().map(str::to_string).collect(),
-            next: HashMap::new(),
-        }
-    }
-
-    /// Takes `name`, or a free variant of it when it is taken.
-    fn claim(&mut self, name: &str) -> String {
-        let mut new = name.to_string();
-        if self.taken.contains(name) {
-            let n = self.next.entry(name.to_string()).or_insert(2);
-            while self.taken.contains(&format!("{name} {n}")) {
-                *n += 1;
-            }
-            new = format!("{name} {n}");
-            *n += 1;
-        }
-        self.taken.insert(new.clone());
-        new
-    }
-
-    /// Claims a name for each of `wanted`, in order. Every name that is free
-    /// is reserved (its first use keeps it) before any variant is handed
-    /// out, so a variant never takes a name that appears literally later in
-    /// the list: `[A, A, "A 2"]` gives `[A, "A 3", "A 2"]`.
-    fn assign<'a>(&mut self, wanted: impl IntoIterator<Item = &'a str>) -> Vec<String> {
-        let wanted: Vec<&str> = wanted.into_iter().collect();
-        let kept: Vec<Option<String>> = wanted
-            .iter()
-            .map(|&w| (!self.taken.contains(w)).then(|| self.claim(w)))
-            .collect();
-        wanted
-            .iter()
-            .zip(kept)
-            .map(|(&w, k)| k.unwrap_or_else(|| self.claim(w)))
-            .collect()
-    }
 }
 
 /// The nodes already in the config, by endpoint, to find a node that is

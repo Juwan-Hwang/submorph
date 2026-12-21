@@ -1284,3 +1284,15 @@ fn input_chain_and_filter_errors() {
     assert!(all.include_all);
     assert_eq!(all.filter.as_deref(), Some("HK|JP"));
 }
+
+#[test]
+fn input_chain_hops_take_free_names_so_the_chain_stays_linked() {
+    // a node already has the name the middle hop would get
+    let text = "[Proxy]\nA = Trojan,a.example,443,\"p\"\nB = Trojan,b.example,443,\"p\"\nC = Trojan,c.example,443,\"p\"\nC3 (2) = Trojan,x.example,443,\"p\"\n\
+[Proxy Chain]\nC3 = A,B,C\n";
+    let (c, _) = parse_loon(text);
+    assert_eq!(proxy(&c, "C3 (2)").server, "x.example");
+    assert_eq!(proxy(&c, "C3").dial.detour.as_deref(), Some("C3 (2) 2"));
+    assert_eq!(proxy(&c, "C3 (2) 2").server, "b.example");
+    assert_eq!(proxy(&c, "C3 (2) 2").dial.detour.as_deref(), Some("A"));
+}

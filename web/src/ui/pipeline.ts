@@ -208,6 +208,17 @@ function uniqueTag(want: string, taken: Set<string>): string {
   return t;
 }
 
+/**
+ * Tags for `wanted`, in order, as the converter names nodes: every free tag
+ * is kept by its first use before any number is handed out, so a numbered
+ * tag never takes one that appears later in the list (`[A, A, 'A 2']` gives
+ * `[A, 'A 3', 'A 2']`).
+ */
+function assignTags(wanted: string[], taken: Set<string>): string[] {
+  const kept = wanted.map((w) => (taken.has(w) ? undefined : (taken.add(w), w)));
+  return wanted.map((w, i) => kept[i] ?? uniqueTag(w, taken));
+}
+
 /** The main selector: the route's final group if it is a selector, else the first selector; created when missing. */
 function mainSelector(cfg: SingBox, nodes: string[]): Outbound {
   const outs = (cfg.outbounds ??= []);
@@ -261,8 +272,8 @@ export function applyOps(input: SingBox, o: Ops): OpsResult {
   const prefix = o.prefix;
   if (renames.length || prefix || o.flag !== 'keep' || o.appendType) {
     const taken = new Set((cfg.outbounds ?? []).filter((x) => !isNode(x)).map((x) => x.tag));
-    const map = new Map<string, string | null>();
-    for (const n of nodesOf(cfg)) {
+    const nodes = nodesOf(cfg);
+    const wanted = nodes.map((n) => {
       let name = n.tag;
       for (const r of renames) name = name.replace(r.re, r.to);
       name = name.trim() || n.tag;
@@ -273,12 +284,15 @@ export function applyOps(input: SingBox, o: Ops): OpsResult {
         const r = regionOf(n.tag);
         if (r && !flagCode(name)) name = `${flagOf(r.code)} ${name}`;
       }
-      const final = uniqueTag(name, taken);
-      if (final !== n.tag) {
-        map.set(n.tag, final);
-        n.tag = final;
+      return name;
+    });
+    const map = new Map<string, string | null>();
+    assignTags(wanted, taken).forEach((final, i) => {
+      if (final !== nodes[i].tag) {
+        map.set(nodes[i].tag, final);
+        nodes[i].tag = final;
       }
-    }
+    });
     retag(cfg, map);
   }
 
@@ -510,15 +524,16 @@ export function mergeConfigs(cfgs: SingBox[]): { cfg: SingBox; notes: Diagnostic
       return (same[i] = d === null ? null : (known.get(identity(nodes[i], d)) ?? null));
     };
     nodes.forEach((_, i) => sameAs(i));
-    // names the source keeps are reserved first, so a rename cannot take a later node's name
-    const final: (string | undefined)[] = nodes.map((n, i) => (same[i] === null && !taken.has(n.tag) ? (taken.add(n.tag), n.tag) : undefined));
+    const named = assignTags(
+      nodes.filter((_, i) => same[i] === null).map((n) => n.tag),
+      taken,
+    ).values();
+    const final = nodes.map((_, i) => (same[i] === null ? named.next().value : undefined));
     nodes.forEach((n, i) => {
-      if (same[i] !== null) {
+      if (same[i] !== null)
         note(notes, 'info', `the same node as "${same[i]}" (only the name differs); not added again`, { kind: 'repaired', node: n.tag, location: `proxy "${n.tag}" (${label})` });
-      } else if (final[i] === undefined) {
-        final[i] = uniqueTag(n.tag, taken);
+      else if (final[i] !== n.tag)
         note(notes, 'info', `name already taken; renamed to "${final[i]}"`, { kind: 'renamed', node: final[i], location: `proxy "${n.tag}" (${label})` });
-      }
     });
     const nameOf = (j: number) => final[j] ?? same[j]!;
     const fresh: Outbound[] = [];

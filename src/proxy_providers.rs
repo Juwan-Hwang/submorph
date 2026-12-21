@@ -21,7 +21,6 @@ use std::borrow::Cow;
 
 use crate::ConvertOptions;
 use crate::diag::{Diagnostics, Kind, group_loc};
-use crate::input::clash::UniqueNames;
 use crate::model::*;
 use crate::output::clash_family::type_excluded;
 use crate::value::{Map, Value};
@@ -341,18 +340,12 @@ pub fn inline<'c>(
 
 fn add_nodes(mut cfg: Config, loaded: Vec<(String, Vec<Proxy>)>, d: &mut Diagnostics) -> Config {
     let own = cfg.proxies.len();
-    let mut names = UniqueNames::default();
-    let mut proxies = Vec::with_capacity(own);
-    for p in std::mem::take(&mut cfg.proxies) {
-        names.push(&mut proxies, p, d);
-    }
+    let mut proxies = std::mem::take(&mut cfg.proxies);
     let mut by_provider: Vec<(String, std::ops::Range<usize>)> = Vec::new();
     for (name, nodes) in loaded {
         let start = proxies.len();
         let n = nodes.len();
-        for p in nodes {
-            names.push(&mut proxies, p, d);
-        }
+        proxies.extend(nodes);
         d.info(
             Kind::Approximated,
             loc(&name),
@@ -362,6 +355,7 @@ fn add_nodes(mut cfg: Config, loaded: Vec<(String, Vec<Proxy>)>, d: &mut Diagnos
         cfg.proxy_providers.retain(|(k, _)| *k != name);
         by_provider.push((name, start..proxies.len()));
     }
+    crate::names::rename_duplicates(&mut proxies, d);
     let (own_nodes, inlined) = proxies.split_at(own);
     for g in &mut cfg.groups {
         // Targets expand `include-all` over `proxies`, which now hold the

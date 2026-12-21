@@ -287,3 +287,27 @@ fn web_and_wasm_get_the_same_reports() {
             .any(|x| x["location"] == "proxy-provider \"sub\"")
     );
 }
+
+#[test]
+fn a_rename_never_takes_the_name_a_later_provider_node_has() {
+    let y = r#"proxies:
+  - {name: Home, type: trojan, server: home.example.com, port: 443, password: pw}
+proxy-providers:
+  one:
+    type: inline
+    payload:
+      - {name: Home, type: trojan, server: one.example.com, port: 443, password: pw}
+  two:
+    type: inline
+    payload:
+      - {name: Home 2, type: trojan, server: two.example.com, port: 443, password: pw}
+proxy-groups:
+  - {name: One, type: select, use: [one]}
+  - {name: Two, type: select, use: [two]}
+rules:
+  - MATCH,One
+"#;
+    let (j, _) = sb(y, &ConvertOptions::default());
+    assert_eq!(members(&j, "One"), ["Home 3"]);
+    assert_eq!(members(&j, "Two"), ["Home 2"]);
+}

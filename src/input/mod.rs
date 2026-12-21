@@ -370,7 +370,6 @@ fn parse_link_lines(lines: &[&str], d: &mut Diagnostics) -> Config {
         source: SourceFormat::Links,
         ..Default::default()
     };
-    let mut names = clash::UniqueNames::default();
     for (i, line) in lines.iter().enumerate() {
         let loc = format!("input line {}", i + 1);
         if links::link_scheme(line).is_none() {
@@ -386,13 +385,14 @@ fn parse_link_lines(lines: &[&str], d: &mut Diagnostics) -> Config {
             continue;
         }
         match links::parse_link(line, d) {
-            Ok(p) => names.push(&mut cfg.proxies, p, d),
+            Ok(p) => cfg.proxies.push(p),
             Err(e) => {
                 let scheme = line.split("://").next().unwrap_or("");
                 d.error(Kind::Invalid, loc, None, format!("{scheme}:// link: {e}"));
             }
         }
     }
+    crate::names::rename_duplicates(&mut cfg.proxies, d);
     cfg
 }
 

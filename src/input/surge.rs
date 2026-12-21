@@ -616,6 +616,7 @@ impl<'a> Parser<'a> {
         for (n, l) in &lines {
             self.proxy_line(*n, l);
         }
+        crate::names::rename_duplicates(&mut self.cfg.proxies, self.d);
         let inline = std::mem::take(&mut self.inline_sets);
         for (name, lines) in inline {
             self.inline_set(&name, &lines);
@@ -855,7 +856,7 @@ impl<'a> Parser<'a> {
             return;
         }
         match self.proxy(&name, &kind, &a) {
-            Ok(p) => crate::input::clash::push_unique(&mut self.cfg.proxies, p, self.d),
+            Ok(p) => self.cfg.proxies.push(p),
             Err(e) => self.d.error(Kind::Invalid, proxy_loc(&name), None, e),
         }
     }
