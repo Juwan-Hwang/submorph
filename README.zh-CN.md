@@ -124,7 +124,7 @@ mihomo、sing-box、Xray、Clash、Stash、Surge、Surfboard、Quantumult X、Lo
 - 分享链接：`ss`、`ssr`、`vmess`、`vless`、`trojan`、`hysteria`、`hysteria2` / `hy2`、`tuic`、`anytls`、`naive+https` / `naive+quic`、`wireguard`、`socks`、`http(s)`
 - Base64 订阅，最多嵌套三层
 
-可以同时给多个输入：以第一个的策略组、规则和 DNS 为准，其余的只添加节点。
+可以同时给多个输入：以第一个的策略组、规则和 DNS 为准，其余的只添加节点和代理集合。已经有的节点（服务器、凭据和设置都相同，只是名字不同）只保留一个；重名的加编号（`HK 2`），它所在订阅里的链式代理（`dialer-proxy`）跟着改名。新加的节点会加入第一个输入中列出全部节点的策略组。
 
 **输出**（`-t ID`，不区分大小写）：
 

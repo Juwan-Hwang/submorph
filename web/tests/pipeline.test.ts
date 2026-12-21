@@ -136,6 +136,35 @@ describe('mergeConfigs', () => {
     expect(group(cfg, 'Proxy').outbounds).toContain('HK 01 2');
     expect(notes.map((n) => n.level)).toEqual(['warning', 'info']);
   });
+  it('keeps chains inside their own source and adds a repeated node once', () => {
+    const base: SingBox = {
+      outbounds: [
+        { type: 'selector', tag: 'All', outbounds: ['Relay', 'Hops'] },
+        { type: 'selector', tag: 'Hops', outbounds: ['Relay'] },
+        { type: 'trojan', tag: 'Relay', server: 'base.example.com', server_port: 443, password: 'p' },
+      ],
+    };
+    const other: SingBox = {
+      outbounds: [
+        { type: 'trojan', tag: 'Relay', server: 'relay.example.com', server_port: 443, password: 'q' },
+        { type: 'trojan', tag: 'Relay 2', server: 'relay2.example.com', server_port: 443, password: 'q' },
+        { type: 'trojan', tag: 'Exit', server: 'exit.example.com', server_port: 443, password: 'q', detour: 'Relay' },
+        { type: 'trojan', tag: 'Grouped', server: 'g.example.com', server_port: 443, password: 'q', detour: 'Hops' },
+        { type: 'trojan', tag: 'Copy', password: 'p', server_port: 443, server: 'base.example.com' },
+        { type: 'selector', tag: 'Hops', outbounds: ['Relay'] },
+      ],
+    };
+    const { cfg, notes } = mergeConfigs([base, other]);
+    const out = (tag: string) => cfg.outbounds!.find((o) => o.tag === tag)!;
+    // the renamed relay skips "Relay 2", which the source itself uses
+    expect(tags(cfg)).toEqual(['Relay', 'Relay 3', 'Relay 2', 'Exit', 'Grouped']);
+    expect(out('Exit').detour).toBe('Relay 3');
+    // not the base's group of the same name
+    expect(out('Grouped').detour).toBeUndefined();
+    expect(group(cfg, 'All').outbounds).toEqual(['Relay', 'Hops', 'Relay 3', 'Relay 2', 'Exit', 'Grouped']);
+    expect(notes.find((n) => n.node === 'Copy')?.message).toContain('the same node as "Relay"');
+    expect(notes.find((n) => n.node === 'Grouped')?.kind).toBe('field-dropped');
+  });
 });
 
 describe('converter links', () => {

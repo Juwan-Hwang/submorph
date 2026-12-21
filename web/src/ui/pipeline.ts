@@ -455,10 +455,25 @@ export function customRules(text: string, cfg: SingBox, mainTag: string, direct:
   return out;
 }
 
+/** JSON with object keys sorted, to compare two outbounds whatever their key order. */
+function canonical(v: unknown): string {
+  return JSON.stringify(v, (_, x: unknown) =>
+    x && typeof x === 'object' && !Array.isArray(x)
+      ? Object.fromEntries(Object.entries(x as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : x,
+  );
+}
+
+/** An outbound without its tag, its chain set to `detour`, for finding the same node under another name. */
+const identity = (n: Outbound, detour: string | undefined) => canonical({ ...n, tag: '', detour });
+
 /**
  * Merges several configs: the first is the base (its groups, rules and DNS
- * stay); later ones add their nodes. Clashing names get a number; added nodes
- * join every base group that already listed every base node.
+ * stay); later ones add their nodes. A node the config already has (every
+ * setting equal but its name) is added once; a clashing name gets a number
+ * that is free in the config and not a name a later node of its own source
+ * keeps, and the source's chains (`detour`) follow it. Added nodes join every base group that already listed
+ * every base node.
  */
 export function mergeConfigs(cfgs: SingBox[]): { cfg: SingBox; notes: Diagnostic[] } {
   const notes: Diagnostic[] = [];
@@ -466,6 +481,9 @@ export function mergeConfigs(cfgs: SingBox[]): { cfg: SingBox; notes: Diagnostic
   const baseNodes = new Set(nodesOf(base).map((n) => n.tag));
   const allGroups = (base.outbounds ?? []).filter((g) => GROUP_TYPES.has(g.type) && baseNodes.size > 0 && [...baseNodes].every((n) => g.outbounds?.includes(n)));
   const taken = new Set([...(base.outbounds ?? []), ...(base.endpoints ?? [])].map((x) => x.tag));
+  // the nodes in the config, by identity
+  const known = new Map<string, string>();
+  for (const n of nodesOf(base)) if (!known.has(identity(n, n.detour))) known.set(identity(n, n.detour), n.tag);
   const added: string[] = [];
   cfgs.slice(1).forEach((src, k) => {
     const label = `source #${k + 2}`;
@@ -473,16 +491,56 @@ export function mergeConfigs(cfgs: SingBox[]): { cfg: SingBox; notes: Diagnostic
     const rules = src.route?.rules?.length ?? 0;
     if (groups || rules)
       note(notes, 'warning', `only nodes are merged from later sources: ${groups} group(s) and ${rules} rule(s) of this source were not used; put the subscription whose groups and rules you want first`, { location: label });
-    for (const n of nodesOf(src)) {
+    const nodes = nodesOf(src);
+    const index = new Map(nodes.map((n, i) => [n.tag, i]));
+    const srcGroups = new Set((src.outbounds ?? []).filter((g) => GROUP_TYPES.has(g.type)).map((g) => g.tag));
+    // what a chain inside the source points at once its target is settled;
+    // a chain through one of its groups, which are not merged, is removed
+    const chain = (n: Outbound, final: (i: number) => string | null): string | null | undefined => {
+      if (n.detour === undefined || srcGroups.has(n.detour)) return undefined;
+      const j = index.get(n.detour);
+      return j === undefined ? n.detour : final(j);
+    };
+    // the config's name for each node it already has; a node chained through a new node is new
+    const same: (string | null | undefined)[] = [];
+    const sameAs = (i: number): string | null => {
+      if (same[i] !== undefined) return same[i];
+      same[i] = null; // a chain that loops back is new
+      const d = chain(nodes[i], sameAs);
+      return (same[i] = d === null ? null : (known.get(identity(nodes[i], d)) ?? null));
+    };
+    nodes.forEach((_, i) => sameAs(i));
+    // names the source keeps are reserved first, so a rename cannot take a later node's name
+    const final: (string | undefined)[] = nodes.map((n, i) => (same[i] === null && !taken.has(n.tag) ? (taken.add(n.tag), n.tag) : undefined));
+    nodes.forEach((n, i) => {
+      if (same[i] !== null) {
+        note(notes, 'info', `the same node as "${same[i]}" (only the name differs); not added again`, { kind: 'repaired', node: n.tag, location: `proxy "${n.tag}" (${label})` });
+      } else if (final[i] === undefined) {
+        final[i] = uniqueTag(n.tag, taken);
+        note(notes, 'info', `name already taken; renamed to "${final[i]}"`, { kind: 'renamed', node: final[i], location: `proxy "${n.tag}" (${label})` });
+      }
+    });
+    const nameOf = (j: number) => final[j] ?? same[j]!;
+    const fresh: Outbound[] = [];
+    nodes.forEach((n, i) => {
+      const tag = final[i];
+      if (tag === undefined) return;
       const c = structuredClone(n);
-      const tag = uniqueTag(n.tag, taken);
-      if (tag !== n.tag) note(notes, 'info', `name already taken; renamed to "${tag}"`, { kind: 'renamed', node: tag, location: `proxy "${n.tag}" (${label})` });
       c.tag = tag;
-      if (c.detour && !taken.has(c.detour)) delete c.detour;
+      const d = chain(n, nameOf);
+      if (d && (index.has(n.detour!) || taken.has(d))) c.detour = d;
+      else if (n.detour !== undefined) {
+        delete c.detour;
+        const why = srcGroups.has(n.detour) ? 'is a group of this source, and groups of later sources are not merged' : 'does not exist';
+        note(notes, 'warning', `chain target "${n.detour}" ${why}; the node connects directly`, { kind: 'field-dropped', field: 'detour', node: tag, location: `proxy "${n.tag}" (${label})` });
+      }
       if (n.type === 'wireguard' && src.endpoints?.includes(n)) (base.endpoints ??= []).push(c);
       else (base.outbounds ??= []).push(c);
       added.push(tag);
-    }
+      fresh.push(c);
+    });
+    // later sources match these too, not the source itself (its own repeats stay)
+    for (const c of fresh) if (!known.has(identity(c, c.detour))) known.set(identity(c, c.detour), c.tag);
   });
   if (added.length && !allGroups.length && (base.outbounds ?? []).some((g) => GROUP_TYPES.has(g.type)))
     note(notes, 'warning', 'no group of the first source lists all of its nodes, so the merged nodes were not added to any group', { location: 'merge' });

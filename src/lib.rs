@@ -145,7 +145,7 @@ pub fn parse_sources(
         match parse_bytes(input, &opts.parse) {
             Ok((c, sd)) => {
                 d.extend(sd);
-                cfgs.push(c);
+                cfgs.push((i + 1, c));
             }
             Err(e) => {
                 d.error(

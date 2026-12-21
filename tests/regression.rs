@@ -401,3 +401,45 @@ fn loon_vmess_ietf_chacha_is_normalised() {
         m.output
     );
 }
+
+#[test]
+fn merged_sources_keep_their_own_chains_and_add_a_repeated_node_once() {
+    let base = "\
+proxies:
+  - {name: Relay, type: trojan, server: base-relay.example.com, port: 443, password: p}
+  - {name: HK, type: trojan, server: hk.example.com, port: 443, password: p}
+proxy-groups:
+  - {name: All, type: select, proxies: [Relay, HK]}
+rules:
+  - MATCH,All
+";
+    let later = "\
+proxies:
+  - {name: Relay, type: trojan, server: relay.example.com, port: 443, password: q}
+  - {name: Exit, type: trojan, server: exit.example.com, port: 443, password: q, dialer-proxy: Relay}
+  - {name: HK (copy), type: trojan, server: hk.example.com, port: 443, password: p}
+";
+    let out = submorph::convert_sources(
+        &[base.as_bytes(), b"not a subscription", later.as_bytes()],
+        "sing-box",
+        &ConvertOptions::default(),
+    )
+    .unwrap();
+    let j: J = serde_json::from_str(&out.output).unwrap();
+    // the chain uses the later source's relay, renamed, not the base's
+    assert_eq!(outbound(&j, "Exit").unwrap()["detour"], "Relay 2");
+    assert!(outbound(&j, "HK (copy)").is_none());
+    assert_eq!(
+        outbound(&j, "All").unwrap()["outbounds"],
+        serde_json::json!(["Relay", "HK", "Relay 2", "Exit"])
+    );
+    let d = &out.diagnostics;
+    assert!(
+        d.items
+            .iter()
+            .any(|x| x.location == "source #2" && x.severity == Severity::Error)
+    );
+    assert!(d.items.iter().any(|x| x.location == "proxy \"HK (copy)\""
+        && x.severity == Severity::Info
+        && x.message.starts_with("source #3: the same node as \"HK\"")));
+}

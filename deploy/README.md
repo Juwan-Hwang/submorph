@@ -14,7 +14,7 @@ submorph -t mihomo https://provider.example.com/sub?token=xxx -o config.yaml
 submorph -t sing-box --user-agent 'clash.meta' --timeout 30 --max-size 32M URL1 URL2 local.yaml
 ```
 
-- 多个输入时，以**第一个**的分组、规则、DNS 为准，后面的只贡献节点；重名节点自动改名，加入「包含全部节点」的分组，并给出诊断。
+- 多个输入时，以**第一个**的分组、规则、DNS 为准，后面的只贡献节点和代理集合；完全相同的节点（只是名字不同）只保留一个，重名节点自动改名，同一订阅里指向它的链式代理（`dialer-proxy`）跟着改，新节点加入「包含全部节点」的分组，并给出诊断。
 - 命令行出错时不会打印链接里的查询参数（订阅 token 一般在那里）。
 - 命令行抓取不限制内网地址（你在自己电脑上抓自己的订阅）；服务器默认限制，见下文。
 

@@ -144,7 +144,11 @@ of its own).
 - Base64 subscriptions, nested up to three levels
 
 Several inputs can be merged: the first keeps its groups, rules and DNS, and
-the rest add their nodes.
+the rest add their nodes and proxy providers. A node that is already there
+(same server, credentials and settings under another name) is added once. A
+name that is taken gets a number (`HK 2`), and the chains (`dialer-proxy`)
+of its own subscription follow the new name. Added nodes join the first
+input's groups that list all of its nodes.
 
 **Output** (`-t ID`, case-insensitive):
 
