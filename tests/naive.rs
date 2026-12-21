@@ -1,14 +1,20 @@
 //! NaiveProxy: read from sing-box JSON, `naive+https://` / `naive+quic://`
 //! links and mihomo (Alpha) / Stash (TestFlight) YAML; written for sing-box
-//! and share links; dropped with a diagnostic by every other target.
+//! and share links; dropped with a diagnostic by every other target and by
+//! sing-box output for a release before 1.13.
 
 use serde_json::{Value as J, json};
 use submorph::model::{Protocol, Proxy};
 use submorph::value::Value;
-use submorph::{ConvertOptions, Diagnostics, Kind, Severity, convert, parse};
+use submorph::{ConvertOptions, Diagnostics, Kind, Severity, SingBoxVersion, convert, parse};
 
+/// sing-box output for 1.13, the first release with the NaiveProxy outbound.
 fn sb(input: &str) -> (J, Diagnostics) {
-    let out = convert(input, "sing-box", &ConvertOptions::default()).expect("conversion failed");
+    let opts = ConvertOptions {
+        sing_box_version: SingBoxVersion::V1_13,
+        ..Default::default()
+    };
+    let out = convert(input, "sing-box", &opts).expect("conversion failed");
     (serde_json::from_str(&out.output).unwrap(), out.diagnostics)
 }
 
@@ -90,7 +96,7 @@ fn sing_box_naive_outbounds_round_trip() {
             "tls": {"enabled": true, "certificate_path": "/etc/naive/ca.pem"}
         })
     );
-    // the whole config now needs a sing-box with the NaiveProxy outbound
+    // the whole config now needs a sing-box build with the NaiveProxy outbound
     let w: Vec<_> = d
         .items
         .iter()
@@ -100,7 +106,7 @@ fn sing_box_naive_outbounds_round_trip() {
     assert_eq!(w[0].severity, Severity::Warning);
     assert!(
         w[0].message
-            .starts_with("2 NaiveProxy node(s) need sing-box 1.13")
+            .starts_with("2 NaiveProxy node(s) need a sing-box built with NaiveProxy")
     );
 }
 
@@ -236,7 +242,9 @@ rules:
   - DOMAIN,naive.example.com,N
   - MATCH,All
 "#;
+    // `sing-box` writes for 1.12 by default, which has no NaiveProxy
     for t in [
+        "sing-box",
         "mihomo",
         "stash",
         "clash",
@@ -352,4 +360,40 @@ fn mihomo_alpha_naive_mapping() {
     assert_eq!(get("type").as_deref(), Some("naive"));
     assert_eq!(get("protocol").as_deref(), Some("quic"));
     assert_eq!(get("extra-headers").as_deref(), Some("X-A: 1\r\nX-B: 2"));
+}
+
+#[test]
+fn sing_box_writes_naive_from_1_13_on() {
+    let y = "proxies:\n  - {name: N, type: naive, server: n.example.com, port: 443, username: u, password: p}\n";
+    for v in SingBoxVersion::ALL {
+        let opts = ConvertOptions {
+            sing_box_version: v,
+            ..Default::default()
+        };
+        let out = convert(y, "sing-box", &opts).unwrap();
+        let j: J = serde_json::from_str(&out.output).unwrap();
+        let written = j["outbounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|o| o["type"] == "naive");
+        let dropped = out
+            .diagnostics
+            .items
+            .iter()
+            .find(|x| x.location == "proxy \"N\"" && x.severity == Severity::Error);
+        if v >= SingBoxVersion::V1_13 {
+            assert!(written && dropped.is_none(), "{v}: {:#?}", out.diagnostics);
+        } else {
+            assert!(!written, "{v}");
+            let x = dropped.unwrap_or_else(|| panic!("{v}: not reported"));
+            assert_eq!(x.kind, Kind::Unsupported);
+            assert_eq!(
+                x.message,
+                format!(
+                    "node dropped: NaiveProxy needs sing-box 1.13 or later and the output is for {v}; choose sing-box 1.13 or later to keep it"
+                )
+            );
+        }
+    }
 }

@@ -48,7 +48,7 @@ pub trait Target {
 
 /// mihomo / Clash.Meta YAML.
 pub struct Mihomo;
-/// sing-box 1.12+ JSON.
+/// sing-box JSON for the release in [`ConvertOptions::sing_box_version`].
 pub struct SingBox;
 
 impl Target for Mihomo {

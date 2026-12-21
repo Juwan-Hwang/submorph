@@ -1,0 +1,15 @@
+# Node types only newer kernels have, for scripts/kernel-check.py (not part
+# of the benchmark): sing-box writes NaiveProxy from 1.13 and Snell from 1.14
+# and drops them, with a diagnostic, for older releases.
+proxies:
+  - {name: trojan, type: trojan, server: t.example.com, port: 443, password: pw, sni: t.example.com}
+  - {name: snell-v4, type: snell, server: s.example.com, port: 8443, psk: v4-pre-shared-key, version: 4, reuse: true, obfs-opts: {mode: http, host: cdn.example.com}}
+  - {name: snell-v4-tls, type: snell, server: s.example.com, port: 8444, psk: v4-pre-shared-key, version: 4, obfs-opts: {mode: tls, host: cdn.example.com}}
+  - {name: snell-v5, type: snell, server: s.example.com, port: 8445, psk: v5-pre-shared-key, version: 5}
+  - {name: snell-v6, type: snell, server: s.example.com, port: 8446, psk: v6-pre-shared-key, version: 6, mode: unshaped, userkey: alice}
+  - {name: naive, type: naive, server: n.example.com, port: 443, username: u, password: p}
+proxy-groups:
+  - {name: Proxy, type: select, proxies: [trojan, snell-v4, snell-v4-tls, snell-v5, snell-v6, naive]}
+rules:
+  - DOMAIN-SUFFIX,example.org,Proxy
+  - MATCH,Proxy

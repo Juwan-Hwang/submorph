@@ -198,6 +198,9 @@ describe('converter links', () => {
     expect(l.target).toBe('quantumultx');
     expect(l.options).toEqual({ strict: true });
     expect(parseConverterLink('https://sub.example.com/sub?target=quanx&url=https%3A%2F%2Fa.example.com')!.target).toBe('quantumultx');
+    const sb = parseConverterLink('https://sub.example.com/sub?target=sing-box&url=https%3A%2F%2Fa.example.com&sing_box_version=1.14.10')!;
+    expect(sb.kind).toBe('submorph');
+    expect(sb.options).toEqual({ sing_box_version: '1.14' });
     expect(parseConverterLink('https://example.com/page?x=1')).toBeNull();
     expect(parseConverterLink('not a url')).toBeNull();
   });

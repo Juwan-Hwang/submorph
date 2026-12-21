@@ -14,7 +14,7 @@ export interface ImportedLink {
   /** The subscription URLs it converts, in order. */
   sources: string[];
   ops: Partial<Ops>;
-  options: Record<string, boolean>;
+  options: Record<string, boolean | string>;
   fileName?: string;
   /** Parameters we read but cannot honour, for an honest note. */
   ignored: string[];
@@ -77,10 +77,10 @@ export function parseConverterLink(text: string): ImportedLink | null {
   if (!target || !rawUrl.length || !/\/sub\/?$/.test(u.pathname)) return null;
   const sources = rawUrl.flatMap((x) => x.split('|')).map((s) => s.trim()).filter(Boolean);
   // submorph links carry several `url` params or its own option names; subconverter joins URLs with `|`.
-  const kind: ImportedLink['kind'] = p.has('add_defaults') || p.has('strict') || rawUrl.length > 1 ? 'submorph' : 'subconverter';
+  const kind: ImportedLink['kind'] = p.has('add_defaults') || p.has('strict') || p.has('sing_box_version') || rawUrl.length > 1 ? 'submorph' : 'subconverter';
   const id: TargetId | null = (kind === 'subconverter' ? SC_TARGET[target.toLowerCase()] : undefined) ?? resolveTarget(target)?.id ?? null;
   const ops: Partial<Ops> = {};
-  const options: Record<string, boolean> = {};
+  const options: Record<string, boolean | string> = {};
   const ignored: string[] = [];
   const known = new Set(['target', 'url', 'ver', 'token']);
   for (const [k, v] of p.entries()) {
@@ -131,6 +131,10 @@ export function parseConverterLink(text: string): ImportedLink | null {
         break;
       case 'add_defaults':
         options.add_defaults = truthy(v);
+        break;
+      case 'sing_box_version':
+        // the release line, as the option offers it (1.14.10 → 1.14)
+        options.sing_box_version = /^v?(\d+\.\d+)/i.exec(v.trim())?.[1] ?? v.trim();
         break;
       default:
         if (!known.has(k)) ignored.push(k);

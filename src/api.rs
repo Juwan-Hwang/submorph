@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::diag::{Diagnostic, Kind, Severity, proxy_loc};
 use crate::model::{Config, Protocol, SourceFormat};
-use crate::{ConvertOptions, Diagnostics, Target};
+use crate::{ConvertOptions, Diagnostics, SingBoxVersion, Target};
 use serde_json::{Map, Value, json};
 
 /// Crate version, shown in the UI.
@@ -58,6 +58,13 @@ pub fn parse_options(json: &str) -> Result<UiOptions, String> {
                     .ok_or("options.add_defaults must be a boolean")?
             }
             "strict" => o.strict = v.as_bool().ok_or("options.strict must be a boolean")?,
+            "sing_box_version" => {
+                o.convert.sing_box_version = v
+                    .as_str()
+                    .ok_or("options.sing_box_version must be a string")?
+                    .parse()
+                    .map_err(|e| format!("options.sing_box_version: {e}"))?
+            }
             "providers" => {
                 let p = v.as_object().ok_or("options.providers must be an object")?;
                 for (name, text) in p {
@@ -346,6 +353,18 @@ pub fn options_json() -> String {
             "default": false,
             "label": {"en": "Strict: fail if anything is dropped", "zh": "严格模式：有内容被丢弃即失败"},
             "help": {"en": "Same as the CLI --strict flag.", "zh": "与命令行 --strict 相同。"}
+        },
+        {
+            "key": "sing_box_version",
+            "type": "enum",
+            "default": SingBoxVersion::default().as_str(),
+            "choices": SingBoxVersion::ALL.map(SingBoxVersion::as_str),
+            "targets": ["sing-box"],
+            "label": {"en": "sing-box version", "zh": "sing-box 版本"},
+            "help": {
+                "en": "The sing-box release your client runs. Node types it does not have are left out, since one unknown type makes sing-box reject the whole config: NaiveProxy needs 1.13, Snell 1.14.",
+                "zh": "客户端所用的 sing-box 版本。它不支持的节点类型会被略去，因为 sing-box 遇到一个不认识的类型就会拒绝整份配置：NaiveProxy 需要 1.13，Snell 需要 1.14。"
+            }
         },
         {
             "key": "providers",

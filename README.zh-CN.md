@@ -131,7 +131,7 @@ mihomo、sing-box、Xray、Clash、Stash、Surge、Surfboard、Quantumult X、Lo
 | 目标 | `-t` | 别名 | 输出如何验证 |
 |---|---|---|---|
 | mihomo（Clash.Meta） | `mihomo` | `clash-meta` `clashmeta` `meta` | `mihomo -t` |
-| sing-box 1.12+ | `sing-box` | `singbox` `sb` | `sing-box check` |
+| sing-box 1.12–1.14 | `sing-box` | `singbox` `sb` | `sing-box check` |
 | Xray-core | `xray` | `xray-core` | `xray run -test` |
 | Clash / Clash Premium | `clash` | `clash-premium` `clashpremium` | `mihomo -t` 和 Clash Premium `-t` |
 | Stash | `stash` | | 由 submorph 读回检查 |
@@ -144,9 +144,23 @@ mihomo、sing-box、Xray、Clash、Stash、Surge、Surfboard、Quantumult X、Lo
 | V2Ray / v2rayN（Base64） | `v2ray` | `v2rayn` `base64` | 由 submorph 读回检查 |
 | 纯分享链接 | `uri` | `links` | 由 submorph 读回检查 |
 
-sing-box 输出采用 1.12+ 格式：规则使用 `rule_set`，不再使用已移除的 `geoip` / `geosite` 字段，DNS 使用新的服务器格式。mihomo 的 `listeners` 和 `tunnels` 转成入站。`xray` 输出完整的 Xray-core 配置（v26.11.9 格式），包括路由、DNS 和负载均衡；v2rayN、v2rayNG 订阅请用 `v2ray`（分享链接）。`clash` 面向原版 Clash 和 Premium 内核；`clash-meta` 仍然指 mihomo。
+sing-box 输出采用 1.12 格式（之后的版本都能加载）：规则使用 `rule_set`，不再使用已移除的 `geoip` / `geosite` 字段，DNS 使用新的服务器格式。mihomo 的 `listeners` 和 `tunnels` 转成入站。`xray` 输出完整的 Xray-core 配置（v26.11.9 格式），包括路由、DNS 和负载均衡；v2rayN、v2rayNG 订阅请用 `v2ray`（分享链接）。`clash` 面向原版 Clash 和 Premium 内核；`clash-meta` 仍然指 mihomo。
 
-NaiveProxy 节点（`naive+https://` / `naive+quic://` 链接、sing-box 的 `naive` 出站，以及 mihomo Alpha 或 Stash TestFlight 配置里的 `type: naive`）写入 `sing-box` 和分享链接目标。sing-box 从 1.13 起才有 NaiveProxy 出站，而且只有包含它的构建才能用，所以含这类节点的配置会提示需要这样的构建。其他目标的正式版客户端都没有这个协议（mihomo 目前只有 Alpha 构建支持），这些节点会被丢弃并给出说明。
+**sing-box 版本。** sing-box 只要遇到一个不认识类型的出站，就会拒绝整份配置，所以 1.12 之后才加入的节点类型，只在客户端的版本支持时才写入。用 `--sing-box-version` 指定版本（`/sub` 和 `/convert` 用 `sing_box_version=`，网页里是「sing-box 版本」选项）：
+
+| 节点类型 | `1.12`（默认） | `1.13` | `1.14` |
+|---|:---:|:---:|:---:|
+| NaiveProxy | 丢弃 | ✓ | ✓ |
+| Snell v4、v6 | 丢弃 | 丢弃 | ✓ |
+| Snell v5 | 丢弃 | 丢弃 | 按 v4 写入 |
+| Snell v1–v3 | 丢弃 | 丢弃 | 丢弃 |
+| 其他类型 | ✓ | ✓ | ✓ |
+
+默认取最旧的版本，是因为少一个节点只损失这一个节点、而且会报告，而一个不认识的类型会让旧内核整份配置都无法启动。现在的官方客户端（SFA、SFI / sing-box MT、SFM、SFW、SFL）都是 1.14（截至 2026-12-21 最新稳定版是 1.14.10），Karing 的内核跟随 1.14，Hiddify 基于 1.13 及之后的版本；已归档的 NekoBox for Android 停在 1.12，路由器和发行版的软件包也可能落后。用当前官方客户端就选 `1.14`。`1.14` 的输出在 1.15 预发布版里也能加载（用 1.15.0-beta.4 验证过）。
+
+NaiveProxy 节点（`naive+https://` / `naive+quic://` 链接、sing-box 的 `naive` 出站，以及 mihomo Alpha 或 Stash TestFlight 配置里的 `type: naive`）写入 1.13 及以上的 `sing-box` 和分享链接目标。sing-box 只有包含 NaiveProxy 的构建才能用它，所以含这类节点的配置会提示需要这样的构建。其他目标的正式版客户端都没有这个协议（mihomo 目前只有 Alpha 构建支持），这些节点会被丢弃并给出说明。
+
+Snell 节点写入 1.14 及以上的 `sing-box`，用它的 v4 或 v6 出站，带上 `psk`、`obfs-opts`（`http`、`tls`，仅 v4），以及 mihomo 的 `reuse`、`userkey` 和 `mode`（仅 v6）。v5 节点按 v4 写入：sing-box 没有 v5 客户端，而 Surge 说明 v5 服务端向后兼容 v4 客户端。损失的是 v5 的 QUIC Proxy Mode（QUIC 改为和其他 UDP 一样走 UDP over TCP），会在该节点上报告；Dynamic Record Sizing 只在服务端，照常生效。v1 到 v3 在 sing-box 里没有客户端，会被丢弃。
 
 代理集合（proxy-providers）在客户端自己能读时保持原样（mihomo，以及 Stash、Clash、Loon、Quantumult X、Egern 的 http 集合）。其他客户端由命令行和 `submorph serve` 下载集合，按 mihomo 的方式套用集合的 `filter`、`exclude-filter`、`exclude-type` 和 `override`，把节点写进输出；`--no-fetch-providers` 可以关闭。网页版不下载代理集合，会逐个报告，并指出因此只剩 DIRECT 的策略组。
 
@@ -205,6 +219,11 @@ options:
                            uri (plain links)
   -o, --output FILE        write the config to FILE instead of stdout
       --provider NAME=FILE inline a rule provider's list (repeatable)
+      --sing-box-version V sing-box release the sing-box target writes for:
+                           1.12 (default), 1.13 or 1.14 (a full version such
+                           as 1.14.10 also works). Node types added after it
+                           are dropped and reported: NaiveProxy needs 1.13,
+                           Snell 1.14
       --no-defaults        do not add a group, final rule or port to bare node lists
       --no-fetch-providers do not download proxy providers; by default those the
                            target cannot read are downloaded and their nodes
@@ -283,7 +302,7 @@ options:
 
 | 接口 | 作用 |
 |---|---|
-| `GET /sub?target=ID&url=URL[&url=URL…]` | 抓取、合并并转换。可选参数：`strict=1`（有内容被丢弃时返回 422）、`add_defaults=0`、`fetch_providers=0`（不下载目标读不了的代理集合）、`ua=`、`filename=`。会传回 `subscription-userinfo`，并附加 `X-Submorph-Diagnostics: error=N; warning=N; info=N`。 |
+| `GET /sub?target=ID&url=URL[&url=URL…]` | 抓取、合并并转换。可选参数：`strict=1`（有内容被丢弃时返回 422）、`add_defaults=0`、`fetch_providers=0`（不下载目标读不了的代理集合）、`sing_box_version=`（`1.12`、`1.13` 或 `1.14`，默认 `1.12`，见上文）、`ua=`、`filename=`。会传回 `subscription-userinfo`，并附加 `X-Submorph-Diagnostics: error=N; warning=N; info=N`。 |
 | `GET /s/TOKEN` | 短链接，等同于生成它的那个 `/sub`。 |
 | `POST /convert?target=ID` | 请求体是订阅原文，返回转换结果，例如 `curl --data-binary @sub.yaml`。参数同 `/sub`，同样会下载代理集合。 |
 | `POST /api/convert`、`POST /api/matrix` | 网页版使用的 JSON 接口，结果与 WebAssembly 引擎相同（不下载代理集合）。 |
@@ -333,8 +352,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ## 如何测试
 
 - **CI**，每次 push 和 pull request 都运行：`cargo fmt --check`、对全部目标和特性运行 clippy（`-D warnings`）、在默认特性和全部特性下运行 `cargo test`、构建 `wasm32-unknown-unknown` 版引擎、网页版的类型检查、ESLint 和 Vitest（其中一项测试要求 WebAssembly 输出与命令行逐字节一致），以及构建 Docker 镜像。
-- **内核**：把 [`bench/samples`](bench/samples) 里的每个样例转成每个目标，再放进真实内核加载：
-  - sing-box **v1.12.0**（支持的最低版本）、最新稳定版和最新预发布版（`sing-box check`）
+- **内核**：把 [`bench/samples`](bench/samples) 里的每个样例，以及 [`tests/data/kernel`](tests/data/kernel) 里只有较新内核才支持的节点类型，转成每个目标，再放进真实内核加载：
+  - sing-box **v1.12.0**（支持的最低版本）、最新稳定版和最新预发布版（`sing-box check`），每个版本都用为它写出的输出（`--sing-box-version`；比 1.14 新的预发布版用 1.14 的输出）
   - Xray-core **v26.11.9**（固定版本）、最新稳定版和最新预发布版（`xray run -test`）
   - mihomo **v1.19.34**（固定版本）、最新稳定版和 Prerelease-Alpha（`mihomo -t`）
   - Clash Premium **2023.08.17**，即最后一个版本（`-t`）

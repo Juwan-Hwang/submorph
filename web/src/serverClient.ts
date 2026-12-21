@@ -112,6 +112,8 @@ export function subLink(base: string, target: TargetId, source: string, options:
   for (const s of sources) u.searchParams.append('url', s);
   if (options.strict === true) u.searchParams.set('strict', '1');
   if (options.add_defaults === false) u.searchParams.set('add_defaults', '0');
+  // Always sent for sing-box, so the link keeps meaning the same release if the server's default changes.
+  if (target === 'sing-box' && typeof options.sing_box_version === 'string') u.searchParams.set('sing_box_version', options.sing_box_version);
   const name = fileName.trim().replace(/\.[a-z0-9]{1,5}$/i, '');
   if (name) u.searchParams.set('filename', name);
   // Clients cannot send headers, so a link for a server that needs a token has to carry it.

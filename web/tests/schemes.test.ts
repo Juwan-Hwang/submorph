@@ -59,6 +59,11 @@ describe('server links', () => {
     expect(l).toContain('strict=1');
     expect(l).toContain('add_defaults=0');
   });
+  it('always carries the sing-box version for sing-box, and only for it', () => {
+    const sb = new URL(subLink('https://s.example.com', 'sing-box', 'https://a.example.com/', { sing_box_version: '1.12' }));
+    expect(sb.searchParams.get('sing_box_version')).toBe('1.12');
+    expect(subLink('https://s.example.com', 'mihomo', 'https://a.example.com/', { sing_box_version: '1.14' })).not.toContain('sing_box_version');
+  });
   it('rejects bad input', () => {
     expect(() => subLink('s.example.com', 'surge', 'https://a.example.com/')).toThrow(ServerLinkError);
     expect(() => subLink('ftp://s.example.com', 'surge', 'https://a.example.com/')).toThrow(ServerLinkError);

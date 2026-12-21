@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { EngineError, TARGETS } from '../src/engine';
+import { DEFAULT_OPTION_SPECS, EngineError, TARGETS } from '../src/engine';
 import { SAMPLE_INPUT } from '../src/sample';
 import { WasmEngine, type WasmExports } from '../src/wasm/engine';
 
@@ -60,8 +60,23 @@ describe.skipIf(!built)('wasm engine', () => {
 
   it('exposes the options the UI renders', async () => {
     const e = await engine();
-    expect(e.options().map((o) => o.key)).toEqual(['add_defaults', 'strict', 'providers']);
+    expect(e.options().map((o) => o.key)).toEqual(['add_defaults', 'strict', 'sing_box_version', 'providers']);
+    // the fallback specs the UI starts with are the engine's own
+    expect(e.options()).toEqual(DEFAULT_OPTION_SPECS);
     expect(e.version).toMatch(/^\d+\.\d+\.\d+/);
+  });
+
+  it('writes NaiveProxy and Snell only for a sing-box release that has them', async () => {
+    const e = await engine();
+    const input = 'proxies:\n  - {name: N, type: naive, server: n.example.com, port: 443, username: u, password: p}\n  - {name: S, type: snell, server: s.example.com, port: 443, psk: a-long-enough-psk, version: 6}\n';
+    const kept = async (v?: string) => {
+      const r = await e.convert({ input, target: 'sing-box', options: v ? { sing_box_version: v } : {} });
+      return r.nodes.filter((n) => n.keptByTarget).map((n) => n.name);
+    };
+    expect(await kept()).toEqual([]);
+    expect(await kept('1.13')).toEqual(['N']);
+    expect(await kept('1.14')).toEqual(['N', 'S']);
+    await expect(e.convert({ input, target: 'sing-box', options: { sing_box_version: '1.11' } })).rejects.toBeInstanceOf(EngineError);
   });
 
   it.skipIf(!process.env.SUBMORPH_BIN)('matches the CLI byte for byte on every sample and target', async () => {

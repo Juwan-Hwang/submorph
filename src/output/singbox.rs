@@ -1,10 +1,14 @@
-//! sing-box JSON output for 1.12 and later: typed DNS servers, rule actions,
-//! rule-set references instead of the removed geoip/geosite fields, and
-//! WireGuard as an endpoint. NaiveProxy nodes are the exception: sing-box
-//! has their outbound since 1.13, and only in builds that include it, so a
-//! config with one is reported as needing such a build.
+//! sing-box JSON output in the 1.12 format, which every later release loads:
+//! typed DNS servers, rule actions, rule-set references instead of the
+//! removed geoip/geosite fields, and WireGuard as an endpoint. Node types
+//! sing-box added later (NaiveProxy in 1.13, Snell in 1.14) are written only
+//! when [`ConvertOptions::sing_box_version`] says the client has them, since
+//! an unknown outbound type makes sing-box reject the whole config.
 
 mod inbounds;
+mod version;
+
+pub use version::SingBoxVersion;
 
 use crate::ConvertOptions;
 use crate::diag::{Diagnostics, Kind, group_loc, proxy_loc, rule_loc};
@@ -117,7 +121,7 @@ fn to_json(cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> J {
     let mut outbounds: Vec<J> = Vec::new();
     let mut endpoints: Vec<J> = Vec::new();
     for p in &cfg.proxies {
-        match proxy_json(p, &resolver_tag, ctx.d) {
+        match proxy_json(p, &resolver_tag, opts.sing_box_version, ctx.d) {
             Some(Out::Outbound(list)) => {
                 ctx.tags.insert(p.name.clone());
                 outbounds.extend(list);
@@ -139,7 +143,7 @@ fn to_json(cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> J {
             "outbounds",
             None,
             format!(
-                "{naive} NaiveProxy node(s) need sing-box 1.13 or later built with NaiveProxy (`with_naive_outbound`: the official Apple, Android and Windows clients and the Linux release builds that ship libcronet); sing-box 1.12 and other builds reject the whole config, so remove these nodes for them"
+                "{naive} NaiveProxy node(s) need a sing-box built with NaiveProxy (`with_naive_outbound`: the official Apple, Android and Windows clients and the Linux release builds that ship libcronet); other builds reject the whole config, so remove these nodes for them"
             ),
         );
     }
@@ -1207,7 +1211,7 @@ fn tls_json(t: &Tls, p: &Proxy, d: &mut Diagnostics) -> J {
             Kind::FieldDropped,
             &loc,
             Some("fingerprint"),
-            "certificate pinning has no sing-box 1.12 equivalent; dropped",
+            "mihomo pins the server certificate's SHA-256; sing-box (1.13+ `certificate_public_key_sha256`) pins only its public key, which cannot be derived from it; dropped",
         );
     }
     if t.client_cert.is_some() {
@@ -1409,7 +1413,39 @@ fn transport_json(t: &Transport, p: &Proxy, d: &mut Diagnostics) -> Result<J, St
     })
 }
 
-fn proxy_json(p: &Proxy, resolver: &str, d: &mut Diagnostics) -> Option<Out> {
+/// The first sing-box release with an outbound for this protocol, when that
+/// is later than the oldest release submorph writes for.
+fn needs_version(p: &Protocol) -> Option<(SingBoxVersion, &'static str)> {
+    match p {
+        Protocol::Naive { .. } => Some((SingBoxVersion::V1_13, "NaiveProxy")),
+        Protocol::Snell { .. } => Some((SingBoxVersion::V1_14, "Snell")),
+        _ => None,
+    }
+}
+
+/// The Snell version sing-box speaks for a node of `version` (none means v1,
+/// as in Surge, Stash and mihomo): 4 and 6, and 5 as 4, since sing-box has
+/// no v5 client and a v5 server accepts v4 clients.
+fn snell_version(version: Option<u8>) -> Result<u8, String> {
+    match version {
+        Some(v @ (4 | 6)) => Ok(v),
+        Some(5) => Ok(4),
+        Some(v) => Err(format!(
+            "sing-box supports Snell v4, v5 (as v4) and v6, not v{v}"
+        )),
+        None => Err(
+            "sing-box supports Snell v4, v5 (as v4) and v6, not v1 (a node without `version` is v1)"
+                .into(),
+        ),
+    }
+}
+
+fn proxy_json(
+    p: &Proxy,
+    resolver: &str,
+    sing_box: SingBoxVersion,
+    d: &mut Diagnostics,
+) -> Option<Out> {
     let loc = proxy_loc(&p.name);
     let unsupported = |d: &mut Diagnostics, why: &str| {
         d.error(
@@ -1440,10 +1476,13 @@ fn proxy_json(p: &Proxy, resolver: &str, d: &mut Diagnostics) -> Option<Out> {
             unsupported(d, "ShadowsocksR was removed from sing-box");
             return None;
         }
-        Protocol::Snell { .. } => {
-            unsupported(d, "sing-box does not support Snell");
-            return None;
-        }
+        Protocol::Snell { version, .. } => match snell_version(*version) {
+            Ok(_) => "snell",
+            Err(why) => {
+                unsupported(d, &why);
+                return None;
+            }
+        },
         Protocol::Mieru { .. } => {
             unsupported(d, "sing-box does not support mieru");
             return None;
@@ -1453,6 +1492,17 @@ fn proxy_json(p: &Proxy, resolver: &str, d: &mut Diagnostics) -> Option<Out> {
             return None;
         }
     };
+    if let Some((since, name)) = needs_version(&p.protocol)
+        && sing_box < since
+    {
+        unsupported(
+            d,
+            &format!(
+                "{name} needs sing-box {since} or later and the output is for {sing_box}; choose sing-box {since} or later to keep it"
+            ),
+        );
+        return None;
+    }
     o.insert("type".into(), json!(ty));
     o.insert("tag".into(), json!(p.name));
     if !matches!(p.protocol, Protocol::WireGuard(_) | Protocol::Direct) {
@@ -1780,6 +1830,101 @@ fn proxy_json(p: &Proxy, resolver: &str, d: &mut Diagnostics) -> Option<Out> {
             }
             put!("tls", naive_tls_json(p, d));
         }
+        Protocol::Snell {
+            psk,
+            version,
+            obfs_mode,
+            obfs_host,
+        } => {
+            // the version was checked when the type was chosen
+            let v = snell_version(*version).unwrap_or(4);
+            // mihomo and Stash keep these outside the shared model
+            let extra = |k: &str| crate::value::get(&p.extra, k);
+            let mode = extra("mode").and_then(Value::as_string);
+            let obfs = obfs_mode
+                .as_deref()
+                .filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("none"))
+                .map(str::to_ascii_lowercase);
+            if v == 4
+                && let Some(m) = obfs.as_deref()
+                && !matches!(m, "http" | "tls")
+            {
+                unsupported(
+                    d,
+                    &format!("sing-box supports Snell obfs `http` and `tls`, not `{m}`"),
+                );
+                return None;
+            }
+            if v == 6
+                && let Some(m) = mode.as_deref()
+                && !matches!(m, "default" | "unshaped" | "unsafe-raw")
+            {
+                unsupported(
+                    d,
+                    &format!(
+                        "Snell v6 mode `{m}` is not one of `default`, `unshaped`, `unsafe-raw`"
+                    ),
+                );
+                return None;
+            }
+            if *version == Some(5) {
+                d.info(
+                    Kind::Approximated,
+                    &loc,
+                    Some("version"),
+                    "written as Snell v4: sing-box has no v5 client and a v5 server accepts v4 clients; v5's QUIC Proxy Mode is lost, so QUIC goes through UDP over TCP like other UDP traffic (Dynamic Record Sizing is server-side and still applies)",
+                );
+            }
+            put!("version", json!(v));
+            put!("psk", json!(psk));
+            if v == 6 && !(12..=255).contains(&psk.len()) {
+                d.warn(
+                    Kind::Invalid,
+                    &loc,
+                    Some("psk"),
+                    format!(
+                        "Snell v6 servers take a PSK of 12 to 255 bytes; this one has {}",
+                        psk.len()
+                    ),
+                );
+            }
+            put!(
+                "userkey",
+                extra("userkey")
+                    .and_then(Value::as_string)
+                    .filter(|k| !k.is_empty())
+                    .map(J::String)
+                    .unwrap_or(J::Null)
+            );
+            if extra("reuse").and_then(Value::as_bool) == Some(true) {
+                put!("reuse", json!(true));
+            }
+            match (v, obfs) {
+                (_, None) => {}
+                (6, Some(m)) => d.info(
+                    Kind::FieldDropped,
+                    &loc,
+                    Some("obfs-opts"),
+                    format!(
+                        "Snell v6 has no obfs (it shapes traffic from the PSK); `{m}` not written"
+                    ),
+                ),
+                (_, Some(m)) => {
+                    put!("obfs_mode", json!(m));
+                    put!("obfs_host", opt_s(obfs_host));
+                }
+            }
+            match mode {
+                Some(m) if v == 6 => put!("mode", json!(m)),
+                Some(_) => d.info(
+                    Kind::FieldDropped,
+                    &loc,
+                    Some("mode"),
+                    "applies to Snell v6 only; not written",
+                ),
+                None => {}
+            }
+        }
         Protocol::WireGuard(wg) => {
             let mut addr = Vec::new();
             if let Some(ip) = &wg.ip {
@@ -1915,6 +2060,7 @@ fn proxy_json(p: &Proxy, resolver: &str, d: &mut Diagnostics) -> Option<Out> {
                 | Protocol::Vless { .. }
                 | Protocol::Trojan { .. }
                 | Protocol::Socks5 { .. }
+                | Protocol::Snell { .. }
         )
     {
         put!("network", json!("tcp"));

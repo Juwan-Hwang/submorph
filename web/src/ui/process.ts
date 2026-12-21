@@ -3,7 +3,7 @@
  * presets, output options. Renders from the Ops object; every change calls
  * back with a new Ops (text fields debounced by the caller).
  */
-import type { OptionSpec, Options } from '../engine';
+import type { OptionSpec, Options, TargetId } from '../engine';
 import { getLang, t, type Key } from '../i18n';
 import { h, icon } from './dom';
 import { activeOps, type Ops, type RulePreset, type Tri } from './ops';
@@ -13,6 +13,8 @@ export interface ProcessProps {
   ops: Ops;
   options: Options;
   specs: OptionSpec[];
+  /** The selected client: options for other clients are not shown. */
+  target: TargetId;
   fileName: string;
   defaultFile: string;
   protocols: string[];
@@ -134,14 +136,25 @@ export function renderProcess(root: HTMLElement, p: ProcessProps) {
   }
 
   const lang = getLang();
+  const help = (s: OptionSpec, id: string) => (s.help ? h('span', { class: 'hint', id: `${id}-help`, style: 'display:block;color:var(--muted);font-size:12px', text: s.help[lang] }) : null);
   const engineOpts = p.specs
-    .filter((s) => s.type === 'bool')
-    .map((s) => {
+    .filter((s) => !s.targets || s.targets.includes(p.target))
+    .flatMap((s) => {
       const id = `opt-${s.key}`;
-      const c = h('input', { type: 'checkbox', role: 'switch', class: 'switch', id, 'aria-describedby': s.help ? `${id}-help` : undefined });
-      c.checked = (p.options[s.key] ?? s.default) === true;
-      c.addEventListener('change', () => p.onOption(s.key, c.checked));
-      return h('div', { class: 'check' }, c, h('span', {}, h('label', { for: id, text: s.label[lang], style: 'font-weight:600' }), s.help ? h('span', { class: 'hint', id: `${id}-help`, style: 'display:block;color:var(--muted);font-size:12px', text: s.help[lang] }) : null));
+      if (s.type === 'bool') {
+        const c = h('input', { type: 'checkbox', role: 'switch', class: 'switch', id, 'aria-describedby': s.help ? `${id}-help` : undefined });
+        c.checked = (p.options[s.key] ?? s.default) === true;
+        c.addEventListener('change', () => p.onOption(s.key, c.checked));
+        return [h('div', { class: 'check' }, c, h('span', {}, h('label', { for: id, text: s.label[lang], style: 'font-weight:600' }), help(s, id)))];
+      }
+      if (s.type === 'enum' && s.choices?.length) {
+        const sel = h('select', { id, 'aria-describedby': s.help ? `${id}-help` : undefined });
+        const cur = String(p.options[s.key] ?? s.default);
+        for (const c of s.choices) sel.append(h('option', { value: c, text: c, selected: c === cur }));
+        sel.addEventListener('change', () => p.onOption(s.key, sel.value));
+        return [h('div', { class: 'field' }, h('label', { for: id, text: s.label[lang] }), sel, help(s, id))];
+      }
+      return [];
     });
   const fid = `p-file-${++uid}`;
   const file = h('input', { type: 'text', id: fid, spellcheck: 'false', placeholder: p.defaultFile, class: 'mono' });

@@ -98,6 +98,8 @@ mihomo 能读全部三种代理集合，Stash 和 Clash 读 http / file，Loon�
 - 规则用 `rule_set`。`GEOSITE`/`GEOIP` 映射成 SagerNet 的 sing-geosite / sing-geoip 远程规则集；MetaCubeX meta-rules-dat 的 mihomo 规则集映射到同仓库 `sing` 分支的 .srs。映射不了的规则集报错，不瞎猜。
 - 用户可以用 `--provider NAME=FILE` 提供规则集内容，内联成 sing-box 的 inline 规则集。
 - DNS 用 1.12 的新服务器格式（`type` + `server`），fake-ip、规则、策略都转。
+- 输出按 1.12 格式写，之后的版本都能加载。`ConvertOptions::sing_box_version`（`SingBoxVersion`：1.12 / 1.13 / 1.14，默认 1.12）只决定写不写之后才加入的出站类型：NaiveProxy 需要 1.13，Snell 需要 1.14。sing-box 遇到不认识的出站类型会拒绝整份配置，所以低于所需版本时丢弃节点并报告该写哪个版本。默认取最旧版本，因为少一个节点只影响这个节点，而多一个不认识的类型会让旧内核整份配置无法启动。
+- Snell：v4 / v6 原样写（`psk`、`obfs_mode` / `obfs_host` 仅 v4 且只有 `http`、`tls`，mihomo 的 `reuse`、`userkey`，`mode` 仅 v6）；v5 写成 v4（sing-box 没有 v5 客户端，v5 服务端兼容 v4 客户端），以 info 报告丢失 QUIC Proxy Mode；v1–v3 丢弃。
 - sing-box 没有 fallback 和 load-balance 策略组，转成 urltest 并报告；没有 SSR，丢弃并报告。
 - 入站：`mixed-port` 等端口、`tun`，以及 mihomo 的 `listeners`（mixed、http、socks、redir、tproxy、tun、tunnel、shadowsocks、vmess）和 `tunnels`（转成带 `override_address` 的 direct 入站）。`authentication` 用于没有自己 `users` 的 HTTP / SOCKS / mixed 入站。监听器或隧道指定了 `proxy`（或监听器指定了子规则 `rule`）时，生成按入站匹配的路由规则，排在 DNS 劫持和其他所有规则之前，与 mihomo 一样先于规则列表处理；子规则没匹配上的流量走 DIRECT。
 - 其余 sing-box 没有对应项的顶层设置逐个报告；`external-ui` / `external-ui-url` 写进 Clash API。

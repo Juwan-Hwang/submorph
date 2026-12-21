@@ -3,8 +3,9 @@
 //! Inputs: Clash/Mihomo YAML or JSON, sing-box JSON, share links
 //! (ss, ssr, vmess, vless, trojan, hysteria, hysteria2/hy2, tuic, anytls,
 //! naive+https/naive+quic, wireguard, socks, http) and Base64 subscriptions.
-//! Outputs: mihomo YAML, sing-box 1.12+ JSON, Xray-core JSON, Stash, Clash,
-//! Surge, Surfboard, Quantumult X, Loon, Shadowrocket, Egern and share links.
+//! Outputs: mihomo YAML, sing-box JSON (1.12 to 1.14), Xray-core JSON,
+//! Stash, Clash, Surge, Surfboard, Quantumult X, Loon, Shadowrocket, Egern
+//! and share links.
 //!
 //! Everything that cannot be carried over is reported as a [`diag::Diagnostic`]
 //! instead of being dropped silently.
@@ -33,6 +34,7 @@ pub mod yaml;
 pub use diag::{Diagnostic, Diagnostics, Kind, Severity};
 pub use input::{ParseError, ParseOptions, parse, parse_bytes};
 pub use model::Config;
+pub use output::singbox::SingBoxVersion;
 pub use output::{Target, target_by_id, targets};
 
 /// Options for rendering.
@@ -49,6 +51,9 @@ pub struct ConvertOptions {
     /// a provider get its nodes written into the config; see
     /// [`proxy_providers`].
     pub proxy_provider_contents: Vec<(String, Vec<u8>)>,
+    /// The sing-box release the `sing-box` target writes for; node types
+    /// added after it are dropped with a diagnostic (see [`SingBoxVersion`]).
+    pub sing_box_version: SingBoxVersion,
     pub parse: ParseOptions,
 }
 
@@ -58,6 +63,7 @@ impl Default for ConvertOptions {
             add_defaults: true,
             provider_contents: Vec::new(),
             proxy_provider_contents: Vec::new(),
+            sing_box_version: SingBoxVersion::default(),
             parse: ParseOptions::default(),
         }
     }

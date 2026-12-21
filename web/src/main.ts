@@ -592,6 +592,7 @@ async function renderProcessForm() {
     ops: state.ops,
     options: state.options,
     specs: state.optionSpecs,
+    target: state.target,
     fileName: state.fileName,
     defaultFile: `submorph-${state.target}`,
     protocols: [...new Set((state.result?.nodes ?? []).map((n) => n.protocol))].sort(),
@@ -661,6 +662,8 @@ export function selectTarget(id: TargetId) {
   state.target = id;
   store.set('target', id);
   renderRail();
+  // some output options apply to one client only
+  if (state.stab === 'process') void renderProcessForm();
   runConvert();
 }
 

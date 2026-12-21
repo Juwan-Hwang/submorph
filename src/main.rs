@@ -22,6 +22,11 @@ options:
                            uri (plain links)
   -o, --output FILE        write the config to FILE instead of stdout
       --provider NAME=FILE inline a rule provider's list (repeatable)
+      --sing-box-version V sing-box release the sing-box target writes for:
+                           1.12 (default), 1.13 or 1.14 (a full version such
+                           as 1.14.10 also works). Node types added after it
+                           are dropped and reported: NaiveProxy needs 1.13,
+                           Snell 1.14
       --no-defaults        do not add a group, final rule or port to bare node lists
       --no-fetch-providers do not download proxy providers; by default those the
                            target cannot read are downloaded and their nodes
@@ -94,6 +99,11 @@ fn run() -> Result<ExitCode, String> {
             "-t" | "--target" => target = Some(val(&a)?),
             "-o" | "--output" => output = Some(val(&a)?),
             "--diagnostics" => diag_fmt = val(&a)?,
+            "--sing-box-version" => {
+                opts.sing_box_version = val(&a)?
+                    .parse()
+                    .map_err(|e| format!("--sing-box-version: {e}"))?
+            }
             "--no-defaults" => opts.add_defaults = false,
             "--no-fetch-providers" => fetch_providers = false,
             "--strict" => strict = true,

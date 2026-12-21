@@ -117,7 +117,7 @@ server {
 | 接口 | 说明 |
 | --- | --- |
 | `GET /api/health` | `{"ok","name":"submorph","version","auth","shortLinks","maxUrls","web"}`，网页用它自动发现服务器；不需要令牌。 |
-| `GET /sub?target=ID&url=URL[&url=URL…]` | 抓取（多个并行）、合并、转换。可选 `strict=1`（有内容被丢弃则 422）、`add_defaults=0`、`ua=`（覆盖 User-Agent）、`filename=`。返回 `Content-Type`、`Content-Disposition`（文件名优先 `filename=`，其次单一上游的文件名，否则 `submorph-<目标>`）、`subscription-userinfo`（多个订阅时流量相加、取最早到期）、`profile-update-interval`、`X-Submorph-Diagnostics: error=N; warning=N; info=N`、`Cache-Control: no-store`。上游失败 502，被 SSRF 防护拦截 403。 |
+| `GET /sub?target=ID&url=URL[&url=URL…]` | 抓取（多个并行）、合并、转换。可选 `strict=1`（有内容被丢弃则 422）、`add_defaults=0`、`sing_box_version=`（sing-box 目标写给哪个版本：`1.12`、`1.13` 或 `1.14`，默认 `1.12`）、`ua=`（覆盖 User-Agent）、`filename=`。返回 `Content-Type`、`Content-Disposition`（文件名优先 `filename=`，其次单一上游的文件名，否则 `submorph-<目标>`）、`subscription-userinfo`（多个订阅时流量相加、取最早到期）、`profile-update-interval`、`X-Submorph-Diagnostics: error=N; warning=N; info=N`、`Cache-Control: no-store`。上游失败 502，被 SSRF 防护拦截 403。 |
 | `GET /s/<令牌>` | 短链接，等同于对应的 `/sub`。 |
 | `POST /convert?target=ID` | 请求体为订阅原文，返回转换结果（方便 `curl --data-binary @sub.yaml`）。 |
 | `POST /api/convert`、`POST /api/matrix` | 网页版的 JSON 接口（与 wasm 引擎完全相同的结果）。 |

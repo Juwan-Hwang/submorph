@@ -3,6 +3,12 @@
 proxy kernels, so a kernel release that changes its config format shows up
 as a failing check instead of as a broken profile on a user's device.
 
+The samples in tests/data/kernel are converted and loaded too: node types
+only newer kernels have, kept out of the benchmark. sing-box output is written
+for the release of the sing-box kernel under test (`--sing-box-version`), so
+1.12 checks what such a client gets and the latest stable checks every node
+type submorph writes.
+
 Kernels come from the environment; each one that is set is checked:
 
   SUBMORPH_KERNEL_SINGBOX        sing-box binary   <- -t sing-box   (`check -c`)
@@ -50,6 +56,10 @@ import threading
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SAMPLES = os.path.join(ROOT, 'bench', 'samples')
+KERNEL_SAMPLES = os.path.join(ROOT, 'tests', 'data', 'kernel')
+# The newest `--sing-box-version` submorph takes; a newer kernel (a
+# pre-release) gets this one.
+SINGBOX_NEWEST = (1, 14)
 # Sample files that are not subscriptions.
 NOT_INPUTS = re.compile(r'\.(truth|keywords)\.json$')
 
@@ -225,13 +235,23 @@ def submorph_bin():
     return b
 
 
-def convert(sub, sample, target, out):
-    rc, _, err = run([sub, '-t', target, '--diagnostics', 'none', '-o', out, sample])
+def sing_box_release(kernels):
+    """The `--sing-box-version` for the sing-box kernel under test, if any."""
+    for k in kernels:
+        m = re.search(r'\b(\d+)\.(\d+)\.', k.version) if k.kind == 'sing-box' else None
+        if m:
+            major, minor = min((int(m.group(1)), int(m.group(2))), SINGBOX_NEWEST)
+            return f'{major}.{minor}'
+    return None
+
+
+def convert(sub, sample, target, out, extra=()):
+    rc, _, err = run([sub, '-t', target, '--diagnostics', 'none', *extra, '-o', out, sample])
     return rc == 0, short(err)
 
 
 def roundtrip(sub, path):
-    """(ok, detail): read a submorph output back as mihomo."""
+    """(ok, detail): read a submorph output back (rendered as mihomo)."""
     rc, out, err = run([sub, '-t', 'mihomo', '--diagnostics', 'json', path])
     if rc != 0:
         return False, 'not read back: ' + short(err)
@@ -239,7 +259,9 @@ def roundtrip(sub, path):
         diags = json.loads(err or '[]')
     except ValueError:
         return False, 'diagnostics are not JSON: ' + short(err)
-    errors = [d for d in diags if d.get('severity') == 'error']
+    # A node mihomo has no outbound for (Unsupported) was read back fine;
+    # it is the mihomo target that drops it.
+    errors = [d for d in diags if d.get('severity') == 'error' and d.get('kind') != 'Unsupported']
     nodes = proxy_count(out)
     if errors:
         e = errors[0]
@@ -283,7 +305,8 @@ def shape(target, path):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    ap.add_argument('--samples', default=SAMPLES)
+    ap.add_argument('--samples', default=SAMPLES,
+                    help=f'benchmark samples (default {SAMPLES}); {KERNEL_SAMPLES} is always added')
     ap.add_argument('--out', default=os.path.join(ROOT, 'target', 'kernel-check'))
     ap.add_argument('--no-roundtrip', action='store_true', help='only the kernel checks')
     ap.add_argument('--summary', help='also write the Markdown table here')
@@ -303,10 +326,15 @@ def main():
         sys.exit('kernel-check: no kernel given (set ' + ', '.join(KERNEL_ENV.values()) + ')')
 
     sub = submorph_bin()
-    samples = sorted(f for f in os.listdir(args.samples)
-                     if os.path.isfile(os.path.join(args.samples, f)) and not NOT_INPUTS.search(f))
+    paths = {}  # sample name -> file
+    for d in (args.samples, KERNEL_SAMPLES):
+        for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+            if os.path.isfile(os.path.join(d, f)) and not NOT_INPUTS.search(f):
+                paths.setdefault(f, os.path.join(d, f))
+    samples = list(paths)
     if not samples:
         sys.exit(f'kernel-check: no samples in {args.samples}')
+    sb_release = sing_box_release(kernels)
 
     rows = []  # (check, target, sample, ok, detail)
     kinds = {k.kind for k in kernels}
@@ -314,11 +342,12 @@ def main():
     if not args.no_roundtrip:
         targets += ROUNDTRIP_TARGETS + SHAPE_TARGETS
     for sample in samples:
-        src = os.path.join(args.samples, sample)
+        src = paths[sample]
         stem = sample.replace('.', '_')
         for t in targets:
             out = os.path.join(work, f'{stem}.{t}.{EXT.get(t, "conf")}')
-            ok, err = convert(sub, src, t, out)
+            extra = ('--sing-box-version', sb_release) if t == 'sing-box' and sb_release else ()
+            ok, err = convert(sub, src, t, out, extra)
             if not ok:
                 rows.append(('convert', t, sample, False, err))
                 continue
@@ -334,15 +363,17 @@ def main():
             elif t in SHAPE_TARGETS:
                 rows.append(('shape', t, sample, *shape(t, out)))
 
-    report(kernels, samples, rows, args.summary, work)
+    report(kernels, samples, rows, args.summary, work, sb_release)
     return 0 if all(r[3] for r in rows) else 1
 
 
-def report(kernels, samples, rows, summary_path, work):
+def report(kernels, samples, rows, summary_path, work, sb_release=None):
     failed = [r for r in rows if not r[3]]
     print(f'samples: {", ".join(samples)}')
     for k in kernels:
         print(f'{k.kind}: {k.version}  ({k.path})')
+    if sb_release:
+        print(f'sing-box output written for {sb_release}')
     for check, target, sample, ok, detail in rows:
         if not ok or os.environ.get('KERNEL_CHECK_VERBOSE'):
             print(f'{"ok  " if ok else "FAIL"} {check:13} {target:12} {sample:14} {detail}')
@@ -351,7 +382,9 @@ def report(kernels, samples, rows, summary_path, work):
     # Markdown: one row per check, one column per sample.
     md = ['## submorph kernel compatibility', '']
     if kernels:
-        md += [f'- **{k.kind}**: `{k.version}`' for k in kernels] + ['']
+        md += [f'- **{k.kind}**: `{k.version}`' for k in kernels]
+        md += [f'- sing-box output written for `{sb_release}`'] if sb_release else []
+        md += ['']
     pairs = []
     for r in rows:
         if (r[0], r[1]) not in pairs:

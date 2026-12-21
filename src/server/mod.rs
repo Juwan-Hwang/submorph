@@ -8,8 +8,8 @@
 //! Routes:
 //! - `GET /api/health` — server info for the UI (never needs the token).
 //! - `GET /sub?target=ID&url=URL[&url=URL...]` — fetch, merge, convert.
-//!   Optional: `strict=1`, `add_defaults=0`, `fetch_providers=0`, `ua=`,
-//!   `filename=`, `token=`. Proxy providers the target cannot read are
+//!   Optional: `strict=1`, `add_defaults=0`, `fetch_providers=0`,
+//!   `sing_box_version=` (`1.12` to `1.14`), `ua=`, `filename=`, `token=`. Proxy providers the target cannot read are
 //!   downloaded (through the same guard) unless `fetch_providers=0`.
 //! - `GET /s/TOKEN` — a short link made by `POST /api/short`.
 //! - `POST /convert?target=ID` — raw subscription body in, config out
@@ -649,6 +649,10 @@ fn sub(st: &State, query: &str) -> Resp {
             "strict" => strict = flag(v).unwrap_or(false),
             "add_defaults" => opts.add_defaults = flag(v).unwrap_or(true),
             "fetch_providers" => fetch_providers = flag(v).unwrap_or(true),
+            "sing_box_version" => match v.parse() {
+                Ok(sv) => opts.sing_box_version = sv,
+                Err(e) => return Resp::text(400, format!("sing_box_version: {e}")),
+            },
             _ => {}
         }
     }
@@ -819,6 +823,12 @@ fn convert_raw(st: &State, rq: &Req) -> Resp {
     if let Some(v) = get("add_defaults").and_then(flag) {
         opts.add_defaults = v;
     }
+    if let Some(v) = get("sing_box_version") {
+        match v.parse() {
+            Ok(sv) => opts.sing_box_version = sv,
+            Err(e) => return Resp::text(400, format!("sing_box_version: {e}")),
+        }
+    }
     let strict = get("strict").and_then(flag).unwrap_or(false);
     let res = if get("fetch_providers").and_then(flag).unwrap_or(true) {
         fetch::convert_sources(&[&rq.body], target.trim(), &opts, &st.settings.fetch)
@@ -895,7 +905,14 @@ fn short_create(st: &State, v: &serde_json::Value) -> Resp {
         .filter(|(k, _)| {
             matches!(
                 k.as_str(),
-                "target" | "url" | "strict" | "add_defaults" | "ua" | "filename"
+                "target"
+                    | "url"
+                    | "strict"
+                    | "add_defaults"
+                    | "fetch_providers"
+                    | "sing_box_version"
+                    | "ua"
+                    | "filename"
             )
         })
         .collect();

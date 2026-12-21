@@ -155,7 +155,7 @@ input's groups that list all of its nodes.
 | Target | `-t` | Aliases | How the output is verified |
 |---|---|---|---|
 | mihomo (Clash.Meta) | `mihomo` | `clash-meta` `clashmeta` `meta` | `mihomo -t` |
-| sing-box 1.12+ | `sing-box` | `singbox` `sb` | `sing-box check` |
+| sing-box 1.12–1.14 | `sing-box` | `singbox` `sb` | `sing-box check` |
 | Xray-core | `xray` | `xray-core` | `xray run -test` |
 | Clash / Clash Premium | `clash` | `clash-premium` `clashpremium` | `mihomo -t` and Clash Premium `-t` |
 | Stash | `stash` | | read back by submorph |
@@ -168,20 +168,53 @@ input's groups that list all of its nodes.
 | V2Ray / v2rayN (Base64) | `v2ray` | `v2rayn` `base64` | read back by submorph |
 | Plain share links | `uri` | `links` | read back by submorph |
 
-sing-box output uses the 1.12+ format: `rule_set` instead of the removed
-`geoip` / `geosite` fields, and the new DNS server format. mihomo
+sing-box output uses the 1.12 format, which every later release loads:
+`rule_set` instead of the removed `geoip` / `geosite` fields, and the new DNS
+server format. mihomo
 `listeners` and `tunnels` become inbounds. `xray` writes a full Xray-core
 config (v26.11.9 format) with routing, DNS and balancers; for a v2rayN or
 v2rayNG subscription use `v2ray`, the share links. `clash` targets the
 original Clash and Premium cores; `clash-meta` still means mihomo.
 
+**sing-box version.** sing-box rejects a whole config when one outbound has a
+type it does not know, so node types added after 1.12 are written only for a
+client on a release that has them. Say which one with `--sing-box-version`
+(`sing_box_version=` on `/sub` and `/convert`, the *sing-box version* choice
+in the web app):
+
+| Node type | `1.12` (default) | `1.13` | `1.14` |
+|---|:---:|:---:|:---:|
+| NaiveProxy | dropped | ✓ | ✓ |
+| Snell v4, v6 | dropped | dropped | ✓ |
+| Snell v5 | dropped | dropped | as v4 |
+| Snell v1–v3 | dropped | dropped | dropped |
+| everything else | ✓ | ✓ | ✓ |
+
+The default is the oldest release because a missing node costs one node and
+is reported, while an unknown type makes an older core refuse to start.
+Current official clients (SFA, SFI / sing-box MT, SFM, SFW, SFL) are on 1.14
+(1.14.10 is the latest stable as of 2026-12-21), Karing's core follows 1.14,
+Hiddify's builds on 1.13 and later; NekoBox for Android (archived) stays on
+1.12, and router and distribution packages can lag. Pick `1.14` for a
+current official client. The `1.14` output also loads in the 1.15
+pre-releases (checked with 1.15.0-beta.4).
+
 NaiveProxy nodes (`naive+https://` / `naive+quic://` links, sing-box
 `naive` outbounds, and `type: naive` from mihomo Alpha or Stash TestFlight
-profiles) are written for `sing-box` and the share-link targets. sing-box has
-the NaiveProxy outbound since 1.13 and only in builds that include it, so a
-config with one is reported as needing such a build. No other target has it
-in a released client (mihomo has it only in Alpha builds so far), so they
+profiles) are written for `sing-box` 1.13 and later and the share-link
+targets. sing-box has the NaiveProxy outbound only in builds that include it,
+so a config with one is reported as needing such a build. No other target has
+it in a released client (mihomo has it only in Alpha builds so far), so they
 drop these nodes and say so.
+
+Snell nodes are written for `sing-box` 1.14 and later as its v4 or v6
+outbound, with `psk`, `obfs-opts` (`http`, `tls`; v4 only), and mihomo's
+`reuse`, `userkey` and `mode` (v6 only). A v5 node is written as v4: sing-box
+has no v5 client, and Surge says a v5 server is backward compatible with v4
+clients. What it loses is v5's QUIC Proxy Mode (QUIC goes through UDP over TCP
+like other UDP instead), reported on the node; Dynamic Record Sizing is
+server-side and still applies. v1 to v3 have no sing-box client and are
+dropped.
 
 Proxy providers stay providers where the client reads them (mihomo, and the
 http ones in Stash, Clash, Loon, Quantumult X and Egern). For every other
@@ -249,6 +282,11 @@ options:
                            uri (plain links)
   -o, --output FILE        write the config to FILE instead of stdout
       --provider NAME=FILE inline a rule provider's list (repeatable)
+      --sing-box-version V sing-box release the sing-box target writes for:
+                           1.12 (default), 1.13 or 1.14 (a full version such
+                           as 1.14.10 also works). Node types added after it
+                           are dropped and reported: NaiveProxy needs 1.13,
+                           Snell 1.14
       --no-defaults        do not add a group, final rule or port to bare node lists
       --no-fetch-providers do not download proxy providers; by default those the
                            target cannot read are downloaded and their nodes
@@ -334,7 +372,7 @@ Environment variables: `SUBMORPH_LISTEN`, `SUBMORPH_TOKEN` and
 
 | Endpoint | What it does |
 |---|---|
-| `GET /sub?target=ID&url=URL[&url=URL…]` | Fetch, merge and convert. Optional `strict=1` (422 when anything was dropped), `add_defaults=0`, `fetch_providers=0` (do not download proxy providers the target cannot read), `ua=`, `filename=`. Passes `subscription-userinfo` through and adds `X-Submorph-Diagnostics: error=N; warning=N; info=N`. |
+| `GET /sub?target=ID&url=URL[&url=URL…]` | Fetch, merge and convert. Optional `strict=1` (422 when anything was dropped), `add_defaults=0`, `fetch_providers=0` (do not download proxy providers the target cannot read), `sing_box_version=` (`1.12`, `1.13` or `1.14`, default `1.12`; see above), `ua=`, `filename=`. Passes `subscription-userinfo` through and adds `X-Submorph-Diagnostics: error=N; warning=N; info=N`. |
 | `GET /s/TOKEN` | A short link; same as the `/sub` it was made from. |
 | `POST /convert?target=ID` | Raw subscription in the body, config out: `curl --data-binary @sub.yaml`. Same options as `/sub`; proxy providers are downloaded likewise. |
 | `POST /api/convert`, `POST /api/matrix` | The web app's JSON contract; same results as the WebAssembly engine (proxy providers are not downloaded). |
@@ -395,9 +433,10 @@ contents in `ConvertOptions::proxy_provider_contents`.
   all features, a `wasm32-unknown-unknown` build of the engine, the web app's
   type check, ESLint and Vitest (including a test that the WebAssembly output
   matches the CLI byte for byte), and a build of the Docker image.
-- **Kernels**: every sample in [`bench/samples`](bench/samples) is converted
-  to every target and loaded in real cores:
-  - sing-box **v1.12.0** (oldest supported), the latest stable and the latest prerelease (`sing-box check`)
+- **Kernels**: every sample in [`bench/samples`](bench/samples), plus the
+  node types only newer cores have in [`tests/data/kernel`](tests/data/kernel),
+  is converted to every target and loaded in real cores:
+  - sing-box **v1.12.0** (oldest supported), the latest stable and the latest prerelease (`sing-box check`), each with the output written for its own release (`--sing-box-version`; a prerelease newer than 1.14 gets the 1.14 output)
   - Xray-core **v26.11.9** (pinned), the latest stable and the latest prerelease (`xray run -test`)
   - mihomo **v1.19.34** (pinned), the latest stable and Prerelease-Alpha (`mihomo -t`)
   - Clash Premium **2023.08.17**, its last release (`-t`)

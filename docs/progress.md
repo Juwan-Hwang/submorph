@@ -9,7 +9,7 @@
 | 部分 | 状态 |
 |---|---|
 | 输入 | Clash/Mihomo YAML 与 JSON、sing-box JSON（含旧版 geoip/geosite、旧 DNS 格式）、Surge/Surfboard、Loon、Quantumult X、分享链接、Base64。检测顺序见 `src/input/mod.rs` 的 `parse_inner`：Surge → Loon → QX → JSON → 链接 → YAML |
-| 输出 | mihomo、sing-box 1.12+、Xray-core JSON（v26.11.9 格式）、Stash、原版 Clash / Clash Premium、Surge、Surfboard、Quantumult X、Loon、Shadowrocket、Egern、V2Ray Base64、纯 URI 链接 |
+| 输出 | mihomo、sing-box 1.12–1.14（`--sing-box-version`，默认 1.12）、Xray-core JSON（v26.11.9 格式）、Stash、原版 Clash / Clash Premium、Surge、Surfboard、Quantumult X、Loon、Shadowrocket、Egern、V2Ray Base64、纯 URI 链接 |
 | 诊断 | 每个丢弃或近似的节点、字段、策略组、规则都有一条诊断（Unsupported / Approximated / FieldDropped / Repaired / Invalid） |
 | 测试 | `cargo test` 共 201 个，全过；clippy `-D warnings`、`fmt --check` 通过 |
 | 网页版 | `web/`：真实引擎编译为 WebAssembly（`crates/submorph-wasm`，契约在 `src/api.rs`），与命令行输出逐字节一致；体积、耗时见 [web.md](web.md) |

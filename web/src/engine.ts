@@ -107,6 +107,8 @@ export interface OptionSpec {
   type: 'bool' | 'string' | 'enum' | 'map';
   default: OptionValue;
   choices?: string[];
+  /** Targets the option applies to; every target when absent. */
+  targets?: TargetId[];
   label: { en: string; zh: string };
   help?: { en: string; zh: string };
 }
@@ -199,6 +201,18 @@ export const DEFAULT_OPTION_SPECS: OptionSpec[] = [
     default: false,
     label: { en: 'Strict: fail if anything is dropped', zh: '严格模式：有内容被丢弃即失败' },
     help: { en: 'Same as the CLI --strict flag.', zh: '与命令行 --strict 相同。' },
+  },
+  {
+    key: 'sing_box_version',
+    type: 'enum',
+    default: '1.12',
+    choices: ['1.12', '1.13', '1.14'],
+    targets: ['sing-box'],
+    label: { en: 'sing-box version', zh: 'sing-box 版本' },
+    help: {
+      en: 'The sing-box release your client runs. Node types it does not have are left out, since one unknown type makes sing-box reject the whole config: NaiveProxy needs 1.13, Snell 1.14.',
+      zh: '客户端所用的 sing-box 版本。它不支持的节点类型会被略去，因为 sing-box 遇到一个不认识的类型就会拒绝整份配置：NaiveProxy 需要 1.13，Snell 需要 1.14。',
+    },
   },
   {
     key: 'providers',

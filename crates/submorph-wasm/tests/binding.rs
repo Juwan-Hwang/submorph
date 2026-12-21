@@ -149,6 +149,21 @@ fn options_are_applied() {
         "internal"
     );
     assert_eq!(call(links, "mihomo", r#"{"other":1}"#)["ok"], true);
+    // the sing-box release decides which node types sing-box output keeps
+    let snell = "proxies:\n  - {name: S, type: snell, server: s.example.com, port: 443, psk: a-long-enough-psk, version: 6}\n";
+    let kept =
+        |opts: &str| call(snell, "sing-box", opts)["result"]["nodes"][0]["keptByTarget"].clone();
+    assert_eq!(kept("{}"), false);
+    assert_eq!(kept(r#"{"sing_box_version":"1.13"}"#), false);
+    assert_eq!(kept(r#"{"sing_box_version":"1.14"}"#), true);
+    let bad = call(snell, "sing-box", r#"{"sing_box_version":"1.9"}"#);
+    assert_eq!(bad["code"], "internal");
+    assert!(
+        bad["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("options.sing_box_version: sing-box 1.9 is not supported")
+    );
 }
 
 #[test]
@@ -221,5 +236,13 @@ fn targets_and_options_lists() {
         .iter()
         .map(|x| x["key"].as_str().unwrap())
         .collect();
-    assert_eq!(keys, ["add_defaults", "strict", "providers"]);
+    assert_eq!(
+        keys,
+        ["add_defaults", "strict", "sing_box_version", "providers"]
+    );
+    let v = &o[2];
+    assert_eq!(v["type"], "enum");
+    assert_eq!(v["default"], "1.12");
+    assert_eq!(v["choices"], serde_json::json!(["1.12", "1.13", "1.14"]));
+    assert_eq!(v["targets"], serde_json::json!(["sing-box"]));
 }

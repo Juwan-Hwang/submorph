@@ -382,6 +382,67 @@ fn token_is_required_everywhere_but_health_and_short_links() {
 }
 
 #[test]
+fn sing_box_version_reaches_sub_and_convert() {
+    const NAIVE: &[u8] = b"naive+https://u:p@n.example.com:443#N\n";
+    let up = upstream(vec![("/a", 200, vec![], NAIVE.to_vec())]);
+    let st = state(|s| s.fetch.block_private = false);
+    let sub = |q: &str| {
+        get(
+            &st,
+            &format!("/sub?target=sing-box&url={}{q}", enc(&format!("{up}/a"))),
+        )
+    };
+    // 1.12 by default: no NaiveProxy outbound
+    let r = sub("");
+    assert_eq!(r.status, 200, "{}", body(&r));
+    assert!(!body(&r).contains("\"naive\""));
+    assert!(
+        r.get_header("X-Submorph-Diagnostics")
+            .unwrap()
+            .starts_with("error=1")
+    );
+    let r = sub("&sing_box_version=1.13");
+    assert_eq!(r.status, 200, "{}", body(&r));
+    assert!(body(&r).contains("\"naive\""));
+    let r = sub("&sing_box_version=1.11");
+    assert_eq!(r.status, 400);
+    assert!(
+        body(&r).starts_with("sing_box_version: sing-box 1.11 is not supported"),
+        "{}",
+        body(&r)
+    );
+
+    let convert = |q: &str| {
+        req(
+            &st,
+            "POST",
+            &format!("/convert?target=sing-box{q}"),
+            vec![],
+            NAIVE.into(),
+        )
+    };
+    let r = convert("&sing_box_version=1.14.10");
+    assert_eq!(r.status, 200);
+    let opts = ConvertOptions {
+        sing_box_version: crate::SingBoxVersion::V1_14,
+        ..Default::default()
+    };
+    let lib = crate::convert_bytes(NAIVE, "sing-box", &opts).unwrap();
+    assert_eq!(body(&r), lib.output);
+    assert_eq!(convert("&sing_box_version=latest").status, 400);
+
+    let j = serde_json::json!({"input": "naive+https://u:p@n.example.com:443#N", "target": "sing-box", "options": {"sing_box_version": "1.13"}});
+    let r = req(&st, "POST", "/api/convert", vec![], j.to_string().into());
+    let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+    assert_eq!(v["result"]["nodes"][0]["keptByTarget"], true, "{v}");
+    let j = serde_json::json!({"input": "naive+https://u:p@n.example.com:443#N", "target": "sing-box", "options": {"sing_box_version": 1.13}});
+    let r = req(&st, "POST", "/api/convert", vec![], j.to_string().into());
+    let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+    assert_eq!(v["ok"], false);
+    assert_eq!(v["message"], "options.sing_box_version must be a string");
+}
+
+#[test]
 fn convert_endpoints_match_the_library() {
     let st = state(|_| {});
     let r = req(
@@ -534,6 +595,41 @@ fn short_links_round_trip_without_the_token_and_hide_the_query() {
         br#"{"link":"https://x/sub?target=nope&url=https%3A%2F%2Fa"}"#.to_vec(),
     );
     assert_eq!(bad.status, 400);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn short_links_keep_the_sing_box_version() {
+    let up = upstream(vec![(
+        "/a",
+        200,
+        vec![],
+        b"naive+https://u:p@n.example.com:443#N\n".to_vec(),
+    )]);
+    let dir = std::env::temp_dir().join(format!("submorph-srv-sbv-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("short.jsonl");
+    let _ = std::fs::remove_file(&file);
+    let st = state(|s| {
+        s.fetch.block_private = false;
+        s.short_links = Some(file.clone());
+    });
+    let link = format!(
+        "/sub?target=sing-box&sing_box_version=1.13&url={}",
+        enc(&format!("{up}/a"))
+    );
+    let r = req(
+        &st,
+        "POST",
+        "/api/short",
+        vec![],
+        serde_json::json!({"link": link}).to_string().into(),
+    );
+    assert_eq!(r.status, 200, "{}", body(&r));
+    let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+    let r = get(&st, v["path"].as_str().unwrap());
+    assert_eq!(r.status, 200, "{}", body(&r));
+    assert!(body(&r).contains("\"naive\""), "{}", body(&r));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

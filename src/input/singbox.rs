@@ -3,6 +3,7 @@
 
 use crate::diag::{Diagnostics, Kind, proxy_loc};
 use crate::model::*;
+use crate::value::{Map, Value};
 use serde_json::Value as J;
 
 fn st(o: &J, k: &str) -> Option<String> {
@@ -417,6 +418,7 @@ fn outbound(o: &J, ty: &str, tag: &str, shadowtls: &[&J]) -> Result<Proxy, Strin
     let mut server = st(o, "server").unwrap_or_default();
     let mut port = nu(o, "server_port").unwrap_or(0) as u16;
     let mut tls = tls_of(o);
+    let mut extra = Map::new();
     let protocol = match ty {
         "shadowsocks" => {
             let mut plugin = match st(o, "plugin").as_deref() {
@@ -586,6 +588,25 @@ fn outbound(o: &J, ty: &str, tag: &str, shadowtls: &[&J]) -> Result<Proxy, Strin
                 udp_over_tcp_version: uot.and_then(|u| nu(u, "version")).map(|v| v as u8),
             }
         }
+        "snell" => {
+            // kept under mihomo's names, which the sing-box, mihomo and
+            // Stash outputs read
+            if let Some(k) = st(o, "userkey").filter(|k| !k.is_empty()) {
+                extra.push(("userkey".into(), Value::str(k)));
+            }
+            if bo(o, "reuse") == Some(true) {
+                extra.push(("reuse".into(), Value::bool(true)));
+            }
+            if let Some(m) = st(o, "mode").filter(|m| !m.is_empty()) {
+                extra.push(("mode".into(), Value::str(m)));
+            }
+            Protocol::Snell {
+                psk: st(o, "psk").ok_or("missing `psk`")?,
+                version: nu(o, "version").and_then(|v| u8::try_from(v).ok()),
+                obfs_mode: st(o, "obfs_mode").filter(|m| !m.is_empty() && m != "none"),
+                obfs_host: st(o, "obfs_host").filter(|h| !h.is_empty()),
+            }
+        }
         "wireguard" => {
             let peer = o
                 .get("peers")
@@ -694,7 +715,7 @@ fn outbound(o: &J, ty: &str, tag: &str, shadowtls: &[&J]) -> Result<Proxy, Strin
             }),
             detour: st(o, "detour").filter(|_| ty != "shadowsocks" || shadowtls.is_empty()),
         },
-        extra: Vec::new(),
+        extra,
     })
 }
 
