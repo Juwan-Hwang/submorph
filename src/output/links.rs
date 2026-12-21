@@ -20,6 +20,9 @@
 //! - `hysteria2://`: <https://v2.hysteria.network/docs/developers/URI-Scheme/>.
 //! - `tuic://`, `anytls://`, `wireguard://`, `socks://`, `http(s)://`: the
 //!   forms v2rayN, NekoBox and sing-box based clients exchange.
+//! - `naive+https://`, `naive+quic://`: the NaiveProxy URI form
+//!   (<https://github.com/klzgrad/naiveproxy/issues/86>), with the `sni` and
+//!   `insecure-concurrency` parameters of v2rayN and NekoBox.
 //!
 //! A share link carries one node and nothing else. Every node field a link
 //! cannot express is reported as `FieldDropped`, every node with no link
@@ -305,6 +308,7 @@ pub fn proxy_link(p: &Proxy, d: &mut Diagnostics) -> Option<String> {
         Protocol::Hysteria2 { .. } => ("hysteria2", hysteria2(p, &mut n)),
         Protocol::Tuic { .. } => ("tuic", tuic(p, &mut n)),
         Protocol::AnyTls { .. } => ("anytls", anytls(p, &mut n)),
+        Protocol::Naive { .. } => naive(p, &mut n),
         Protocol::WireGuard(wg) => ("wireguard", wireguard(p, wg, &mut n)),
         Protocol::Socks5 { user, password } => ("socks", socks(p, user, password, &mut n)),
         Protocol::Http {
@@ -1197,6 +1201,99 @@ fn anytls(p: &Proxy, n: &mut Node) -> String {
         authority(&p.server, p.port),
         enc(&p.name)
     )
+}
+
+// ---------------------------------------------------------------- naive
+
+fn naive(p: &Proxy, n: &mut Node) -> (&'static str, String) {
+    let Protocol::Naive {
+        username,
+        password,
+        extra_headers,
+        insecure_concurrency,
+        quic,
+        quic_congestion_control,
+        udp_over_tcp,
+        ..
+    } = &p.protocol
+    else {
+        unreachable!()
+    };
+    let scheme = if *quic { "naive+quic" } else { "naive+https" };
+    let mut q = Query::default();
+    if let Some(t) = &p.tls {
+        if t.sni.is_some() {
+            q.opt("sni", t.sni.clone());
+            n.nonstandard.push("sni");
+        }
+        if t.insecure == Some(true) {
+            n.drop(
+                "skip-cert-verify",
+                "NaiveProxy always verifies the server certificate",
+            );
+        }
+        if t.certificate.is_some() {
+            n.drop(
+                "ca",
+                "the NaiveProxy link format has no trusted-certificate parameter",
+            );
+        }
+        let fixed = "NaiveProxy uses Chromium's own TLS handshake; not configurable";
+        for (set, field) in [
+            (!t.alpn.is_empty(), "alpn"),
+            (t.utls.is_some(), "client-fingerprint"),
+            (t.cert_fingerprint.is_some(), "fingerprint"),
+            (t.reality.is_some(), "reality-opts"),
+        ] {
+            if set {
+                n.drop(field, fixed);
+            }
+        }
+        if t.ech.as_ref().is_some_and(|e| e.enable) {
+            n.drop(
+                "ech-opts",
+                "the NaiveProxy link format has no ECH parameter",
+            );
+        }
+        tls_common_drops(t, n);
+    }
+    if !extra_headers.is_empty() {
+        let lines: Vec<String> = extra_headers
+            .iter()
+            .map(|(k, v)| format!("{k}: {v}"))
+            .collect();
+        q.set("extra-headers", lines.join("\r\n"));
+    }
+    if let Some(c) = insecure_concurrency {
+        q.set("insecure-concurrency", c.to_string());
+        n.nonstandard.push("insecure-concurrency");
+    }
+    if quic_congestion_control.is_some() {
+        n.drop(
+            "quic-congestion-control",
+            "the NaiveProxy link format has no congestion-control parameter",
+        );
+    }
+    if *udp_over_tcp == Some(true) {
+        n.drop(
+            "udp-over-tcp",
+            "the NaiveProxy link format has no UDP-over-TCP parameter; UDP stays off",
+        );
+    }
+    // `:password@` keeps a password with no username one in every reader
+    let cred = match (username, password) {
+        (Some(u), Some(pw)) => format!("{}:{}@", enc(u), enc(pw)),
+        (Some(u), None) => format!("{}@", enc(u)),
+        (None, Some(pw)) => format!(":{}@", enc(pw)),
+        (None, None) => String::new(),
+    };
+    let link = format!(
+        "{scheme}://{cred}{}{}#{}",
+        authority(&p.server, p.port),
+        q.render(),
+        enc(&p.name)
+    );
+    (scheme, link)
 }
 
 // ---------------------------------------------------------------- others

@@ -22,7 +22,7 @@ export interface ProcessProps {
   onReset: () => void;
 }
 
-const COMMON_PROTOCOLS = ['ss', 'ssr', 'vmess', 'vless', 'trojan', 'hysteria', 'hysteria2', 'tuic', 'anytls', 'wireguard', 'socks', 'http', 'ssh'];
+const COMMON_PROTOCOLS = ['ss', 'ssr', 'vmess', 'vless', 'trojan', 'hysteria', 'hysteria2', 'tuic', 'anytls', 'naive', 'wireguard', 'socks', 'http', 'ssh'];
 let uid = 0;
 
 /** Which sections were open, kept across re-renders. */

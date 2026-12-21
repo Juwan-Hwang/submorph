@@ -73,7 +73,7 @@ export interface Diagnostic {
 
 export interface NodeInfo {
   name: string;
-  /** Lower-case protocol id: ss, ssr, vmess, vless, trojan, hysteria, hysteria2, tuic, anytls, wireguard, socks, http, snell… */
+  /** Lower-case protocol id: ss, ssr, vmess, vless, trojan, hysteria, hysteria2, tuic, anytls, naive, wireguard, socks, http, snell… */
   protocol: string;
   server?: string;
   port?: number;

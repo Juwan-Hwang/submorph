@@ -198,6 +198,7 @@ fn diff(a: &Proxy, b: &Proxy) -> Vec<String> {
                 ech,
                 client_cert,
                 client_key,
+                certificate,
             } = x;
             cmp(
                 "tls.enabled",
@@ -232,6 +233,11 @@ fn diff(a: &Proxy, b: &Proxy) -> Vec<String> {
                 "tls.client_key",
                 format!("{client_key:?}"),
                 format!("{:?}", y.client_key),
+            );
+            cmp(
+                "tls.certificate",
+                format!("{certificate:?}"),
+                format!("{:?}", y.certificate),
             );
         }
         (x, y) => cmp("tls", format!("{x:?}"), format!("{y:?}")),
@@ -769,6 +775,133 @@ fn quic_family_wireguard_round_trip() {
     any2.name = "anytls 2".into();
     any2.udp = Some(true);
     exact(vec![hy, hy2, tuic, any, any2, wg]);
+}
+
+fn naive(username: Option<&str>, password: Option<&str>) -> Protocol {
+    Protocol::Naive {
+        username: username.map(Into::into),
+        password: password.map(Into::into),
+        extra_headers: Vec::new(),
+        insecure_concurrency: None,
+        quic: false,
+        quic_congestion_control: None,
+        udp_over_tcp: None,
+        udp_over_tcp_version: None,
+    }
+}
+
+#[test]
+fn naive_round_trips() {
+    let mut full = node("naive full", naive(Some("us:er"), Some("p@ss w/rd")));
+    if let Protocol::Naive {
+        extra_headers,
+        insecure_concurrency,
+        quic,
+        ..
+    } = &mut full.protocol
+    {
+        // a repeated header stays two lines
+        *extra_headers = vec![
+            ("X-Token".into(), "a, b".into()),
+            ("X-Token".into(), "c".into()),
+            ("Via".into(), "1.1 naive".into()),
+        ];
+        *insecure_concurrency = Some(3);
+        *quic = true;
+    }
+    full.tls = tls("cdn.example.com");
+    full.server = "2001:db8::7".into();
+    let plain = Proxy {
+        tls: Some(Tls {
+            enabled: true,
+            ..Default::default()
+        }),
+        ..node("naive plain", naive(Some("u"), Some("p")))
+    };
+    let password_only = Proxy {
+        tls: plain.tls.clone(),
+        ..node("naive password only", naive(None, Some("secret")))
+    };
+    let anonymous = Proxy {
+        tls: plain.tls.clone(),
+        ..node("naive anonymous", naive(None, None))
+    };
+    exact(vec![full, plain, password_only, anonymous]);
+}
+
+#[test]
+fn naive_links_follow_the_uri_form() {
+    // the examples of https://github.com/klzgrad/naiveproxy/issues/86
+    let cfg = ir(
+        "naive+https://what:happened@test.someone.cf?padding=false#Naive!\n\
+         naive+https://some.public.rs?padding=true#Public-01\n\
+         naive+quic://manhole:114514@quic.test.me#Naive%20QUIC\n",
+    );
+    let p = |n: &str| cfg.proxies.iter().find(|p| p.name == n).unwrap();
+    assert_eq!(p("Naive!").port, 443);
+    assert!(matches!(
+        &p("Naive!").protocol,
+        Protocol::Naive { username: Some(u), password: Some(pw), quic: false, .. }
+            if u == "what" && pw == "happened"
+    ));
+    assert!(matches!(
+        &p("Public-01").protocol,
+        Protocol::Naive {
+            username: None,
+            password: None,
+            ..
+        }
+    ));
+    assert!(matches!(
+        &p("Naive QUIC").protocol,
+        Protocol::Naive { quic: true, .. }
+    ));
+    assert!(p("Naive QUIC").tls.as_ref().is_some_and(|t| t.enabled));
+    // `naive+https` links render with an explicit port and CRLF-joined headers
+    let mut n = node("h", naive(Some("u"), Some("p")));
+    if let Protocol::Naive { extra_headers, .. } = &mut n.protocol {
+        *extra_headers = vec![("A".into(), "1".into()), ("B".into(), "2".into())];
+    }
+    let (l, _) = render_one(&n);
+    assert_eq!(
+        l.unwrap(),
+        "naive+https://u:p@203.0.113.1:443?extra-headers=A%3A%201%0D%0AB%3A%202#h"
+    );
+}
+
+#[test]
+fn naive_settings_without_a_link_parameter_are_reported() {
+    let mut n = node("n", naive(Some("u"), Some("p")));
+    if let Protocol::Naive {
+        quic_congestion_control,
+        udp_over_tcp,
+        ..
+    } = &mut n.protocol
+    {
+        *quic_congestion_control = Some("bbr".into());
+        *udp_over_tcp = Some(true);
+    }
+    n.tls = Some(Tls {
+        enabled: true,
+        insecure: Some(true),
+        certificate: Some("/etc/naive-ca.pem".into()),
+        ech: Some(EchOpts {
+            enable: true,
+            config: None,
+        }),
+        ..Default::default()
+    });
+    let (l, d) = render_one(&n);
+    assert_eq!(l.unwrap(), "naive+https://u:p@203.0.113.1:443#n");
+    for f in [
+        "quic-congestion-control",
+        "udp-over-tcp",
+        "skip-cert-verify",
+        "ca",
+        "ech-opts",
+    ] {
+        assert!(has(&d, Kind::FieldDropped, f), "{f}: {d:#?}");
+    }
 }
 
 // ------------------------------------------------------------ diagnostics

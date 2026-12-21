@@ -1010,6 +1010,7 @@ impl<'a> Parser<'a> {
                 ech,
                 client_cert: None,
                 client_key: None,
+                certificate: None,
             })
         } else {
             None

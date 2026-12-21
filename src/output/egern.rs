@@ -822,6 +822,9 @@ impl<'a> Renderer<'a> {
             Protocol::Mieru { .. } => {
                 return drop(self.d, "Egern does not support mieru".into());
             }
+            Protocol::Naive { .. } => {
+                return drop(self.d, "Egern does not support NaiveProxy".into());
+            }
             Protocol::Other { kind } => {
                 return drop(self.d, format!("type {kind:?} is not supported by Egern"));
             }

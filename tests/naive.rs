@@ -1,0 +1,321 @@
+//! NaiveProxy: read from sing-box JSON, `naive+https://` / `naive+quic://`
+//! links and mihomo (Alpha) / Stash (TestFlight) YAML; written for sing-box
+//! and share links; dropped with a diagnostic by every other target.
+
+use serde_json::{Value as J, json};
+use submorph::model::{Protocol, Proxy};
+use submorph::value::Value;
+use submorph::{ConvertOptions, Diagnostics, Kind, Severity, convert, parse};
+
+fn sb(input: &str) -> (J, Diagnostics) {
+    let out = convert(input, "sing-box", &ConvertOptions::default()).expect("conversion failed");
+    (serde_json::from_str(&out.output).unwrap(), out.diagnostics)
+}
+
+fn outbound<'a>(j: &'a J, tag: &str) -> &'a J {
+    j["outbounds"]
+        .as_array()
+        .and_then(|a| a.iter().find(|o| o["tag"] == tag))
+        .unwrap_or_else(|| panic!("no outbound {tag}: {j:#}"))
+}
+
+fn proxy<'a>(c: &'a submorph::Config, name: &str) -> &'a Proxy {
+    c.proxies.iter().find(|p| p.name == name).unwrap()
+}
+
+fn has(d: &Diagnostics, loc: &str, field: Option<&str>, text: &str) -> bool {
+    d.items
+        .iter()
+        .any(|x| x.location == loc && x.field.as_deref() == field && x.message.contains(text))
+}
+
+const SINGBOX: &str = r#"{
+  "outbounds": [
+    {"type": "naive", "tag": "N1", "server": "n.example.com", "server_port": 443,
+     "username": "u", "password": "p", "insecure_concurrency": 2,
+     "extra_headers": {"X-A": ["1", "2"], "X-B": "3"},
+     "quic": true, "quic_congestion_control": "bbr2",
+     "udp_over_tcp": {"enabled": true, "version": 2},
+     "tls": {"enabled": true, "server_name": "cdn.example.com",
+             "certificate": ["-----BEGIN CERTIFICATE-----", "MIIB", "-----END CERTIFICATE-----"],
+             "ech": {"enabled": true}}},
+    {"type": "naive", "tag": "N2", "server": "m.example.com", "server_port": 8443,
+     "udp_over_tcp": true, "detour": "N1",
+     "tls": {"enabled": true, "certificate_path": "/etc/naive/ca.pem"}},
+    {"type": "selector", "tag": "Proxy", "outbounds": ["N1", "N2"]}
+  ],
+  "route": {"final": "Proxy"}
+}"#;
+
+#[test]
+fn sing_box_naive_outbounds_round_trip() {
+    let (c, _) = parse(SINGBOX, &Default::default()).unwrap();
+    let n1 = proxy(&c, "N1");
+    assert_eq!(
+        n1.protocol,
+        Protocol::Naive {
+            username: Some("u".into()),
+            password: Some("p".into()),
+            extra_headers: vec![
+                ("X-A".into(), "1".into()),
+                ("X-A".into(), "2".into()),
+                ("X-B".into(), "3".into()),
+            ],
+            insecure_concurrency: Some(2),
+            quic: true,
+            quic_congestion_control: Some("bbr2".into()),
+            udp_over_tcp: Some(true),
+            udp_over_tcp_version: Some(2),
+        }
+    );
+    let (j, d) = sb(SINGBOX);
+    assert_eq!(
+        *outbound(&j, "N1"),
+        json!({
+            "type": "naive", "tag": "N1", "server": "n.example.com", "server_port": 443,
+            "username": "u", "password": "p", "insecure_concurrency": 2,
+            "extra_headers": {"X-A": ["1", "2"], "X-B": "3"},
+            "udp_over_tcp": {"enabled": true, "version": 2},
+            "quic": true, "quic_congestion_control": "bbr2",
+            "tls": {"enabled": true, "server_name": "cdn.example.com",
+                    "certificate": "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----",
+                    "ech": {"enabled": true}}
+        })
+    );
+    assert_eq!(
+        *outbound(&j, "N2"),
+        json!({
+            "type": "naive", "tag": "N2", "server": "m.example.com", "server_port": 8443,
+            "udp_over_tcp": {"enabled": true}, "detour": "N1",
+            "tls": {"enabled": true, "certificate_path": "/etc/naive/ca.pem"}
+        })
+    );
+    // the whole config now needs a sing-box with the NaiveProxy outbound
+    let w: Vec<_> = d
+        .items
+        .iter()
+        .filter(|x| x.location == "outbounds")
+        .collect();
+    assert_eq!(w.len(), 1, "{d:#?}");
+    assert_eq!(w[0].severity, Severity::Warning);
+    assert!(
+        w[0].message
+            .starts_with("2 NaiveProxy node(s) need sing-box 1.13")
+    );
+}
+
+#[test]
+fn sing_box_output_keeps_only_the_tls_settings_naive_takes() {
+    let y = r#"proxies:
+  - {name: N, type: naive, server: n.example.com, port: 443, username: u, password: p, skip-cert-verify: true, alpn: [h2], client-fingerprint: firefox, congestion-controller: bbr, udp: false}
+"#;
+    let (j, d) = sb(y);
+    assert_eq!(outbound(&j, "N")["tls"], json!({"enabled": true}));
+    // congestion control is a QUIC setting and this node uses HTTP/2
+    assert!(outbound(&j, "N").get("quic_congestion_control").is_none());
+    let loc = "proxy \"N\"";
+    assert!(has(&d, loc, Some("skip-cert-verify"), "always verifies"));
+    assert!(has(&d, loc, Some("alpn"), "Chromium"));
+    assert!(has(&d, loc, Some("client-fingerprint"), "Chromium"));
+    assert!(has(&d, loc, Some("quic-congestion-control"), "QUIC only"));
+    // no UDP over TCP, so there is no UDP to turn off
+    assert!(!d.items.iter().any(|x| x.field.as_deref() == Some("udp")));
+    assert!(
+        d.items
+            .iter()
+            .filter(|x| x.location == loc)
+            .all(|x| x.kind == Kind::FieldDropped)
+    );
+}
+
+#[test]
+fn share_links_become_sing_box_naive_outbounds() {
+    let (j, _) = sb(
+        "naive+https://alice:p%40ss@naive.example.com?extra-headers=X-Foo%3A%20bar%0D%0AX-Baz%3A%201&insecure-concurrency=2&padding=true#HK\n\
+         naive+quic://bob:secret@[2001:db8::1]:8443/?sni=naive.example.org#Q\n",
+    );
+    assert_eq!(
+        *outbound(&j, "HK"),
+        json!({
+            "type": "naive", "tag": "HK", "server": "naive.example.com", "server_port": 443,
+            "username": "alice", "password": "p@ss", "insecure_concurrency": 2,
+            "extra_headers": {"X-Foo": "bar", "X-Baz": "1"},
+            "tls": {"enabled": true}
+        })
+    );
+    assert_eq!(
+        *outbound(&j, "Q"),
+        json!({
+            "type": "naive", "tag": "Q", "server": "2001:db8::1", "server_port": 8443,
+            "username": "bob", "password": "secret", "quic": true,
+            "tls": {"enabled": true, "server_name": "naive.example.org"}
+        })
+    );
+}
+
+#[test]
+fn mihomo_alpha_and_stash_spellings_are_read() {
+    let y = r#"proxies:
+  - name: mihomo
+    type: naive
+    server: n.example.com
+    port: 443
+    username: u
+    password: p
+    protocol: quic
+    sni: cdn.example.com
+    extra-headers: "X-A: 1\r\nX-B: 2"
+    insecure-concurrency: 2
+    ca: "-----BEGIN CERTIFICATE-----\nAA\n-----END CERTIFICATE-----"
+    udp: true
+    udp-over-tcp: true
+    udp-over-tcp-version: 1
+    idle-timeout: 60
+  - {name: stash, type: naive, server: s.example.com, port: 443, quic: true, congestion-controller: cubic, extra-headers: {X-C: "3"}}
+  - {name: plain, type: naive, server: h.example.com, port: 8080, protocol: http, username: u, password: p, extra-headers: "X-D: 4"}
+  - {name: bad, type: naive, server: b.example.com, port: 443, protocol: socks}
+"#;
+    let (c, d) = parse(y, &Default::default()).unwrap();
+    let m = proxy(&c, "mihomo");
+    assert_eq!(
+        m.protocol,
+        Protocol::Naive {
+            username: Some("u".into()),
+            password: Some("p".into()),
+            extra_headers: vec![("X-A".into(), "1".into()), ("X-B".into(), "2".into())],
+            insecure_concurrency: Some(2),
+            quic: true,
+            quic_congestion_control: None,
+            udp_over_tcp: Some(true),
+            udp_over_tcp_version: Some(1),
+        }
+    );
+    let t = m.tls.as_ref().unwrap();
+    assert!(t.enabled);
+    assert_eq!(t.sni.as_deref(), Some("cdn.example.com"));
+    assert!(
+        t.certificate
+            .as_deref()
+            .unwrap()
+            .contains("BEGIN CERTIFICATE")
+    );
+    assert_eq!(m.udp, Some(true));
+    // mihomo-only settings are kept for a same-format round trip
+    assert_eq!(m.extra, vec![("idle-timeout".into(), Value::int(60))]);
+    assert!(matches!(
+        &proxy(&c, "stash").protocol,
+        Protocol::Naive { quic: true, quic_congestion_control: Some(cc), extra_headers, .. }
+            if cc == "cubic" && extra_headers == &[("X-C".to_string(), "3".to_string())]
+    ));
+    // NaiveProxy without TLS is a plain HTTP proxy
+    let plain = proxy(&c, "plain");
+    assert!(plain.tls.is_none());
+    assert!(matches!(
+        &plain.protocol,
+        Protocol::Http { user: Some(u), headers, .. }
+            if u == "u" && headers == &[("X-D".to_string(), "4".to_string())]
+    ));
+    assert!(has(&d, "proxy \"plain\"", Some("protocol"), "HTTP proxy"));
+    assert!(c.proxies.iter().all(|p| p.name != "bad"));
+    assert!(
+        d.items
+            .iter()
+            .any(|x| x.location.contains("bad") && x.message.contains("`socks`"))
+    );
+}
+
+#[test]
+fn other_targets_drop_naive_nodes_and_what_points_at_them() {
+    let y = r#"proxies:
+  - {name: N, type: naive, server: n.example.com, port: 443, username: u, password: p}
+  - {name: T, type: trojan, server: t.example.com, port: 443, password: pw, dialer-proxy: N}
+proxy-groups:
+  - {name: All, type: select, proxies: [N, T]}
+  - {name: OnlyN, type: select, proxies: [N]}
+rules:
+  - DOMAIN,naive.example.com,N
+  - MATCH,All
+"#;
+    for t in [
+        "mihomo",
+        "stash",
+        "clash",
+        "xray",
+        "surge",
+        "surfboard",
+        "quantumultx",
+        "loon",
+        "shadowrocket",
+        "egern",
+    ] {
+        let out = convert(y, t, &ConvertOptions::default()).unwrap();
+        let d = &out.diagnostics;
+        let gone = d.items.iter().find(|x| x.location == "proxy \"N\"");
+        let gone = gone.unwrap_or_else(|| panic!("{t}: N not reported: {d:#?}"));
+        assert_eq!(
+            (gone.severity, gone.kind),
+            (Severity::Error, Kind::Unsupported),
+            "{t}"
+        );
+        assert!(gone.message.contains("NaiveProxy"), "{t}: {}", gone.message);
+        assert!(out.output.contains("t.example.com"), "{t}");
+        assert!(!out.output.contains("n.example.com"), "{t}: {}", out.output);
+    }
+    // mihomo: the config must still load in a release kernel, so nothing may
+    // point at the dropped node
+    let out = convert(y, "mihomo", &ConvertOptions::default()).unwrap();
+    let doc = submorph::yaml::parse(&out.output, Default::default())
+        .unwrap()
+        .0;
+    let groups = doc.get("proxy-groups").unwrap().as_seq().unwrap();
+    let members = |i: usize| groups[i].get("proxies").unwrap().as_str_list();
+    assert_eq!(members(0), ["T"]);
+    assert_eq!(members(1), ["DIRECT"]);
+    let rules = doc.get("rules").unwrap().as_str_list();
+    assert_eq!(rules, ["MATCH,All"]);
+    assert!(!out.output.contains("dialer-proxy"));
+    // the share-link targets write it
+    let out = convert(y, "uri", &ConvertOptions::default()).unwrap();
+    assert!(
+        out.output
+            .lines()
+            .any(|l| l == "naive+https://u:p@n.example.com:443#N")
+    );
+}
+
+#[test]
+fn mihomo_alpha_naive_mapping() {
+    // The mihomo target drops NaiveProxy until a release has it; the node
+    // mapping already follows mihomo Alpha's `naive` proxy.
+    let y = r#"proxies:
+  - {name: N, type: naive, server: n.example.com, port: 443, username: u, password: p, protocol: quic, sni: s.example.com, extra-headers: "X-A: 1\r\nX-B: 2", udp-over-tcp: true, udp-over-tcp-version: 2, ca: "-----BEGIN CERTIFICATE-----"}
+"#;
+    let (c, _) = parse(y, &Default::default()).unwrap();
+    let m = submorph::output::mihomo::proxy_map(&c.proxies[0]);
+    let keys: Vec<&str> = m.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(
+        keys,
+        [
+            "name",
+            "type",
+            "server",
+            "port",
+            "username",
+            "password",
+            "protocol",
+            "extra-headers",
+            "udp-over-tcp",
+            "udp-over-tcp-version",
+            "ca",
+            "sni"
+        ]
+    );
+    let get = |k: &str| {
+        m.iter()
+            .find(|(x, _)| x == k)
+            .and_then(|(_, v)| v.as_string())
+    };
+    assert_eq!(get("type").as_deref(), Some("naive"));
+    assert_eq!(get("protocol").as_deref(), Some("quic"));
+    assert_eq!(get("extra-headers").as_deref(), Some("X-A: 1\r\nX-B: 2"));
+}

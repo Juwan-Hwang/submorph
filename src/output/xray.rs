@@ -713,6 +713,7 @@ impl<'a> Renderer<'a> {
                     Protocol::Ssh { .. } => "SSH",
                     Protocol::Snell { .. } => "Snell",
                     Protocol::Mieru { .. } => "mieru",
+                    Protocol::Naive { .. } => "NaiveProxy",
                     Protocol::Other { kind } => kind,
                     _ => unreachable!(),
                 };

@@ -121,7 +121,7 @@ mihomo、sing-box、Xray、Clash、Stash、Surge、Surfboard、Quantumult X、Lo
 - Surge 和 Surfboard 配置
 - Quantumult X 配置和 `[server_local]` 节点列表
 - Loon 配置和节点列表
-- 分享链接：`ss`、`ssr`、`vmess`、`vless`、`trojan`、`hysteria`、`hysteria2` / `hy2`、`tuic`、`anytls`、`wireguard`、`socks`、`http(s)`
+- 分享链接：`ss`、`ssr`、`vmess`、`vless`、`trojan`、`hysteria`、`hysteria2` / `hy2`、`tuic`、`anytls`、`naive+https` / `naive+quic`、`wireguard`、`socks`、`http(s)`
 - Base64 订阅，最多嵌套三层
 
 可以同时给多个输入：以第一个的策略组、规则和 DNS 为准，其余的只添加节点。
@@ -145,6 +145,8 @@ mihomo、sing-box、Xray、Clash、Stash、Surge、Surfboard、Quantumult X、Lo
 | 纯分享链接 | `uri` | `links` | 由 submorph 读回检查 |
 
 sing-box 输出采用 1.12+ 格式：规则使用 `rule_set`，不再使用已移除的 `geoip` / `geosite` 字段，DNS 使用新的服务器格式。mihomo 的 `listeners` 和 `tunnels` 转成入站。`xray` 输出完整的 Xray-core 配置（v26.11.9 格式），包括路由、DNS 和负载均衡；v2rayN、v2rayNG 订阅请用 `v2ray`（分享链接）。`clash` 面向原版 Clash 和 Premium 内核；`clash-meta` 仍然指 mihomo。
+
+NaiveProxy 节点（`naive+https://` / `naive+quic://` 链接、sing-box 的 `naive` 出站，以及 mihomo Alpha 或 Stash TestFlight 配置里的 `type: naive`）写入 `sing-box` 和分享链接目标。sing-box 从 1.13 起才有 NaiveProxy 出站，而且只有包含它的构建才能用，所以含这类节点的配置会提示需要这样的构建。其他目标的正式版客户端都没有这个协议（mihomo 目前只有 Alpha 构建支持），这些节点会被丢弃并给出说明。
 
 代理集合（proxy-providers）在客户端自己能读时保持原样（mihomo，以及 Stash、Clash、Loon、Quantumult X、Egern 的 http 集合）。其他客户端由命令行和 `submorph serve` 下载集合，按 mihomo 的方式套用集合的 `filter`、`exclude-filter`、`exclude-type` 和 `override`，把节点写进输出；`--no-fetch-providers` 可以关闭。网页版不下载代理集合，会逐个报告，并指出因此只剩 DIRECT 的策略组。
 

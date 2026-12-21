@@ -286,7 +286,7 @@ pub fn parse_proxy(mut m: Map, d: &mut Diagnostics) -> Result<Proxy, String> {
     // TLS: implicit for these protocols.
     let implicit_tls = matches!(
         kind.as_str(),
-        "trojan" | "hysteria" | "hysteria2" | "tuic" | "anytls"
+        "trojan" | "hysteria" | "hysteria2" | "tuic" | "anytls" | "naive"
     );
     let tls_flag = b(&mut m, "tls").unwrap_or(false);
     let sni = s(&mut m, "servername")
@@ -319,7 +319,7 @@ pub fn parse_proxy(mut m: Map, d: &mut Diagnostics) -> Result<Proxy, String> {
         None
     };
     let tls_enabled = implicit_tls || tls_flag || reality.is_some();
-    let tls = if tls_enabled || sni.is_some() || insecure.is_some() || !alpn.is_empty() {
+    let mut tls = if tls_enabled || sni.is_some() || insecure.is_some() || !alpn.is_empty() {
         Some(Tls {
             enabled: tls_enabled,
             sni,
@@ -331,6 +331,7 @@ pub fn parse_proxy(mut m: Map, d: &mut Diagnostics) -> Result<Proxy, String> {
             ech,
             client_cert,
             client_key: client_key.clone(),
+            certificate: None,
         })
     } else {
         None
@@ -525,6 +526,49 @@ pub fn parse_proxy(mut m: Map, d: &mut Diagnostics) -> Result<Proxy, String> {
             }
         }
         "direct" => Protocol::Direct,
+        // mihomo Alpha spells HTTP/3 `protocol: quic` and the headers as
+        // CRLF-separated lines; Stash (TestFlight) `quic: true` and a map
+        "naive" => {
+            let proto = s(&mut m, "protocol").map(|p| p.to_ascii_lowercase());
+            if proto.as_deref() == Some("http") {
+                // NaiveProxy without TLS is a plain HTTP CONNECT proxy
+                d.info(
+                    Kind::Repaired,
+                    &loc,
+                    Some("protocol"),
+                    "NaiveProxy over plain HTTP is an HTTP proxy; converted to one",
+                );
+                tls = None;
+                Protocol::Http {
+                    user: s(&mut m, "username"),
+                    password: s(&mut m, "password"),
+                    headers: naive_headers(take(&mut m, "extra-headers")),
+                }
+            } else {
+                let quic = match proto.as_deref() {
+                    None => b(&mut m, "quic").unwrap_or(false),
+                    Some("https") => false,
+                    Some("quic") => true,
+                    Some(p) => return Err(format!("unknown NaiveProxy protocol `{p}`")),
+                };
+                if let Some(t) = &mut tls {
+                    t.certificate = s(&mut m, "ca");
+                }
+                Protocol::Naive {
+                    username: s(&mut m, "username"),
+                    password: s(&mut m, "password"),
+                    extra_headers: naive_headers(take(&mut m, "extra-headers")),
+                    insecure_concurrency: n(&mut m, "insecure-concurrency")
+                        .filter(|&c| c > 0)
+                        .and_then(|c| u32::try_from(c).ok()),
+                    quic,
+                    quic_congestion_control: s(&mut m, "quic-congestion-control")
+                        .or_else(|| s(&mut m, "congestion-controller")),
+                    udp_over_tcp: b(&mut m, "udp-over-tcp"),
+                    udp_over_tcp_version: n(&mut m, "udp-over-tcp-version").map(|v| v as u8),
+                }
+            }
+        }
         "mieru" => Protocol::Mieru {
             user: s(&mut m, "username").unwrap_or_default(),
             password: s(&mut m, "password").unwrap_or_default(),
@@ -563,6 +607,18 @@ pub fn parse_proxy(mut m: Map, d: &mut Diagnostics) -> Result<Proxy, String> {
         dial,
         extra: m,
     })
+}
+
+/// NaiveProxy `extra-headers`: CRLF-separated lines (mihomo) or a map (Stash).
+fn naive_headers(v: Option<Value>) -> Vec<(String, String)> {
+    match v {
+        Some(Value::Map(_)) => headers(v),
+        Some(v) => v
+            .as_string()
+            .map(|h| super::header_lines(&h))
+            .unwrap_or_default(),
+        None => Vec::new(),
+    }
 }
 
 fn parse_reserved(v: Option<Value>) -> Option<Vec<u8>> {
@@ -608,6 +664,7 @@ fn parse_transport(m: &mut Map, kind: &str, loc: &str, d: &mut Diagnostics) -> O
             | "snell"
             | "mieru"
             | "anytls"
+            | "naive"
     ) {
         return None;
     }

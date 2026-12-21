@@ -973,6 +973,7 @@ pub fn proxy_line(p: &Proxy, tag: &str, d: &mut Diagnostics) -> Result<String, S
                 Protocol::WireGuard(_) => "WireGuard",
                 Protocol::Ssh { .. } => "SSH",
                 Protocol::Snell { .. } => "Snell",
+                Protocol::Naive { .. } => "NaiveProxy",
                 _ => other.clash_type(),
             };
             return Err(format!(

@@ -2,7 +2,7 @@
 //!
 //! Inputs: Clash/Mihomo YAML or JSON, sing-box JSON, share links
 //! (ss, ssr, vmess, vless, trojan, hysteria, hysteria2/hy2, tuic, anytls,
-//! wireguard, socks, http) and Base64 subscriptions.
+//! naive+https/naive+quic, wireguard, socks, http) and Base64 subscriptions.
 //! Outputs: mihomo YAML, sing-box 1.12+ JSON, Xray-core JSON, Stash, Clash,
 //! Surge, Surfboard, Quantumult X, Loon, Shadowrocket, Egern and share links.
 //!

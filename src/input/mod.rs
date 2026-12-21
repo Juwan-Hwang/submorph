@@ -485,6 +485,19 @@ pub fn fix_references(cfg: &mut Config, d: &mut Diagnostics) {
     }
 }
 
+/// Splits `Name: value` lines (CRLF- or LF-separated, as NaiveProxy's
+/// `extra-headers` and mihomo write them) into header pairs; lines without a
+/// name are skipped.
+pub(crate) fn header_lines(s: &str) -> Vec<(String, String)> {
+    s.lines()
+        .filter_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            let k = k.trim();
+            (!k.is_empty()).then(|| (k.to_string(), v.trim().to_string()))
+        })
+        .collect()
+}
+
 /// True for a canonical UUID (`8-4-4-4-12` hex digits, braces and case ignored).
 pub fn is_uuid(s: &str) -> bool {
     let s = s.trim_start_matches('{').trim_end_matches('}');

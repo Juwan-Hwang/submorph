@@ -299,6 +299,7 @@ pub(crate) fn adapter_name(clash_type: &str) -> &'static str {
         "http" => "Http",
         "snell" => "Snell",
         "mieru" => "Mieru",
+        "naive" => "Naive",
         "direct" => "Direct",
         _ => "",
     }
@@ -959,6 +960,14 @@ fn proxy(p: &mut Proxy, f: Flavor, d: &mut Diagnostics) -> Result<(), String> {
         Protocol::Other { kind } if stash && STASH_NATIVE.contains(&kind.as_str()) => {
             // a Stash-native type read from a Stash profile: keep verbatim
             return Ok(());
+        }
+        Protocol::Naive { .. } => {
+            return Err(if stash {
+                "Stash has NaiveProxy only in its TestFlight builds so far; use the sing-box target"
+                    .into()
+            } else {
+                format!("{client} has no NaiveProxy proxy; use the sing-box target")
+            });
         }
         Protocol::Other { kind } => {
             return Err(format!("{client} has no proxy type {kind:?}"));

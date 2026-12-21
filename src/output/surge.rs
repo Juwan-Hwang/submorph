@@ -2107,6 +2107,9 @@ impl<'a> Renderer<'a> {
             Protocol::Mieru { .. } => {
                 return self.drop_node(p, format!("{client} has no mieru"));
             }
+            Protocol::Naive { .. } => {
+                return self.drop_node(p, format!("{client} has no NaiveProxy"));
+            }
             Protocol::Direct => {
                 a.push("direct".into());
             }

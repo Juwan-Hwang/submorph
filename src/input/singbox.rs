@@ -335,6 +335,7 @@ fn tls_of(o: &J) -> Option<Tls> {
         ech,
         client_cert: None,
         client_key: None,
+        certificate: None,
     })
 }
 
@@ -539,6 +540,50 @@ fn outbound(o: &J, ty: &str, tag: &str, shadowtls: &[&J]) -> Result<Proxy, Strin
             idle_session_timeout: secs(o, "idle_session_timeout"),
             min_idle_session: nu(o, "min_idle_session"),
         },
+        "naive" => {
+            // TLS is required; only the server name, a trusted certificate
+            // and ECH apply to it
+            let mut naive_tls = tls.take().unwrap_or_default();
+            naive_tls.enabled = true;
+            naive_tls.certificate = o.get("tls").and_then(|t| {
+                let pem = strs(t, "certificate");
+                if pem.is_empty() {
+                    st(t, "certificate_path")
+                } else {
+                    Some(pem.join("\n"))
+                }
+            });
+            tls = Some(naive_tls);
+            let uot = o.get("udp_over_tcp");
+            Protocol::Naive {
+                username: st(o, "username"),
+                password: st(o, "password"),
+                extra_headers: match o.get("extra_headers") {
+                    Some(J::Object(h)) => h
+                        .iter()
+                        .flat_map(|(k, v)| {
+                            // a header may list several values
+                            let vals: Vec<&str> = match v {
+                                J::Array(a) => a.iter().filter_map(J::as_str).collect(),
+                                one => one.as_str().into_iter().collect(),
+                            };
+                            vals.into_iter().map(move |v| (k.clone(), v.to_string()))
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                },
+                insecure_concurrency: nu(o, "insecure_concurrency")
+                    .filter(|&c| c > 0)
+                    .map(|c| c as u32),
+                quic: bo(o, "quic").unwrap_or(false),
+                quic_congestion_control: st(o, "quic_congestion_control"),
+                udp_over_tcp: uot.map(|u| {
+                    u.as_bool()
+                        .unwrap_or_else(|| bo(u, "enabled").unwrap_or(false))
+                }),
+                udp_over_tcp_version: uot.and_then(|u| nu(u, "version")).map(|v| v as u8),
+            }
+        }
         "wireguard" => {
             let peer = o
                 .get("peers")

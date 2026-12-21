@@ -37,6 +37,8 @@ const SCHEMES: Record<string, string> = {
   hy2: 'hysteria2',
   tuic: 'tuic',
   anytls: 'anytls',
+  'naive+https': 'naive',
+  'naive+quic': 'naive',
   wireguard: 'wireguard',
   wg: 'wireguard',
   socks: 'socks',
@@ -47,7 +49,7 @@ const SCHEMES: Record<string, string> = {
   ssh: 'ssh',
 };
 
-const URI_RE = /^([a-z0-9]+):\/\//i;
+const URI_RE = /^([a-z0-9+]+):\/\//i;
 
 export function b64decode(s: string): string | null {
   const clean = s.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');

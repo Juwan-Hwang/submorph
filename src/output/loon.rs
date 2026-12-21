@@ -1572,6 +1572,7 @@ impl<'a> Renderer<'a> {
                 return Err("Loon does not support Hysteria v1 (only Hysteria2)".into());
             }
             Protocol::Ssh { .. } => return Err("Loon does not support SSH nodes".into()),
+            Protocol::Naive { .. } => return Err("Loon does not support NaiveProxy".into()),
             Protocol::Direct => unreachable!("handled by the caller"),
             Protocol::Other { kind } => {
                 return Err(format!("protocol {kind:?} is not supported by Loon"));

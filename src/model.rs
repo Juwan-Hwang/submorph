@@ -206,6 +206,24 @@ pub enum Protocol {
         idle_session_timeout: Option<u64>,
         min_idle_session: Option<u64>,
     },
+    /// NaiveProxy: HTTP/2 (or HTTP/3) CONNECT through Chromium's network
+    /// stack. TLS is always on; only its SNI, ECH and trusted certificate
+    /// apply.
+    Naive {
+        username: Option<String>,
+        password: Option<String>,
+        /// Headers added to every CONNECT request.
+        extra_headers: Vec<(String, String)>,
+        /// Number of parallel tunnel connections (0 or unset: one).
+        insecure_concurrency: Option<u32>,
+        /// HTTP/3 over QUIC (`naive+quic://`) instead of HTTP/2.
+        quic: bool,
+        /// QUIC congestion control (`bbr`, `bbr2`, `cubic`, `reno`).
+        quic_congestion_control: Option<String>,
+        /// sing-box UDP over TCP, the only way UDP crosses a NaiveProxy server.
+        udp_over_tcp: Option<bool>,
+        udp_over_tcp_version: Option<u8>,
+    },
     WireGuard(WireGuard),
     Ssh {
         user: String,
@@ -259,6 +277,7 @@ impl Protocol {
             Protocol::Hysteria2 { .. } => "hysteria2",
             Protocol::Tuic { .. } => "tuic",
             Protocol::AnyTls { .. } => "anytls",
+            Protocol::Naive { .. } => "naive",
             Protocol::WireGuard(_) => "wireguard",
             Protocol::Ssh { .. } => "ssh",
             Protocol::Socks5 { .. } => "socks5",
@@ -380,6 +399,10 @@ pub struct Tls {
     pub ech: Option<EchOpts>,
     pub client_cert: Option<String>,
     pub client_key: Option<String>,
+    /// Trusted server certificate: PEM text, or a file path when it holds no
+    /// PEM block (sing-box `certificate` / `certificate_path`, mihomo `ca`).
+    /// Read for NaiveProxy nodes only.
+    pub certificate: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]

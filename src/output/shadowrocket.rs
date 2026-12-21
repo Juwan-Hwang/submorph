@@ -765,6 +765,14 @@ impl<'a> Renderer<'a> {
                     ),
                 );
             }
+            // Its `http2` type is a plain HTTP/2 proxy (no NaiveProxy padding)
+            // and its config syntax has no naive type
+            Protocol::Naive { .. } => {
+                return drop(
+                    self.d,
+                    "Shadowrocket has no NaiveProxy node type in its config files".into(),
+                );
+            }
             Protocol::Other { kind } => {
                 return drop(
                     self.d,

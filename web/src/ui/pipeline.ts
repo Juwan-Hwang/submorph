@@ -60,6 +60,7 @@ const LABEL: Record<string, string> = {
   hysteria2: 'Hy2',
   tuic: 'TUIC',
   anytls: 'AnyTLS',
+  naive: 'Naive',
   wireguard: 'WG',
   socks: 'SOCKS',
   http: 'HTTP',

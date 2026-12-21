@@ -1,6 +1,8 @@
 //! sing-box JSON output for 1.12 and later: typed DNS servers, rule actions,
 //! rule-set references instead of the removed geoip/geosite fields, and
-//! WireGuard as an endpoint.
+//! WireGuard as an endpoint. NaiveProxy nodes are the exception: sing-box
+//! has their outbound since 1.13, and only in builds that include it, so a
+//! config with one is reported as needing such a build.
 
 mod inbounds;
 
@@ -126,6 +128,20 @@ fn to_json(cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> J {
             }
             None => {}
         }
+    }
+    let naive = outbounds
+        .iter()
+        .filter(|o| o.get("type").and_then(J::as_str) == Some("naive"))
+        .count();
+    if naive > 0 {
+        ctx.d.warn(
+            Kind::Approximated,
+            "outbounds",
+            None,
+            format!(
+                "{naive} NaiveProxy node(s) need sing-box 1.13 or later built with NaiveProxy (`with_naive_outbound`: the official Apple, Android and Windows clients and the Linux release builds that ship libcronet); sing-box 1.12 and other builds reject the whole config, so remove these nodes for them"
+            ),
+        );
     }
     // dialer-proxy chains must point at an existing tag
     for o in outbounds.iter_mut().chain(endpoints.iter_mut()) {
@@ -1232,31 +1248,74 @@ fn tls_json(t: &Tls, p: &Proxy, d: &mut Diagnostics) -> J {
                 })
                 .unwrap_or(J::Null),
         ),
+        ("ech", ech_json(t)),
+    ])
+}
+
+fn ech_json(t: &Tls) -> J {
+    t.ech
+        .as_ref()
+        .filter(|e| e.enable)
+        .map(|e| {
+            obj(vec![
+                ("enabled", json!(true)),
+                (
+                    "config",
+                    e.config
+                        .as_ref()
+                        .map(|c| {
+                            json!([
+                                "-----BEGIN ECH CONFIGS-----",
+                                c,
+                                "-----END ECH CONFIGS-----"
+                            ])
+                        })
+                        .unwrap_or(J::Null),
+                ),
+            ])
+        })
+        .unwrap_or(J::Null)
+}
+
+/// TLS of a NaiveProxy outbound. Its handshake is Chromium's own, so sing-box
+/// takes only the server name, a trusted certificate and ECH; every other
+/// TLS setting is reported.
+fn naive_tls_json(p: &Proxy, d: &mut Diagnostics) -> J {
+    let loc = proxy_loc(&p.name);
+    let t = p.tls.clone().unwrap_or_default();
+    if t.insecure == Some(true) {
+        d.warn(
+            Kind::FieldDropped,
+            &loc,
+            Some("skip-cert-verify"),
+            "NaiveProxy always verifies the server certificate; trust a self-signed one with `certificate` instead",
+        );
+    }
+    let fixed = "NaiveProxy uses Chromium's own TLS handshake; not configurable";
+    for (set, field) in [
+        (!t.alpn.is_empty(), "alpn"),
+        (t.utls.is_some(), "client-fingerprint"),
+        (t.cert_fingerprint.is_some(), "fingerprint"),
+        (t.reality.is_some(), "reality-opts"),
         (
-            "ech",
-            t.ech
-                .as_ref()
-                .filter(|e| e.enable)
-                .map(|e| {
-                    obj(vec![
-                        ("enabled", json!(true)),
-                        (
-                            "config",
-                            e.config
-                                .as_ref()
-                                .map(|c| {
-                                    json!([
-                                        "-----BEGIN ECH CONFIGS-----",
-                                        c,
-                                        "-----END ECH CONFIGS-----"
-                                    ])
-                                })
-                                .unwrap_or(J::Null),
-                        ),
-                    ])
-                })
-                .unwrap_or(J::Null),
+            t.client_cert.is_some() || t.client_key.is_some(),
+            "certificate/private-key",
         ),
+    ] {
+        if set {
+            d.warn(Kind::FieldDropped, &loc, Some(field), fixed);
+        }
+    }
+    let (pem, path) = match &t.certificate {
+        Some(c) if c.contains("-----BEGIN") => (Some(c.clone()), None),
+        other => (None, other.clone()),
+    };
+    obj(vec![
+        ("enabled", json!(true)),
+        ("server_name", opt_s(&t.sni)),
+        ("certificate", opt_s(&pem)),
+        ("certificate_path", opt_s(&path)),
+        ("ech", ech_json(&t)),
     ])
 }
 
@@ -1371,6 +1430,7 @@ fn proxy_json(p: &Proxy, resolver: &str, d: &mut Diagnostics) -> Option<Out> {
         Protocol::Hysteria2 { .. } => "hysteria2",
         Protocol::Tuic { .. } => "tuic",
         Protocol::AnyTls { .. } => "anytls",
+        Protocol::Naive { .. } => "naive",
         Protocol::WireGuard(_) => "wireguard",
         Protocol::Ssh { .. } => "ssh",
         Protocol::Socks5 { .. } => "socks",
@@ -1671,6 +1731,55 @@ fn proxy_json(p: &Proxy, resolver: &str, d: &mut Diagnostics) -> Option<Out> {
             );
             put!("min_idle_session", opt_n(*min_idle_session));
         }
+        Protocol::Naive {
+            username,
+            password,
+            extra_headers,
+            insecure_concurrency,
+            quic,
+            quic_congestion_control,
+            udp_over_tcp,
+            udp_over_tcp_version,
+        } => {
+            put!("username", opt_s(username));
+            put!("password", opt_s(password));
+            put!("insecure_concurrency", opt_n(*insecure_concurrency));
+            if !extra_headers.is_empty() {
+                // a repeated header becomes a list of values
+                let mut h = Map::new();
+                for (k, v) in extra_headers {
+                    match h.get_mut(k) {
+                        Some(J::Array(a)) => a.push(json!(v)),
+                        Some(one) => *one = json!([one.take(), v]),
+                        None => {
+                            h.insert(k.clone(), json!(v));
+                        }
+                    }
+                }
+                put!("extra_headers", J::Object(h));
+            }
+            if *udp_over_tcp == Some(true) {
+                put!(
+                    "udp_over_tcp",
+                    obj(vec![
+                        ("enabled", json!(true)),
+                        ("version", opt_n(*udp_over_tcp_version))
+                    ])
+                );
+            }
+            if *quic {
+                put!("quic", json!(true));
+                put!("quic_congestion_control", opt_s(quic_congestion_control));
+            } else if quic_congestion_control.is_some() {
+                d.info(
+                    Kind::FieldDropped,
+                    &loc,
+                    Some("quic-congestion-control"),
+                    "applies to QUIC only and this node uses HTTP/2; not written",
+                );
+            }
+            put!("tls", naive_tls_json(p, d));
+        }
         Protocol::WireGuard(wg) => {
             let mut addr = Vec::new();
             if let Some(ip) = &wg.ip {
@@ -1778,7 +1887,7 @@ fn proxy_json(p: &Proxy, resolver: &str, d: &mut Diagnostics) -> Option<Out> {
         && t.enabled
         && !matches!(
             p.protocol,
-            Protocol::Shadowsocks { .. } | Protocol::Ssh { .. }
+            Protocol::Shadowsocks { .. } | Protocol::Ssh { .. } | Protocol::Naive { .. }
         )
     {
         put!("tls", tls_json(t, p, d));
@@ -1816,6 +1925,11 @@ fn proxy_json(p: &Proxy, resolver: &str, d: &mut Diagnostics) -> Option<Out> {
                 | Protocol::Hysteria2 { .. }
                 | Protocol::Tuic { .. }
                 | Protocol::Direct
+                // without UDP over TCP a NaiveProxy node carries no UDP anyway
+                | Protocol::Naive {
+                    udp_over_tcp: None | Some(false),
+                    ..
+                }
         )
     {
         d.info(

@@ -140,7 +140,7 @@ of its own).
 - Surge and Surfboard profiles
 - Quantumult X configs and `[server_local]` node lists
 - Loon configs and node lists
-- Share links: `ss`, `ssr`, `vmess`, `vless`, `trojan`, `hysteria`, `hysteria2` / `hy2`, `tuic`, `anytls`, `wireguard`, `socks`, `http(s)`
+- Share links: `ss`, `ssr`, `vmess`, `vless`, `trojan`, `hysteria`, `hysteria2` / `hy2`, `tuic`, `anytls`, `naive+https` / `naive+quic`, `wireguard`, `socks`, `http(s)`
 - Base64 subscriptions, nested up to three levels
 
 Several inputs can be merged: the first keeps its groups, rules and DNS, and
@@ -170,6 +170,14 @@ sing-box output uses the 1.12+ format: `rule_set` instead of the removed
 config (v26.11.9 format) with routing, DNS and balancers; for a v2rayN or
 v2rayNG subscription use `v2ray`, the share links. `clash` targets the
 original Clash and Premium cores; `clash-meta` still means mihomo.
+
+NaiveProxy nodes (`naive+https://` / `naive+quic://` links, sing-box
+`naive` outbounds, and `type: naive` from mihomo Alpha or Stash TestFlight
+profiles) are written for `sing-box` and the share-link targets. sing-box has
+the NaiveProxy outbound since 1.13 and only in builds that include it, so a
+config with one is reported as needing such a build. No other target has it
+in a released client (mihomo has it only in Alpha builds so far), so they
+drop these nodes and say so.
 
 Proxy providers stay providers where the client reads them (mihomo, and the
 http ones in Stash, Clash, Loon, Quantumult X and Egern). For every other

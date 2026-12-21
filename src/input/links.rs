@@ -1,5 +1,6 @@
 //! Share-link input (`ss://`, `vmess://`, `vless://`, `trojan://`, `hysteria2://`,
-//! `tuic://`, `anytls://`, `wireguard://`, `socks://`, `http://`...).
+//! `tuic://`, `anytls://`, `naive+https://`, `wireguard://`, `socks://`,
+//! `http://`...).
 
 use crate::diag::{Diagnostics, Kind};
 use crate::model::*;
@@ -20,6 +21,8 @@ pub const SCHEMES: &[&str] = &[
     "hy",
     "tuic",
     "anytls",
+    "naive+https",
+    "naive+quic",
     "wireguard",
     "wg",
     "socks",
@@ -191,6 +194,7 @@ pub fn parse_link(line: &str, d: &mut Diagnostics) -> Result<Proxy, String> {
                 "hysteria" | "hy" => parse_hy1(&u),
                 "tuic" => parse_tuic(&u),
                 "anytls" => parse_anytls(&u),
+                "naive+https" | "naive+quic" => parse_naive(&u),
                 "wireguard" | "wg" => parse_wg(&u),
                 "socks" | "socks5" | "socks5h" => parse_socks(&u),
                 "http" | "https" => parse_http(&u),
@@ -230,6 +234,7 @@ fn tls_from(u: &Url, enabled: bool) -> Tls {
         }),
         client_cert: None,
         client_key: None,
+        certificate: None,
     }
 }
 
@@ -439,6 +444,44 @@ fn parse_anytls(u: &Url) -> Result<Proxy, String> {
     let mut p = proxy(name, u.host.clone(), port, protocol);
     p.tls = Some(tls_from(u, true));
     p.udp = Some(true);
+    Ok(p)
+}
+
+/// The NaiveProxy URI form (<https://github.com/klzgrad/naiveproxy/issues/86>):
+/// `naive+https://user:pass@host[:443]?extra-headers=...#name`, or
+/// `naive+quic://` for HTTP/3. A userinfo without `:` is the username, as in
+/// NaiveProxy's own `--proxy` URLs. `sni` and `insecure-concurrency` are the
+/// parameters NekoBox and v2rayN add; `padding` is negotiated by the protocol
+/// itself and has no setting.
+fn parse_naive(u: &Url) -> Result<Proxy, String> {
+    let port = if u.port.is_some() { u.port_u16()? } else { 443 };
+    let (username, password) = split_userpass(u.user.as_deref(), false);
+    let insecure_concurrency = match u.q(&["insecure-concurrency"]) {
+        Some(c) => Some(
+            c.parse()
+                .map_err(|_| format!("invalid insecure-concurrency `{c}`"))?,
+        ),
+        None => None,
+    };
+    let protocol = Protocol::Naive {
+        username: username.filter(|x| !x.is_empty()),
+        password: password.filter(|x| !x.is_empty()),
+        extra_headers: u
+            .q(&["extra-headers"])
+            .map(|h| super::header_lines(&h))
+            .unwrap_or_default(),
+        insecure_concurrency,
+        quic: u.scheme == "naive+quic",
+        quic_congestion_control: None,
+        udp_over_tcp: None,
+        udp_over_tcp_version: None,
+    };
+    let mut p = proxy(u.name(port), u.host.clone(), port, protocol);
+    p.tls = Some(Tls {
+        enabled: true,
+        sni: u.q(&["sni"]),
+        ..Default::default()
+    });
     Ok(p)
 }
 

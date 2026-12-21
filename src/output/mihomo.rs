@@ -174,7 +174,25 @@ const FOREIGN_RULE_TYPES: &[&str] = &[
 /// and turns group types mihomo lacks into the closest one, so the config
 /// still loads. Everything is reported.
 fn drop_foreign_items(cfg: &mut Config, d: &mut Diagnostics) {
-    use crate::diag::{Kind, group_loc, rule_loc};
+    use crate::diag::{Kind, group_loc, proxy_loc, rule_loc};
+    // NaiveProxy is only in mihomo Alpha builds so far, and a release kernel
+    // rejects the whole config over one proxy of a type it does not know.
+    let nodes = cfg.proxies.len();
+    cfg.proxies.retain(|p| {
+        let naive = matches!(p.protocol, Protocol::Naive { .. });
+        if naive {
+            d.error(
+                Kind::Unsupported,
+                proxy_loc(&p.name),
+                None,
+                "node dropped: released mihomo has no NaiveProxy (only Alpha builds do) and would reject the whole config; use the sing-box target",
+            );
+        }
+        !naive
+    });
+    if cfg.proxies.len() < nodes {
+        crate::input::fix_references(cfg, d);
+    }
     fn foreign(m: &Matcher) -> Option<String> {
         match m {
             Matcher::Other(t, _)
@@ -699,6 +717,39 @@ pub fn proxy_map(p: &Proxy) -> Map {
             put_s(&mut m, "port-range", port_range);
             put_s(&mut m, "multiplexing", multiplexing);
         }
+        // mihomo Alpha's `naive` proxy; the mihomo target drops these nodes
+        // until a release has it (see `drop_foreign_items`)
+        Protocol::Naive {
+            username,
+            password,
+            extra_headers,
+            insecure_concurrency,
+            quic,
+            quic_congestion_control: _,
+            udp_over_tcp,
+            udp_over_tcp_version,
+        } => {
+            put_s(&mut m, "username", username);
+            put_s(&mut m, "password", password);
+            if *quic {
+                m.push(("protocol".into(), Value::str("quic")));
+            }
+            if !extra_headers.is_empty() {
+                let lines: Vec<String> = extra_headers
+                    .iter()
+                    .map(|(k, v)| format!("{k}: {v}"))
+                    .collect();
+                m.push(("extra-headers".into(), Value::str(lines.join("\r\n"))));
+            }
+            put_n(&mut m, "insecure-concurrency", *insecure_concurrency);
+            put_b(&mut m, "udp-over-tcp", *udp_over_tcp);
+            put_n(&mut m, "udp-over-tcp-version", *udp_over_tcp_version);
+            put_s(
+                &mut m,
+                "ca",
+                &p.tls.as_ref().and_then(|t| t.certificate.clone()),
+            );
+        }
         Protocol::Direct | Protocol::Other { .. } => {}
     }
     put_b(&mut m, "udp", p.udp);
@@ -710,6 +761,7 @@ pub fn proxy_map(p: &Proxy) -> Map {
                 | Protocol::Hysteria2 { .. }
                 | Protocol::Tuic { .. }
                 | Protocol::AnyTls { .. }
+                | Protocol::Naive { .. }
         );
         if t.enabled && !implicit {
             m.push(("tls".into(), Value::bool(true)));

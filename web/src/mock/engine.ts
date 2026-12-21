@@ -40,7 +40,7 @@ const ALL = set('ss', 'ssr', 'vmess', 'vless', 'trojan', 'hysteria', 'hysteria2'
 export const CAPS: Record<TargetId, Caps> = {
   mihomo: { protocols: ALL, ss2022: true },
   'sing-box': {
-    protocols: set('ss', 'vmess', 'vless', 'trojan', 'hysteria', 'hysteria2', 'tuic', 'anytls', 'wireguard', 'socks', 'http', 'ssh'),
+    protocols: set('ss', 'vmess', 'vless', 'trojan', 'hysteria', 'hysteria2', 'tuic', 'anytls', 'naive', 'wireguard', 'socks', 'http', 'ssh'),
     ss2022: true,
   },
   xray: {
@@ -66,8 +66,8 @@ export const CAPS: Record<TargetId, Caps> = {
     ss2022: true,
   },
   egern: { protocols: set('ss', 'vmess', 'vless', 'trojan', 'hysteria2', 'tuic', 'anytls', 'wireguard', 'socks', 'http'), ss2022: true },
-  v2ray: { protocols: set('ss', 'vmess', 'vless', 'trojan', 'hysteria2', 'tuic', 'anytls', 'wireguard', 'socks', 'http'), ss2022: true },
-  uri: { protocols: set('ss', 'ssr', 'vmess', 'vless', 'trojan', 'hysteria', 'hysteria2', 'tuic', 'anytls', 'wireguard', 'socks', 'http'), ss2022: true },
+  v2ray: { protocols: set('ss', 'vmess', 'vless', 'trojan', 'hysteria2', 'tuic', 'anytls', 'naive', 'wireguard', 'socks', 'http'), ss2022: true },
+  uri: { protocols: set('ss', 'ssr', 'vmess', 'vless', 'trojan', 'hysteria', 'hysteria2', 'tuic', 'anytls', 'naive', 'wireguard', 'socks', 'http'), ss2022: true },
 };
 
 const PROTO_LABEL: Record<string, string> = {
@@ -80,6 +80,7 @@ const PROTO_LABEL: Record<string, string> = {
   hysteria2: 'Hysteria2',
   tuic: 'TUIC',
   anytls: 'AnyTLS',
+  naive: 'NaiveProxy',
   wireguard: 'WireGuard',
   socks: 'SOCKS5',
   http: 'HTTP',

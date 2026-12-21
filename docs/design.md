@@ -36,9 +36,9 @@
 `Config` 是与客户端无关的整份配置：
 
 - `proxies: Vec<Proxy>`：节点。`Proxy` 由名称、`Protocol`、拨号选项 `Dial`（interface、routing-mark、tfo、mptcp、ip-version、dialer-proxy）、`Transport`、`Tls` 组成。
-  - `Protocol` 覆盖 Shadowsocks（含 obfs、v2ray-plugin、shadow-tls 等插件 `SsPlugin`）、ShadowsocksR、VMess、VLESS（含 flow）、Trojan、Hysteria、Hysteria2（含端口跳跃）、TUIC、AnyTLS、WireGuard、SSH、SOCKS、HTTP、Snell、Mieru，以及 `Other`（未知类型原样保留，留给支持它的目标）。
+  - `Protocol` 覆盖 Shadowsocks（含 obfs、v2ray-plugin、shadow-tls 等插件 `SsPlugin`）、ShadowsocksR、VMess、VLESS（含 flow）、Trojan、Hysteria、Hysteria2（含端口跳跃）、TUIC、AnyTLS、NaiveProxy、WireGuard、SSH、SOCKS、HTTP、Snell、Mieru，以及 `Other`（未知类型原样保留，留给支持它的目标）。
   - `Transport`：ws、httpupgrade、grpc、http/h2、xhttp、quic。
-  - `Tls`：SNI、ALPN、跳过校验、uTLS 指纹、证书指纹、Reality、ECH、客户端证书。
+  - `Tls`：SNI、ALPN、跳过校验、uTLS 指纹、证书指纹、Reality、ECH、客户端证书，以及 NaiveProxy 信任的服务器证书。
 - `groups: Vec<Group>`：策略组。`GroupKind` 有 select、url-test、fallback、load-balance（含策略）、relay、`Other`。
 - `rules: Vec<Rule>`：规则。`Matcher` 覆盖 mihomo 的全部常见匹配项（DOMAIN 系、GEOSITE/GEOIP、IP-CIDR、ASN、端口、进程、UID、网络、DSCP、RULE-SET、AND/OR/NOT 等），以及 sub-rules。
 - `rule_providers`、`proxy_providers`：规则集和远程节点列表（代理集合）。
