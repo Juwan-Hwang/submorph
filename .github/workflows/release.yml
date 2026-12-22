@@ -212,9 +212,10 @@ jobs:
       # Trusted Publishing: npm 11.5.1 or later is needed (`npm install -g
       # npm@latest` in a step before this one); then drop NODE_AUTH_TOKEN.
       # Provenance is then added without --provenance.
+      # The ./ keeps npm from reading dist/x.tgz as a GitHub user/repo.
       - name: npm publish
         if: steps.exists.outputs.published != 'true'
-        run: npm publish dist/*.tgz --provenance --access public
+        run: npm publish ./dist/*.tgz --provenance --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
