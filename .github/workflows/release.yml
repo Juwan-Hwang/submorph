@@ -153,9 +153,11 @@ jobs:
     needs: [check, npm-package, binaries]
     runs-on: ubuntu-latest
     environment: release
-    # Trusted Publishing: add `id-token: write` here (see the step below).
+    # Trusted Publishing (OIDC): crates.io trusts this repository, workflow
+    # release.yml and environment `release`; no token is stored.
     permissions:
       contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust
@@ -170,15 +172,14 @@ jobs:
             "https://crates.io/api/v1/crates/submorph/$v")
           echo "crates.io answered $code for submorph $v"
           echo "published=$([ "$code" = 200 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-      # Trusted Publishing: replace the env below with a token from
-      #   - uses: rust-lang/crates-io-auth-action@v1
-      #     id: auth
-      # and set CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}.
+      - uses: rust-lang/crates-io-auth-action@v1
+        if: steps.exists.outputs.published != 'true'
+        id: auth
       - name: cargo publish
         if: steps.exists.outputs.published != 'true'
         run: cargo publish -p submorph --locked
         env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
 
   publish-npm:
     name: Publish to npm
@@ -187,8 +188,8 @@ jobs:
     environment: release
     permissions:
       contents: read
-      # npm provenance (and later Trusted Publishing) signs with the
-      # workflow's OIDC token.
+      # Trusted Publishing (OIDC) authenticates the publish and signs
+      # provenance; no token is stored.
       id-token: write
     steps:
       - uses: actions/setup-node@v7
@@ -209,15 +210,14 @@ jobs:
           else
             echo "published=false" >> "$GITHUB_OUTPUT"
           fi
-      # Trusted Publishing: npm 11.5.1 or later is needed (`npm install -g
-      # npm@latest` in a step before this one); then drop NODE_AUTH_TOKEN.
-      # Provenance is then added without --provenance.
+      # Trusted Publishing needs npm 11.5.1 or later.
+      - name: Update npm
+        if: steps.exists.outputs.published != 'true'
+        run: npm install -g npm@latest && npm --version
       # The ./ keeps npm from reading dist/x.tgz as a GitHub user/repo.
       - name: npm publish
         if: steps.exists.outputs.published != 'true'
-        run: npm publish ./dist/*.tgz --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish ./dist/*.tgz --access public
 
   github-release:
     name: GitHub Release
