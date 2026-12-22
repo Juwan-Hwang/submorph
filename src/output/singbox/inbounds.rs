@@ -23,6 +23,10 @@ pub(super) struct Inbounds {
     pub rules: Vec<(String, Rule)>,
     /// Inbound tags by mihomo inbound type (`MIXED`, `SOCKS5`...), for `IN-TYPE`.
     pub by_type: HashMap<&'static str, Vec<String>>,
+    /// `hijack-dns` route rules for TUN listeners bound to a policy, which
+    /// go before [`Inbounds::rules`]: mihomo answers a TUN's DNS before the
+    /// listener's `proxy` or `rule` sees it.
+    pub hijack: Vec<J>,
 }
 
 /// mihomo settings outside the typed IR that decide the inbounds.
@@ -403,8 +407,15 @@ impl Builder<'_> {
         let listen = str_of(&mut m, "listen").unwrap_or_else(|| "0.0.0.0".into());
         let proxy = str_of(&mut m, "proxy");
         let rule = str_of(&mut m, "rule");
+        let mut dns = Vec::new();
         let ib = if ty == "tun" {
-            Ok(self.tun_listener(std::mem::take(&mut m), &loc))
+            let (ib, d) = self.tun_listener(
+                std::mem::take(&mut m),
+                &loc,
+                proxy.is_some() || rule.is_some(),
+            );
+            dns = d;
+            Ok(ib)
         } else {
             match port.and_then(|p| u16::try_from(p).ok()).filter(|&p| p > 0) {
                 Some(port) => self.port_listener(&ty, sb_type, &listen, port, &mut m, &loc),
@@ -430,6 +441,10 @@ impl Builder<'_> {
         let tag = self.claim_tag(&name, &loc);
         ib["tag"] = json!(tag);
         self.push(in_type, ib);
+        for mut r in dns {
+            r["inbound"] = json!([tag]);
+            self.out.hijack.push(r);
+        }
         match (proxy, rule) {
             (Some(p), rule) => {
                 if rule.is_some() {
@@ -621,7 +636,9 @@ impl Builder<'_> {
 
     /// A TUN listener: mihomo's `tun` settings under a name. Its tag is set
     /// by the caller.
-    fn tun_listener(&mut self, m: Map, loc: &str) -> J {
+    /// A TUN listener, and the `hijack-dns` rules (without `inbound`) that
+    /// keep its DNS answered locally when it is `bound` to a policy.
+    fn tun_listener(&mut self, m: Map, loc: &str, bound: bool) -> (J, Vec<J>) {
         let t = crate::input::clash::parse_tun(Value::Map(m));
         for (k, _) in &t.extra {
             self.d.warn(
@@ -631,21 +648,125 @@ impl Builder<'_> {
                 format!("sing-box's tun inbound has no `{k}` setting"),
             );
         }
-        if !t.dns_hijack.is_empty() {
-            self.d.info(
-                Kind::Approximated,
-                loc,
-                Some("dns-hijack"),
-                "DNS is hijacked by a route rule for every inbound",
-            );
+        let ib = tun(&t, "");
+        if !bound {
+            if !t.dns_hijack.is_empty() {
+                self.d.info(
+                    Kind::Approximated,
+                    loc,
+                    Some("dns-hijack"),
+                    "DNS is hijacked by a route rule for every inbound",
+                );
+            }
+            return (ib, Vec::new());
         }
-        tun(&t, "")
+        let addrs: Vec<String> = ib["address"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|a| Some(a.as_str()?.to_string()))
+            .collect();
+        match hijack_rules(&t.dns_hijack, &addrs) {
+            Ok(rules) => (ib, rules),
+            Err(e) => {
+                self.d.warn(Kind::FieldDropped, loc, Some("dns-hijack"), e);
+                (ib, hijack_rules(&[], &addrs).unwrap_or_default())
+            }
+        }
     }
+}
+
+/// The DNS a mihomo TUN answers itself (`listener/sing_tun/server.go`
+/// `New`, `listener/sing_tun/dns.go` `ShouldHijackDns`, v1.19.35), as
+/// sing-box `hijack-dns` rules: each `dns-hijack` address (`any` meaning
+/// any address on port 53), and port 53 of the address after each of the
+/// TUN's own.
+fn hijack_rules(dns_hijack: &[String], tun_addrs: &[impl AsRef<str>]) -> Result<Vec<J>, String> {
+    let mut any = false;
+    let mut exact: Vec<(std::net::IpAddr, u16)> = Vec::new();
+    for raw in dns_hijack {
+        let d = raw.split_once("://").map_or(raw.as_str(), |(_, a)| a);
+        let d = d.replacen("any", "0.0.0.0", 1);
+        let ap: std::net::SocketAddr = d
+            .parse()
+            .map_err(|_| format!("{raw:?} is not an address and port; not hijacked"))?;
+        if ap.ip().is_unspecified() {
+            any = true;
+        } else {
+            exact.push((ap.ip(), ap.port()));
+        }
+    }
+    for a in tun_addrs {
+        let ip = a.as_ref().split('/').next().unwrap_or_default();
+        let next = match ip.parse::<std::net::IpAddr>() {
+            Ok(std::net::IpAddr::V4(v)) => {
+                std::net::Ipv4Addr::from(u32::from(v).wrapping_add(1)).into()
+            }
+            Ok(std::net::IpAddr::V6(v)) => {
+                std::net::Ipv6Addr::from(u128::from(v).wrapping_add(1)).into()
+            }
+            Err(_) => continue,
+        };
+        exact.push((next, 53));
+    }
+    let hijack = |m: J| {
+        let mut r = m;
+        r["action"] = json!("hijack-dns");
+        r
+    };
+    if any {
+        exact.retain(|(_, p)| *p != 53);
+    }
+    let mut out: Vec<J> = Vec::new();
+    if any {
+        out.push(hijack(json!({"port": 53})));
+    }
+    let mut ports: Vec<u16> = exact.iter().map(|(_, p)| *p).collect();
+    ports.sort_unstable();
+    ports.dedup();
+    for port in ports {
+        let cidrs: Vec<String> = exact
+            .iter()
+            .filter(|(_, p)| *p == port)
+            .map(|(ip, _)| match ip {
+                std::net::IpAddr::V4(_) => format!("{ip}/32"),
+                std::net::IpAddr::V6(_) => format!("{ip}/128"),
+            })
+            .collect();
+        out.push(hijack(json!({"ip_cidr": cidrs, "port": port})));
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tun_dns_is_hijacked_where_mihomo_hijacks_it() {
+        let r = hijack_rules(
+            &[
+                "any:53".into(),
+                "tcp://8.8.8.8:53".into(),
+                "1.1.1.1:5353".into(),
+            ],
+            &["172.19.0.1/30", "fdfe:dcba:9876::1/126"],
+        )
+        .unwrap();
+        assert_eq!(
+            r,
+            [
+                json!({"port": 53, "action": "hijack-dns"}),
+                json!({"ip_cidr": ["1.1.1.1/32"], "port": 5353, "action": "hijack-dns"}),
+            ]
+        );
+        let r = hijack_rules(&[], &["198.18.0.1/16"]).unwrap();
+        assert_eq!(
+            r,
+            [json!({"ip_cidr": ["198.18.0.2/32"], "port": 53, "action": "hijack-dns"})]
+        );
+        assert!(hijack_rules(&["nonsense".into()], &[] as &[&str]).is_err());
+    }
 
     #[test]
     fn host_ports_split() {

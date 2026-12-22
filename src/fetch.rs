@@ -10,7 +10,9 @@
 //! [`convert_sources`] also downloads the proxy providers a target cannot
 //! read, so their nodes are written into the output (see
 //! [`crate::ConvertOptions::proxy_provider_contents`]); provider URLs go
-//! through the same guard.
+//! through the same guard, with the provider's `header`. `file` providers
+//! are read only when [`FetchOptions::provider_dir`] is set (the CLI sets
+//! it, the server never does).
 //!
 //! ```no_run
 //! use submorph::fetch::{FetchOptions, convert_sources, fetch};
@@ -25,7 +27,11 @@
 
 use std::io::Read;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
+use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
+
+use crate::diag::{Diagnostics, Kind};
+use crate::value::Value;
 
 /// Default `User-Agent`: exactly what mihomo sends (see
 /// [`crate::user_agents`]). Many providers pick the format by user agent;
@@ -48,6 +54,16 @@ pub struct FetchOptions {
     /// Refuse loopback, private, link-local, metadata and other
     /// non-public addresses (on for the server, off for the CLI).
     pub block_private: bool,
+    /// Further request headers. A `User-Agent` here replaces
+    /// [`user_agent`](Self::user_agent); a header [`sendable_header`]
+    /// refuses is not sent. [`fetch_proxy_providers`] sets a provider's
+    /// `header` here.
+    pub headers: Vec<(String, String)>,
+    /// Where `file` proxy providers are read from, as mihomo's home
+    /// directory (`-d`): a relative `path` is taken from here, and a path
+    /// outside it is refused, as mihomo refuses it. `None` (the default)
+    /// reads no local files.
+    pub provider_dir: Option<PathBuf>,
 }
 
 impl Default for FetchOptions {
@@ -58,6 +74,8 @@ impl Default for FetchOptions {
             max_bytes: 16 << 20,
             max_redirects: 5,
             block_private: false,
+            headers: Vec::new(),
+            provider_dir: None,
         }
     }
 }
@@ -219,6 +237,39 @@ fn header(r: &ureq::Response, name: &str) -> Option<String> {
     r.header(name).map(str::to_string)
 }
 
+/// Why a request header is not sent, or `None` when it is. Not sent:
+/// `Host` (the URL names the host; Go's HTTP client, which mihomo uses,
+/// ignores it too), the framing and hop-by-hop headers HTTP/1.1 leaves to
+/// the connection (`Content-Length`, `Transfer-Encoding`, `Connection`,
+/// `Keep-Alive`, `TE`, `Trailer`, `Upgrade`, `Proxy-*`), and
+/// `Accept-Encoding` (submorph asks only for what it can decode).
+pub fn sendable_header(name: &str) -> Option<&'static str> {
+    let n = name.to_ascii_lowercase();
+    match n.as_str() {
+        "host" => Some("the request goes to the host the URL names"),
+        "accept-encoding" => Some("submorph asks only for the encodings it can decode"),
+        "content-length" | "transfer-encoding" | "trailer" => {
+            Some("a request without a body has no framing to set")
+        }
+        "connection" | "keep-alive" | "te" | "upgrade" => {
+            Some("it is about the connection, which submorph manages")
+        }
+        _ if n.starts_with("proxy-") => Some("it is meant for a proxy, and none is used"),
+        _ => None,
+    }
+}
+
+/// Headers Go's HTTP client (and so mihomo) drops when a redirect leaves
+/// the original host and its subdomains.
+const SENSITIVE: &[&str] = &["authorization", "www-authenticate", "cookie", "cookie2"];
+
+/// Whether `to` is `from` or one of its subdomains (Go's rule for keeping
+/// credentials across a redirect).
+fn same_site(from: &str, to: &str) -> bool {
+    let (from, to) = (from.to_ascii_lowercase(), to.to_ascii_lowercase());
+    to == from || to.ends_with(&format!(".{from}"))
+}
+
 /// Fetches `url`, following redirects and enforcing the limits.
 pub fn fetch(url: &str, o: &FetchOptions) -> Result<Fetched, FetchError> {
     let block = o.block_private;
@@ -229,8 +280,37 @@ pub fn fetch(url: &str, o: &FetchOptions) -> Result<Fetched, FetchError> {
         .resolver(move |netloc: &str| resolve(netloc, block))
         .build();
     let mut current = check_url(url)?;
+    let origin = current.host_str().unwrap_or_default().to_string();
+    // several values of one header are sent as one line, which HTTP treats
+    // the same (RFC 9110, 5.3); cookies are joined the way RFC 6265 asks
+    let mut headers: Vec<(String, String)> = Vec::new();
+    for (k, v) in o
+        .headers
+        .iter()
+        .filter(|(k, _)| sendable_header(k).is_none())
+    {
+        match headers.iter_mut().find(|(n, _)| n.eq_ignore_ascii_case(k)) {
+            Some((n, joined)) => {
+                let sep = if n.eq_ignore_ascii_case("cookie") {
+                    "; "
+                } else {
+                    ", "
+                };
+                joined.push_str(sep);
+                joined.push_str(v);
+            }
+            None => headers.push((k.clone(), v.clone())),
+        }
+    }
     for _ in 0..=o.max_redirects {
-        let res = match agent.request_url("GET", &current).call() {
+        let crossed = !same_site(&origin, current.host_str().unwrap_or_default());
+        let mut rq = agent.request_url("GET", &current);
+        for (k, v) in &headers {
+            if !(crossed && SENSITIVE.contains(&k.to_ascii_lowercase().as_str())) {
+                rq = rq.set(k, v);
+            }
+        }
+        let res = match rq.call() {
             Ok(r) => r,
             Err(ureq::Error::Status(code, _)) => return Err(FetchError::Status(code)),
             Err(ureq::Error::Transport(t)) => {
@@ -345,30 +425,62 @@ pub const MAX_PROXY_PROVIDERS: usize = 16;
 const PROVIDER_FETCHES_AT_ONCE: usize = 8;
 
 /// Downloads the `http` proxy providers in `cfg` that `target` cannot read
-/// itself, as [`crate::ConvertOptions::proxy_provider_contents`]. A failed
-/// download is reported in `d`; that provider stays for the target to report.
+/// itself, as [`crate::ConvertOptions::proxy_provider_contents`], each with
+/// its `header` (a `User-Agent` there replaces [`FetchOptions::user_agent`],
+/// as in mihomo). With [`FetchOptions::provider_dir`] set, `file` providers
+/// are read from there too. A provider that cannot be loaded is reported in
+/// `d` and stays for the target to report.
 pub fn fetch_proxy_providers(
     cfg: &crate::Config,
     target: &dyn crate::Target,
     o: &FetchOptions,
-    d: &mut crate::Diagnostics,
+    d: &mut Diagnostics,
 ) -> Vec<(String, Vec<u8>)> {
-    let mut wanted = crate::proxy_providers::to_fetch(cfg, &|k| target.reads_proxy_providers(k));
-    for (name, _) in wanted.iter().skip(MAX_PROXY_PROVIDERS) {
+    let mut out = Vec::new();
+    let mut wanted = Vec::new();
+    for (name, v, kind) in
+        crate::proxy_providers::to_load(cfg, &|k| target.reads_proxy_providers(k))
+    {
+        let loc = format!("proxy-provider {name:?}");
+        match kind.as_str() {
+            "http" => {
+                let Some(url) = v.get("url").and_then(Value::as_string) else {
+                    continue;
+                };
+                let mut po = o.clone();
+                po.headers.extend(provider_headers(v, &loc, d));
+                wanted.push((name, url, po));
+            }
+            "file" => {
+                if let Some(dir) = &o.provider_dir {
+                    match read_file_provider(v, dir, o.max_bytes) {
+                        Ok(body) => out.push((name.to_string(), body)),
+                        Err(e) => d.warn(
+                            Kind::Unsupported,
+                            loc,
+                            Some("path"),
+                            format!("could not be read ({e})"),
+                        ),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for (name, ..) in wanted.iter().skip(MAX_PROXY_PROVIDERS) {
         d.warn(
-            crate::Kind::Unsupported,
+            Kind::Unsupported,
             format!("proxy-provider {name:?}"),
             None,
             format!("not downloaded: at most {MAX_PROXY_PROVIDERS} proxy providers are downloaded for one conversion"),
         );
     }
     wanted.truncate(MAX_PROXY_PROVIDERS);
-    let mut out = Vec::new();
     for batch in wanted.chunks(PROVIDER_FETCHES_AT_ONCE) {
         let results: Vec<Result<Fetched, FetchError>> = std::thread::scope(|s| {
             let hs: Vec<_> = batch
                 .iter()
-                .map(|(_, url)| s.spawn(move || fetch(url, o)))
+                .map(|(_, url, po)| s.spawn(move || fetch(url, po)))
                 .collect();
             hs.into_iter()
                 .map(|h| {
@@ -378,11 +490,11 @@ pub fn fetch_proxy_providers(
                 })
                 .collect()
         });
-        for ((name, _), r) in batch.iter().zip(results) {
+        for ((name, ..), r) in batch.iter().zip(results) {
             match r {
-                Ok(f) => out.push((name.clone(), f.body)),
+                Ok(f) => out.push((name.to_string(), f.body)),
                 Err(e) => d.warn(
-                    crate::Kind::Unsupported,
+                    Kind::Unsupported,
                     format!("proxy-provider {name:?}"),
                     Some("url"),
                     format!("could not be downloaded ({e})"),
@@ -391,6 +503,114 @@ pub fn fetch_proxy_providers(
         }
     }
     out
+}
+
+/// A provider's `header` (mihomo: a map of names to lists of values) as
+/// request headers. A header that cannot or must not be sent is reported.
+fn provider_headers(v: &Value, loc: &str, d: &mut Diagnostics) -> Vec<(String, String)> {
+    let Some(h) = v.get("header") else {
+        return Vec::new();
+    };
+    let Some(map) = h.as_map() else {
+        d.warn(
+            Kind::FieldDropped,
+            loc,
+            Some("header"),
+            "not a mapping of header names to lists of values; not sent",
+        );
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (k, vals) in map {
+        let field = format!("header.{k}");
+        let valid_name = !k.is_empty()
+            && k.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b));
+        if !valid_name {
+            d.warn(
+                Kind::FieldDropped,
+                loc,
+                Some(&field),
+                "not a valid header name; not sent",
+            );
+            continue;
+        }
+        if let Some(why) = sendable_header(k) {
+            d.info(
+                Kind::FieldDropped,
+                loc,
+                Some(&field),
+                format!("not sent: {why}"),
+            );
+            continue;
+        }
+        let list = match vals {
+            Value::Seq(items) => items.iter().filter_map(Value::as_string).collect(),
+            other => other.as_string().into_iter().collect::<Vec<_>>(),
+        };
+        for val in list {
+            if val.chars().any(|c| c.is_control() && c != '\t') {
+                d.warn(
+                    Kind::FieldDropped,
+                    loc,
+                    Some(&field),
+                    "a value with a line break or control character cannot be sent; not sent",
+                );
+                continue;
+            }
+            out.push((k.clone(), val));
+        }
+    }
+    out
+}
+
+/// `path` with `.` and `..` worked out without touching the disk, as Go's
+/// `filepath.Clean` does (which mihomo's path check relies on).
+fn clean(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push(c);
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Reads a `file` provider the way mihomo does (`constant/path.go`
+/// `Resolve` and `IsSafePath`): a relative `path` is taken from `dir`, and a
+/// path that ends up outside `dir` is refused.
+fn read_file_provider(v: &Value, dir: &Path, max_bytes: usize) -> Result<Vec<u8>, String> {
+    let raw = v
+        .get("path")
+        .and_then(Value::as_string)
+        .filter(|p| !p.is_empty())
+        .ok_or("it has no `path`")?;
+    let dir = clean(dir);
+    let path = clean(&dir.join(&raw));
+    if !path.starts_with(&dir) {
+        return Err(format!(
+            "{raw:?} is outside {}, the directory providers are read from; mihomo refuses such a path too",
+            dir.display()
+        ));
+    }
+    let f = std::fs::File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut body = Vec::new();
+    f.take(max_bytes as u64 + 1)
+        .read_to_end(&mut body)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    if body.len() > max_bytes {
+        return Err(format!(
+            "{} is over the {max_bytes} byte limit",
+            path.display()
+        ));
+    }
+    Ok(body)
 }
 
 /// [`crate::convert_sources`], downloading the proxy providers the target
@@ -569,6 +789,148 @@ mod tests {
         assert!(resolve("169.254.169.254:80", true).is_err());
         assert!(resolve("127.0.0.1:80", false).is_ok());
         assert_eq!(resolve("1.1.1.1:443", true).unwrap().len(), 1);
+    }
+
+    /// Answers every request with `answer(request head)`, once per connection.
+    fn serve(answer: impl Fn(&str) -> String + Send + 'static) -> std::net::SocketAddr {
+        use std::io::Write;
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                let Ok(mut s) = s else { continue };
+                let mut buf = [0u8; 4096];
+                let n = s.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+                let _ = s.write_all(answer(&head).as_bytes());
+            }
+        });
+        addr
+    }
+
+    fn ok(body: &str) -> String {
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    #[test]
+    fn headers_are_sent_and_credentials_stay_on_their_site() {
+        // echoes the headers that matter back as the body
+        let b = serve(|head| {
+            let keep: Vec<&str> = head
+                .lines()
+                .filter(|l| {
+                    ["authorization", "cookie", "x-token", "user-agent", "host:"]
+                        .iter()
+                        .any(|k| l.starts_with(k))
+                })
+                .collect();
+            ok(&keep.join("|"))
+        });
+        let a = serve(move |_| {
+            format!(
+                "HTTP/1.1 302 Found\r\nLocation: http://localhost:{}/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                b.port()
+            )
+        });
+        let o = FetchOptions {
+            headers: vec![
+                ("Authorization".into(), "Bearer t".into()),
+                ("Cookie".into(), "a=1".into()),
+                ("cookie".into(), "b=2".into()),
+                ("X-Token".into(), "x".into()),
+                ("X-Token".into(), "y".into()),
+                ("User-Agent".into(), "custom/1".into()),
+                ("Host".into(), "evil.example.com".into()),
+                ("Transfer-Encoding".into(), "chunked".into()),
+            ],
+            ..FetchOptions::default()
+        };
+        let same = String::from_utf8(fetch(&format!("http://{b}/"), &o).unwrap().body).unwrap();
+        assert_eq!(
+            same,
+            format!(
+                "host: {b}|authorization: bearer t|cookie: a=1; b=2|x-token: x, y|user-agent: custom/1"
+            )
+        );
+        // redirected to another host: like Go's client, no credentials
+        let moved = String::from_utf8(fetch(&format!("http://{a}/"), &o).unwrap().body).unwrap();
+        assert_eq!(
+            moved,
+            format!(
+                "host: localhost:{}|x-token: x, y|user-agent: custom/1",
+                b.port()
+            )
+        );
+        assert!(same_site("example.com", "sub.example.com"));
+        assert!(!same_site("example.com", "badexample.com"));
+    }
+
+    #[test]
+    fn provider_headers_are_read_like_mihomo_and_unsafe_ones_reported() {
+        let (v, _) = crate::yaml::parse(
+            "header:\n  X-Token: [a, b]\n  User-Agent: ua/1\n  Host: [evil]\n  Proxy-Authorization: [x]\n  'bad name': [x]\n  X-Bad: [\"a\\r\\nInjected: 1\"]\n",
+            crate::yaml::Limits::default(),
+        )
+        .unwrap();
+        let mut d = Diagnostics::default();
+        let h = provider_headers(&v, "p", &mut d);
+        assert_eq!(
+            h,
+            [
+                ("X-Token".to_string(), "a".to_string()),
+                ("X-Token".into(), "b".into()),
+                ("User-Agent".into(), "ua/1".into())
+            ]
+        );
+        let fields: Vec<&str> = d.items.iter().filter_map(|x| x.field.as_deref()).collect();
+        assert_eq!(
+            fields,
+            [
+                "header.Host",
+                "header.Proxy-Authorization",
+                "header.bad name",
+                "header.X-Bad"
+            ]
+        );
+    }
+
+    #[test]
+    fn file_providers_resolve_like_mihomo() {
+        let dir = std::env::temp_dir().join(format!("submorph-fp-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("p")).unwrap();
+        std::fs::write(dir.join("p/n.txt"), "x").unwrap();
+        let prov = |path: &str| Value::Map(vec![("path".into(), Value::str(path))]);
+        assert_eq!(
+            read_file_provider(&prov("./p/n.txt"), &dir, 16),
+            Ok(b"x".to_vec())
+        );
+        assert_eq!(
+            read_file_provider(&prov("p/../p/n.txt"), &dir, 16),
+            Ok(b"x".to_vec())
+        );
+        let abs = dir.join("p/n.txt");
+        assert_eq!(
+            read_file_provider(&prov(abs.to_str().unwrap()), &dir, 16),
+            Ok(b"x".to_vec())
+        );
+        for outside in ["../n.txt", "p/../../n.txt", "/etc/hostname"] {
+            let e = read_file_provider(&prov(outside), &dir, 16).unwrap_err();
+            assert!(e.contains("mihomo refuses"), "{outside}: {e}");
+        }
+        assert!(
+            read_file_provider(&prov("p/n.txt"), &dir, 0)
+                .unwrap_err()
+                .contains("limit")
+        );
+        assert!(
+            read_file_provider(&Value::Map(vec![]), &dir, 16)
+                .unwrap_err()
+                .contains("no `path`")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

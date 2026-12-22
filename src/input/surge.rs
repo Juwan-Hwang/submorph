@@ -21,7 +21,7 @@
 
 use crate::diag::{Diagnostics, Kind, group_loc, proxy_loc};
 use crate::model::*;
-use crate::value::Value;
+use crate::value::{Map, Value};
 use std::collections::HashMap;
 
 /// `[General]` keys only Loon uses.
@@ -1098,6 +1098,8 @@ impl<'a> Parser<'a> {
             Some(kv.remove(i).1)
         };
         let mut pos_iter = pos.into_iter();
+        // settings the shared model leaves to `extra`, under mihomo's keys
+        let mut extra: Map = Vec::new();
         let mut user_pass = |take: &mut dyn FnMut(&str) -> Option<String>| {
             let pu = pos_iter.next();
             let pp = pos_iter.next();
@@ -1306,6 +1308,12 @@ impl<'a> Parser<'a> {
                     .or_else(|| pos_iter.next())
                     .ok_or("missing `psk`")?;
                 let version = take("version").and_then(|v| v.parse::<u8>().ok());
+                if take("reuse").and_then(|v| truthy(&v)) == Some(true) {
+                    extra.push(("reuse".into(), Value::bool(true)));
+                }
+                if let Some(m) = take("mode").filter(|m| !m.is_empty()) {
+                    extra.push(("mode".into(), Value::str(m)));
+                }
                 Protocol::Snell {
                     psk,
                     version,
@@ -1399,7 +1407,7 @@ impl<'a> Parser<'a> {
             tls,
             udp,
             dial,
-            extra: Vec::new(),
+            extra,
             variants: None,
         })
     }

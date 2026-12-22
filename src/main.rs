@@ -30,9 +30,14 @@ options:
                            are dropped and reported: NaiveProxy needs 1.13,
                            Snell 1.14
       --no-defaults        do not add a group, final rule or port to bare node lists
-      --no-fetch-providers do not download proxy providers; by default those the
-                           target cannot read are downloaded and their nodes
+      --no-fetch-providers do not load proxy providers; by default those the
+                           target cannot read are downloaded (with their
+                           `header`) or read (`file`), and their nodes
                            written into the output
+      --home-dir DIR       where `file` proxy providers are read from, like
+                           mihomo's -d (default: the first input file's
+                           directory; none for stdin and URLs). A path outside
+                           it is refused, as mihomo refuses it
       --diagnostics FMT    text (default, to stderr), json (to stderr) or none
       --strict             exit with status 2 when any item was dropped
       --user-agent UA      User-Agent for URL inputs (default: mihomo's, see
@@ -97,6 +102,7 @@ fn run() -> Result<ExitCode, String> {
     let mut opts = submorph::ConvertOptions::default();
     let mut fetch = submorph::fetch::FetchOptions::default();
     let mut agents: Vec<String> = Vec::new();
+    let mut home_dir = None;
     while let Some(a) = args.next() {
         let mut val = |name: &str| args.next().ok_or_else(|| format!("{name} needs a value"));
         match a.as_str() {
@@ -118,6 +124,7 @@ fn run() -> Result<ExitCode, String> {
             }
             "--no-defaults" => opts.add_defaults = false,
             "--no-fetch-providers" => fetch_providers = false,
+            "--home-dir" => home_dir = Some(std::path::PathBuf::from(val(&a)?)),
             "--strict" => strict = true,
             "--user-agent" => agents.push(val(&a)?),
             "--client" => {
@@ -171,6 +178,19 @@ fn run() -> Result<ExitCode, String> {
     if inputs.iter().filter(|i| *i == "-").count() > 1 {
         return Err("stdin (`-`) can only be read once".into());
     }
+    // mihomo reads `file` providers from its home directory; a config is
+    // usually kept there, so its own directory stands in for it
+    fetch.provider_dir = home_dir
+        .or_else(|| {
+            let first = inputs.iter().find(|i| *i != "-" && !is_url(i))?;
+            let dir = std::path::Path::new(first).parent()?;
+            Some(if dir.as_os_str().is_empty() {
+                ".".into()
+            } else {
+                dir.to_path_buf()
+            })
+        })
+        .and_then(|d| std::path::absolute(d).ok());
     if let Some(first) = agents.first() {
         // proxy providers are downloaded as the first client
         fetch.user_agent.clone_from(first);

@@ -92,6 +92,15 @@ fn health_is_public_and_describes_the_server() {
     assert_eq!(v["name"], "submorph");
     assert_eq!(v["auth"], true);
     assert_eq!(v["shortLinks"], false);
+    // the clients `client=` takes, for the web app's choice
+    assert_eq!(
+        v["clients"][0],
+        json!({"id": "mihomo", "name": "mihomo (Clash.Meta)"})
+    );
+    assert_eq!(
+        v["clients"].as_array().unwrap().len(),
+        crate::user_agents::CLIENTS.len()
+    );
     assert_eq!(r.get_header("Access-Control-Allow-Origin"), Some("*"));
 }
 
@@ -373,6 +382,148 @@ fn api_fetch_returns_the_raw_body_with_the_same_guard() {
         get(&tok, "/api/fetch?url=https%3A%2F%2Fexample.com").status,
         401
     );
+}
+
+#[test]
+fn api_fetch_takes_clients_like_sub_and_merges_several_answers() {
+    let up = upstream_by_agent();
+    let st = state(|s| s.fetch.block_private = false);
+    let url = enc(&format!("{up}/s"));
+    // one client: its answer, unchanged
+    let r = get(&st, &format!("/api/fetch?url={url}&client=sfa"));
+    assert_eq!(r.status, 200, "{}", body(&r));
+    assert!(body(&r).starts_with("{\"outbounds\""), "{}", body(&r));
+    let r = get(
+        &st,
+        &format!("/api/fetch?url={url}&ua={}", enc("SFA/1.0 (sing-box 1.14)")),
+    );
+    assert!(body(&r).contains("cdn.example.com"));
+    // two clients answered differently: merged, every form of the node kept
+    let r = get(
+        &st,
+        &format!("/api/fetch?url={url}&client=mihomo&client=sfi"),
+    );
+    assert_eq!(r.status, 200, "{}", body(&r));
+    let out = body(&r);
+    assert!(
+        out.contains("x-variants") && out.contains("cdn.example.com"),
+        "{out}"
+    );
+    assert_eq!(out.matches("server: sg.example.com").count(), 1, "{out}");
+    assert_eq!(
+        r.get_header("subscription-userinfo"),
+        Some("upload=1; download=2; total=100")
+    );
+    // converted locally, it gives what /sub gives
+    for target in ["sing-box", "mihomo"] {
+        for defaults in [true, false] {
+            let opts = ConvertOptions {
+                add_defaults: defaults,
+                ..ConvertOptions::default()
+            };
+            let local = crate::convert(&out, target, &opts).unwrap();
+            let served = get(
+                &st,
+                &format!(
+                    "/sub?target={target}&url={url}&client=mihomo&client=sfi&add_defaults={}",
+                    u8::from(defaults)
+                ),
+            );
+            assert_eq!(local.output, body(&served), "{target} {defaults}");
+        }
+    }
+    // the provider gives every client the same answer: nothing to merge
+    let links = upstream(vec![("/l", 200, vec![], LINKS.as_bytes().to_vec())]);
+    let r = get(
+        &st,
+        &format!(
+            "/api/fetch?url={}&client=sfa&client=v2rayn",
+            enc(&format!("{links}/l"))
+        ),
+    );
+    assert_eq!(body(&r), LINKS);
+    // same limits as /sub
+    let r = get(&st, &format!("/api/fetch?url={url}&client=nope"));
+    assert_eq!(r.status, 400);
+    assert!(body(&r).contains("unknown client"));
+    let five = "&client=sfa&client=sfi&client=sfm&client=sft&client=v2rayn";
+    assert_eq!(get(&st, &format!("/api/fetch?url={url}{five}")).status, 400);
+    let urls: String = (0..3).map(|_| format!("&url={url}")).collect();
+    let r = get(
+        &st,
+        &format!(
+            "/api/fetch?{}&client=sfa&client=mihomo&client=v2rayn",
+            &urls[1..]
+        ),
+    );
+    assert_eq!(r.status, 400);
+    assert!(body(&r).contains("URLs × user agents"), "{}", body(&r));
+}
+
+#[test]
+fn proxy_provider_headers_are_sent() {
+    // answers /p only to the provider's own token and User-Agent
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let Ok(mut s) = s else { continue };
+            let mut buf = [0u8; 4096];
+            let n = s.read(&mut buf).unwrap_or(0);
+            let head = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+            let ok = head.contains("\r\nx-token: a, b\r\n")
+                && head.contains("\r\nuser-agent: custom/1\r\n")
+                && head.contains(&format!("\r\nhost: {addr}\r\n"));
+            let (status, body) = if ok { (200, LINKS) } else { (403, "no") };
+            let _ = s.write_all(
+                format!(
+                    "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            );
+        }
+    });
+    let config = format!(
+        "proxy-providers:\n  p:\n    type: http\n    url: 'http://{addr}/p'\n    header:\n      X-Token: [a, b]\n      User-Agent: [custom/1]\n      Host: [evil.example.com]\nproxy-groups:\n  - {{name: G, type: select, use: [p]}}\nrules:\n  - MATCH,G\n"
+    );
+    let open = state(|s| s.fetch.block_private = false);
+    let r = req(
+        &open,
+        "POST",
+        "/convert?target=sing-box",
+        vec![],
+        config.into(),
+    );
+    assert_eq!(r.status, 200, "{}", body(&r));
+    assert!(body(&r).contains("jp.example.com"), "{}", body(&r));
+}
+
+#[test]
+fn file_providers_are_never_read_by_the_server() {
+    let dir = std::env::temp_dir().join(format!("submorph-serve-file-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("p.txt"), LINKS).unwrap();
+    let config = format!(
+        "proxy-providers:\n  p: {{type: file, path: '{}'}}\nproxy-groups:\n  - {{name: G, type: select, use: [p]}}\nrules:\n  - MATCH,G\n",
+        dir.join("p.txt").display()
+    );
+    let open = state(|s| s.fetch.block_private = false);
+    let r = req(
+        &open,
+        "POST",
+        "/convert?target=sing-box",
+        vec![],
+        config.into(),
+    );
+    assert_eq!(r.status, 200);
+    assert!(!body(&r).contains("jp.example.com"));
+    assert!(
+        !r.get_header("X-Submorph-Diagnostics")
+            .unwrap()
+            .contains("warning=0")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

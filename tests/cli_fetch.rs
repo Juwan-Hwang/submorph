@@ -15,7 +15,8 @@ const AS_MIHOMO: &str = "proxies:\n  - {name: SG, type: trojan, server: sg.examp
 const AS_SING_BOX: &str = r#"{"outbounds":[{"type":"trojan","tag":"SG","server":"sg.example.com","server_port":443,"password":"pw","tls":{"enabled":true,"server_name":"cdn.example.com","alpn":["h2"]}}]}"#;
 
 /// Serves: /links, /yaml, /ua and /format (body depends on User-Agent), /slow, /big,
-/// /redirect → /links, /gone (404). Records every User-Agent seen.
+/// /redirect → /links, /gone (404), /auth (/links to `X-Token: t` only).
+/// Records every User-Agent seen.
 fn server() -> (String, Arc<Mutex<Vec<String>>>) {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = l.local_addr().unwrap();
@@ -53,6 +54,9 @@ fn server() -> (String, Arc<Mutex<Vec<String>>>) {
                     }
                     "/big" => (200, "", vec![b'a'; 64 * 1024]),
                     "/redirect" => (302, "Location: /links\r\n", Vec::new()),
+                    "/auth" if head.to_ascii_lowercase().contains("\r\nx-token: t\r\n") => {
+                        (200, "", LINKS.into())
+                    }
                     _ => (404, "", b"no".to_vec()),
                 };
                 let head = format!(
@@ -272,5 +276,81 @@ fn proxy_providers_are_downloaded_for_targets_that_cannot_read_them() {
     let (ok, out, _) = run(&["-t", "mihomo", f]);
     assert!(ok && out.contains(&format!("{base}/links")));
     assert_eq!(seen.lock().unwrap().len(), before);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn proxy_providers_are_fetched_with_their_header_and_read_from_files() {
+    let (base, seen) = server();
+    let dir = std::env::temp_dir().join(format!("submorph-cli-hdr-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("providers")).unwrap();
+    std::fs::write(
+        dir.join("providers/jp.txt"),
+        "trojan://pw@jp.example.com:443#JP\n",
+    )
+    .unwrap();
+    let f = dir.join("config.yaml");
+    std::fs::write(
+        &f,
+        format!(
+            "proxy-providers:\n  auth:\n    type: http\n    url: '{base}/auth'\n    header:\n      X-Token: [t]\n      User-Agent: [provider-ua/1]\n  local: {{type: file, path: ./providers/jp.txt}}\n  away: {{type: file, path: ../jp.txt}}\nproxy-groups:\n  - {{name: G, type: select, use: [auth, local, away]}}\nrules:\n  - MATCH,G\n"
+        ),
+    )
+    .unwrap();
+    let f = f.to_str().unwrap();
+    let (ok, out, err) = run(&["-t", "sing-box", f]);
+    assert!(ok, "{err}");
+    // the header reached the provider, and its User-Agent replaced mihomo's
+    assert!(out.contains("hk.example.com"), "{out}\n{err}");
+    assert!(seen.lock().unwrap().iter().any(|ua| ua == "provider-ua/1"));
+    // a relative path is read from the config's directory; one outside it is refused, as mihomo does
+    assert!(out.contains("jp.example.com"), "{out}\n{err}");
+    assert!(
+        err.contains("proxy-provider \"away\" `path`: could not be read (\"../jp.txt\" is outside"),
+        "{err}"
+    );
+
+    // --home-dir takes the place of the config's directory
+    let (_, out, err) = run(&[
+        "-t",
+        "sing-box",
+        "--home-dir",
+        dir.join("providers").to_str().unwrap(),
+        f,
+    ]);
+    assert!(!out.contains("jp.example.com"), "{out}");
+    assert!(
+        err.contains("proxy-provider \"local\" `path`: could not be read"),
+        "{err}"
+    );
+
+    // from stdin there is no directory to read from, unless one is given
+    let stdin = |extra: &[&str]| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_submorph"));
+        c.args(["-t", "sing-box"]).args(extra);
+        c.stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let mut child = c.spawn().unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(&std::fs::read(f).unwrap())
+            .unwrap();
+        let o = child.wait_with_output().unwrap();
+        (
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+            String::from_utf8_lossy(&o.stderr).into_owned(),
+        )
+    };
+    let (out, err) = stdin(&[]);
+    assert!(!out.contains("jp.example.com"));
+    assert!(
+        err.contains("only the submorph CLI reads `file` providers"),
+        "{err}"
+    );
+    let (out, err) = stdin(&["--home-dir", dir.to_str().unwrap()]);
+    assert!(out.contains("jp.example.com"), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }

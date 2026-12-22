@@ -15,6 +15,7 @@
 use crate::ConvertOptions;
 use crate::diag::{Diagnostics, Kind, group_loc, proxy_loc, rule_loc};
 use crate::model::*;
+use crate::value::Value;
 use std::collections::{HashMap, HashSet};
 
 /// Which client the profile is for.
@@ -492,7 +493,7 @@ impl<'a> Renderer<'a> {
             }
         }
         if !self.cfg.proxy_providers.is_empty() {
-            for (name, _) in &self.cfg.proxy_providers {
+            for (name, v) in &self.cfg.proxy_providers {
                 self.d.warn(
                     Kind::Unsupported,
                     format!("proxy-provider {name:?}"),
@@ -501,7 +502,7 @@ impl<'a> Renderer<'a> {
                         "{} cannot read Clash proxy providers (`policy-path` expects {} proxy lines); its nodes are not included ({}, or use the provider's {} subscription link)",
                         self.f.client(),
                         self.f.client(),
-                        crate::proxy_providers::FETCH_HINT,
+                        crate::proxy_providers::hint(v),
                         self.f.client()
                     ),
                 );
@@ -2100,6 +2101,25 @@ impl<'a> Renderer<'a> {
                         a.push(kv("obfs-host", h));
                     }
                 }
+                // kept in `extra` under mihomo's keys
+                let extra = |k: &str| crate::value::get(&p.extra, k);
+                if v >= 4 && extra("reuse").and_then(Value::as_bool) == Some(true) {
+                    if surge {
+                        a.push("reuse=true".into());
+                    } else {
+                        self.d.info(
+                            Kind::FieldDropped,
+                            &loc,
+                            Some("reuse"),
+                            "Surfboard does not reuse Snell connections",
+                        );
+                    }
+                }
+                if v == 6
+                    && let Some(m) = extra("mode").and_then(Value::as_string)
+                {
+                    a.push(kv("mode", &m));
+                }
                 if !surge && v >= 3 {
                     self.udp_relay(p, &mut a, true);
                 }
@@ -2130,11 +2150,22 @@ impl<'a> Renderer<'a> {
         } else {
             self.dial_params(p, &mut a, wireguard);
         }
-        // a WireGuard node's `dns` is read into its [WireGuard] section
-        let extra: Vec<&(String, crate::value::Value)> = p
+        // a WireGuard node's `dns` is read into its [WireGuard] section, and
+        // Snell's `reuse` and v6 `mode` are written above
+        let snell_v6 = matches!(
+            p.protocol,
+            Protocol::Snell {
+                version: Some(6),
+                ..
+            }
+        );
+        let snell = matches!(p.protocol, Protocol::Snell { .. });
+        let extra: Vec<&(String, Value)> = p
             .extra
             .iter()
-            .filter(|(k, _)| !(wireguard && k == "dns"))
+            .filter(|(k, _)| {
+                !(wireguard && k == "dns" || snell && k == "reuse" || snell_v6 && k == "mode")
+            })
             .collect();
         if !extra.is_empty() {
             let keys: Vec<&str> = extra.iter().map(|(k, _)| k.as_str()).collect();

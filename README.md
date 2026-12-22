@@ -161,8 +161,9 @@ them. A name that is taken gets a number (`HK 2`), and the chains
 join the first input's groups that list all of its nodes.
 
 **Fetching as several clients.** Many providers pick the format by
-User-Agent. Give `--user-agent` or `--client` more than once (on `/sub`,
-`ua=` and `client=`) and each URL is fetched once per User-Agent and the
+User-Agent. Give `--user-agent` or `--client` more than once (on `/sub` and
+`/api/fetch`, `ua=` and `client=`; in the web app with a server, "Fetch as")
+and each URL is fetched once per User-Agent and the
 answers merged as above, so every target gets the form its provider wrote
 for it. The default User-Agent is mihomo's. Each `--client` string is
 copied byte for byte from the client's source at its latest release as of
@@ -206,7 +207,8 @@ you see the client send with `--user-agent`.
 sing-box output uses the 1.12 format, which every later release loads:
 `rule_set` instead of the removed `geoip` / `geosite` fields, and the new DNS
 server format. mihomo
-`listeners` and `tunnels` become inbounds. `xray` writes a full Xray-core
+`listeners` and `tunnels` become inbounds; a TUN listener bound to a `proxy`
+or `rule` still answers its own DNS first, as mihomo does. `xray` writes a full Xray-core
 config (v26.11.9 format) with routing, DNS and balancers; for a v2rayN or
 v2rayNG subscription use `v2ray`, the share links. `clash` targets the
 original Clash and Premium cores; `clash-meta` still means mihomo.
@@ -249,15 +251,22 @@ has no v5 client, and Surge says a v5 server is backward compatible with v4
 clients. What it loses is v5's QUIC Proxy Mode (QUIC goes through UDP over TCP
 like other UDP instead), reported on the node; Dynamic Record Sizing is
 server-side and still applies. v1 to v3 have no sing-box client and are
-dropped.
+dropped. Surge's and Loon's `reuse` and Surge's v6 `mode` are read too, and
+written back for Surge and mihomo (Surfboard has no `reuse`, reported).
 
 Proxy providers stay providers where the client reads them (mihomo, and the
 http ones in Stash, Clash, Loon, Quantumult X and Egern). For every other
 client the CLI and `submorph serve` download them and write their nodes into
 the output, with the provider's `filter`, `exclude-filter`, `exclude-type` and
-`override` applied as mihomo would; `--no-fetch-providers` turns that off. The
-web app does not download them: it reports each provider, and any group left
-with only DIRECT.
+`override` applied as mihomo would; `--no-fetch-providers` turns that off.
+An http provider is downloaded with its `header`, sent as mihomo sends it (a
+`User-Agent` there replaces the default; `Host`, `Accept-Encoding` and
+connection headers are not sent, and credentials are not passed to another
+host on a redirect). The CLI also reads `file` providers, from mihomo's home
+directory: `--home-dir`, or by default the first input file's directory; a
+`path` that leads outside it is refused, as mihomo refuses it. `submorph serve`
+never reads local files. The web app does not download providers: it reports
+each one, and any group left with only DIRECT.
 
 ## Quick start
 
@@ -330,9 +339,14 @@ options:
                            are dropped and reported: NaiveProxy needs 1.13,
                            Snell 1.14
       --no-defaults        do not add a group, final rule or port to bare node lists
-      --no-fetch-providers do not download proxy providers; by default those the
-                           target cannot read are downloaded and their nodes
+      --no-fetch-providers do not load proxy providers; by default those the
+                           target cannot read are downloaded (with their
+                           `header`) or read (`file`), and their nodes
                            written into the output
+      --home-dir DIR       where `file` proxy providers are read from, like
+                           mihomo's -d (default: the first input file's
+                           directory; none for stdin and URLs). A path outside
+                           it is refused, as mihomo refuses it
       --diagnostics FMT    text (default, to stderr), json (to stderr) or none
       --strict             exit with status 2 when any item was dropped
       --user-agent UA      User-Agent for URL inputs (default: mihomo's, see
@@ -431,8 +445,8 @@ Environment variables: `SUBMORPH_LISTEN`, `SUBMORPH_TOKEN` and
 | `POST /convert?target=ID` | Raw subscription in the body, config out: `curl --data-binary @sub.yaml`. Same options as `/sub`; proxy providers are downloaded likewise. |
 | `POST /api/convert`, `POST /api/matrix` | The web app's JSON contract; same results as the WebAssembly engine (proxy providers are not downloaded). |
 | `POST /api/short` | `{"link": "<a /sub link or its query>"}` → `{"ok": true, "path": "/s/…"}` |
-| `GET /api/fetch?url=URL` | The raw subscription, unconverted, for the web app when a provider blocks browsers (CORS). |
-| `GET /api/health` | Server info for the web app. Never needs the token. |
+| `GET /api/fetch?url=URL[&url=URL…]` | The subscription, unconverted, for the web app when a provider blocks browsers (CORS) or a client's User-Agent is wanted. Takes `ua=` and `client=` like `/sub`, with the same limits. One answer comes back as the provider sent it; several (more URLs, or clients the provider answers differently) come back merged, as mihomo YAML that keeps every format's form of each node. Passes `subscription-userinfo` through. |
+| `GET /api/health` | Server info for the web app, including the clients `client=` takes. Never needs the token. |
 
 With a token set, `/sub`, `/convert` and `/api/*` require it as `?token=`,
 `Authorization: Bearer` or `X-Submorph-Token`. Outbound fetches only reach
@@ -513,7 +527,7 @@ produced. Options are `addDefaults`, `strict`, `singBoxVersion`,
 | Where you use it | What leaves your device |
 |---|---|
 | Web app, pasted text or opened file | Nothing. Conversion runs in your browser. |
-| Web app, subscription URL | Your browser fetches it directly. If the provider blocks browsers (CORS), the site's server fetches it for you (`/api/fetch`) and returns it unconverted; it sees the URL and the content but logs neither. |
+| Web app, subscription URL | Your browser fetches it directly. If the provider blocks browsers (CORS), or you pick clients under "Fetch as", the site's server fetches it for you (`/api/fetch`) and returns it unconverted (several clients' answers merged); it sees the URL and the content but logs neither. |
 | Auto-update link (`/sub`) | The server that hosts the link fetches and converts your subscription each time a client refreshes. Run your own with `submorph serve` if that matters to you. |
 | Command line | Nothing but your own requests to the subscription URL (and to the proxy providers the target client cannot read), made from your computer. |
 
@@ -551,7 +565,6 @@ SUBMORPH_KERNEL_XRAY=/path/to/xray \
 
 ## Known gaps
 
-- **Not released yet.** Version 0.1.0; no crates.io package or prebuilt binaries.
 - **No client app testing.** Stash, Surge, Surfboard, Quantumult X, Loon,
   Shadowrocket and Egern output is written from their official docs and read
   back by submorph, but hasn't been loaded in the apps themselves.

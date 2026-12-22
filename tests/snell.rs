@@ -309,3 +309,54 @@ fn cli_takes_the_sing_box_version() {
         "{err}"
     );
 }
+
+#[test]
+fn surge_and_loon_snell_keep_reuse_and_the_v6_mode() {
+    let surge = "[Proxy]\nS6 = snell, s.example.com, 443, psk=abcdefghijklmnop, version=6, mode=unshaped, reuse=true\nS4 = snell, s4.example.com, 443, psk=abc, version=4, reuse=true\n";
+    let (j, d) = sb(surge);
+    let s6 = outbound(&j, "S6").unwrap();
+    assert_eq!(
+        (&s6["mode"], &s6["reuse"]),
+        (&json!("unshaped"), &json!(true))
+    );
+    assert_eq!(outbound(&j, "S4").unwrap()["reuse"], json!(true));
+    assert!(diag(&d, "S6", None).is_empty(), "{:?}", d.items);
+    // and back to Surge; Surfboard takes the mode but does not reuse
+    let out = convert(surge, "surge", &ConvertOptions::default()).unwrap();
+    assert!(
+        out.output.contains("version=6, reuse=true, mode=unshaped"),
+        "{}",
+        out.output
+    );
+    assert!(
+        out.output.contains("version=4, reuse=true"),
+        "{}",
+        out.output
+    );
+    assert!(
+        out.diagnostics
+            .items
+            .iter()
+            .all(|x| x.location == "proxy-groups"),
+        "{:?}",
+        out.diagnostics.items
+    );
+    let out = convert(surge, "surfboard", &ConvertOptions::default()).unwrap();
+    assert!(
+        out.output.contains("version=6, mode=unshaped") && !out.output.contains("reuse"),
+        "{}",
+        out.output
+    );
+    assert_eq!(diag(&out.diagnostics, "S4", Some("reuse")).len(), 1);
+    // mihomo names them the same way
+    let out = convert(surge, "mihomo", &ConvertOptions::default()).unwrap();
+    assert!(
+        out.output.contains("reuse: true, mode: unshaped"),
+        "{}",
+        out.output
+    );
+
+    let loon = "[General]\nip-mode = dual\n[Proxy]\nL = Snell,l.example.com,443,psk=abc,version=4,reuse=true\n";
+    let (j, _) = sb(loon);
+    assert_eq!(outbound(&j, "L").unwrap()["reuse"], json!(true));
+}

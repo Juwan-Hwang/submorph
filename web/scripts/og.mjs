@@ -6,7 +6,8 @@ const { chromium } = await import(process.env.PLAYWRIGHT ?? 'playwright');
 
 const UI = 'system-ui, "DejaVu Sans", "WenQuanYi Micro Hei", "Noto Sans CJK SC", sans-serif';
 const DISPLAY = '"P052", "Palatino Linotype", Palatino, Georgia, serif';
-const clients = ['mihomo', 'sing-box', 'Xray', 'Surge', 'Quantumult X', 'Loon', 'Shadowrocket', 'Stash', 'Egern', 'V2Ray'];
+// Every client a config is written for, in the order the app lists them.
+const clients = ['mihomo', 'sing-box', 'Xray', 'Stash', 'Clash', 'Surge', 'Surfboard', 'Quantumult X', 'Loon', 'Shadowrocket', 'Egern', 'V2Ray'];
 
 const html = `<!doctype html><meta charset="utf-8"><style>
   :root { --bg: #f3f1ec; --ink: #15140f; --ink-2: #3a3830; --line: #d9d4c8; --accent: #bf3f0b; }

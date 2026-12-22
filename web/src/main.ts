@@ -527,7 +527,14 @@ async function renderShare() {
 let autolinkMod: typeof import('./ui/autolink') | null = null;
 async function openAutolink() {
   autolinkMod = await withStrings(import('./ui/autolink'));
-  autolinkMod.openAutolink({ toast, selectTarget, onServer: () => (state.tab === 'share' ? void renderShare() : undefined) });
+  autolinkMod.openAutolink({
+    toast,
+    selectTarget,
+    onServer: () => {
+      if (state.tab === 'share') void renderShare();
+      void renderFetchAs();
+    },
+  });
 }
 
 /* ---------- link detection in the input ---------- */
@@ -786,12 +793,16 @@ async function fetchUrl(url: string) {
     const code = /HTTP (\d{3})/.exec(text)?.[1];
     return code ? t('input.upstream', { code }) : null;
   };
+  // Chosen clients need the server: a browser cannot send their User-Agents.
+  const { activeClients } = await import('./ui/clients');
+  const clients = activeClients(server);
   try {
     let res: Response | null = null;
     try {
+      if (clients.length) throw new Error('as a client');
       res = await fetch(url, { credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
     } catch {
-      res = null; // blocked (CORS) or unreachable: try the server below
+      res = null; // blocked (CORS), unreachable or fetched as a client: the server below
     }
     if (res && !res.ok) {
       // The provider answered, so a server would get the same answer.
@@ -808,7 +819,7 @@ async function fetchUrl(url: string) {
     let refused = false;
     if (server && (!server.auth || state.token.trim())) {
       try {
-        setInput(await fetchViaServer(state.server, url, state.token));
+        setInput(await fetchViaServer(state.server, url, state.token, clients));
         msg.append(h('p', { text: t('input.viaServer', { where }) }));
         msg.dataset.tone = 'ok';
         offerLink();
@@ -861,6 +872,17 @@ async function detectOwnServer() {
   state.token = saved.token;
   state.rememberToken = saved.remember;
   if (state.tab === 'share') void renderShare();
+  void renderFetchAs();
+}
+
+/** The "Fetch as" choice under the URL field, for the server in use. */
+async function renderFetchAs() {
+  const { renderClientPicker } = await import('./ui/clients');
+  const si = state.serverInfo && state.server.trim() ? state.serverInfo : null;
+  renderClientPicker($('fetch-as'), si, () => {
+    void renderFetchAs();
+    autolinkMod?.refreshAutolink();
+  });
 }
 
 /* ---------- sources (merge) ---------- */

@@ -28,6 +28,17 @@ pub fn render(cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> Strin
     render_with(cfg, opts, d, &MIHOMO)
 }
 
+/// mihomo YAML that keeps everything submorph reads back, for a config
+/// that is converted again rather than loaded by mihomo (`submorph serve`
+/// hands merged subscriptions to the web app this way): every form of each
+/// node (`x-variants`), and the nodes, rules, group types and rule sets
+/// [`render`] drops or replaces so that released mihomo loads the file.
+#[cfg_attr(not(feature = "server"), allow(dead_code))]
+pub(crate) fn render_lossless(cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
+    let cfg = crate::variants::resolve(cfg, super::CLASH, true, d);
+    yaml::to_string(&Value::Map(to_map(&cfg, opts, d)))
+}
+
 /// Renders a config as Clash-family YAML for the given profile.
 pub fn render_with(
     cfg: &Config,

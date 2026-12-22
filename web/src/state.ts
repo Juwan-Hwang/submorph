@@ -67,6 +67,8 @@ export interface State {
   siteInfo: ServerInfo | null;
   /** Access token for `server`, when it needs one. */
   token: string;
+  /** Clients (ids from the server) to fetch subscriptions as; empty: the server's default. */
+  clients: string[];
   rememberToken: boolean;
 }
 
@@ -104,6 +106,7 @@ export const state: State = {
   siteInfo: null,
   token: '',
   rememberToken: false,
+  clients: json<string[]>('clients', []).filter((c) => typeof c === 'string').slice(0, 4),
 };
 
 /** Whether the selected server is this site's own. */

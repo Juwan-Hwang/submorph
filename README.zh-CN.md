@@ -129,7 +129,7 @@ mihomo、sing-box、Xray、Clash、Stash、Surge、Surfboard、Quantumult X、Lo
 
 可以同时给多个输入：以第一个的策略组、规则和 DNS 为准，其余的只添加节点和代理集合。已经有的节点（协议、服务器、端口、凭据相同，传输层路径或 gRPC 服务名也相同，名字不论）只保留一个：它缺的设置从另一个输入补上；不同格式的输入把某项设置写得不一样时，两种写法都保留，每个目标用自己格式的那一种（sing-box 用 sing-box JSON 的写法，mihomo、Clash、Stash 用 YAML 的写法，Xray 和 v2ray 用分享链接的写法）。mihomo 输出把其余写法放在 `x-variants`（以及 `x-origin`）里，mihomo 会忽略，submorph 能读回，所以 mihomo 文件再转换也不会丢。重名的加编号（`HK 2`），它所在订阅里的链式代理（`dialer-proxy`）跟着改名。新加的节点会加入第一个输入中列出全部节点的策略组。
 
-**以多个客户端的身份抓取。** 很多机场按 User-Agent 决定返回哪种格式。多次给出 `--user-agent` 或 `--client`（`/sub` 上是 `ua=` 和 `client=`），每个链接按每个 User-Agent 各抓一次，再按上面的方式合并，每个目标都拿到机场为它写的那种写法。默认 User-Agent 是 mihomo 的。每个 `--client` 的字符串都逐字节取自该客户端截至 2026-12-22 最新发布版本的源码（`submorph --list-clients` 列出文件和行号）；运行时才确定的部分由 id 固定，sing-box 官方客户端的语言标签按英语（美国）填写。
+**以多个客户端的身份抓取。** 很多机场按 User-Agent 决定返回哪种格式。多次给出 `--user-agent` 或 `--client`（`/sub` 和 `/api/fetch` 上是 `ua=` 和 `client=`，连接服务器的网页版里是「以客户端身份获取」），每个链接按每个 User-Agent 各抓一次，再按上面的方式合并，每个目标都拿到机场为它写的那种写法。默认 User-Agent 是 mihomo 的。每个 `--client` 的字符串都逐字节取自该客户端截至 2026-12-22 最新发布版本的源码（`submorph --list-clients` 列出文件和行号）；运行时才确定的部分由 id 固定，sing-box 官方客户端的语言标签按英语（美国）填写。
 
 | `--client` | User-Agent | 取自 |
 |---|---|---|
@@ -161,7 +161,7 @@ Stash、Surge、Shadowrocket、Quantumult X、Loon、Egern 是闭源软件，文
 | V2Ray / v2rayN（Base64） | `v2ray` | `v2rayn` `base64` | 由 submorph 读回检查 |
 | 纯分享链接 | `uri` | `links` | 由 submorph 读回检查 |
 
-sing-box 输出采用 1.12 格式（之后的版本都能加载）：规则使用 `rule_set`，不再使用已移除的 `geoip` / `geosite` 字段，DNS 使用新的服务器格式。mihomo 的 `listeners` 和 `tunnels` 转成入站。`xray` 输出完整的 Xray-core 配置（v26.11.9 格式），包括路由、DNS 和负载均衡；v2rayN、v2rayNG 订阅请用 `v2ray`（分享链接）。`clash` 面向原版 Clash 和 Premium 内核；`clash-meta` 仍然指 mihomo。
+sing-box 输出采用 1.12 格式（之后的版本都能加载）：规则使用 `rule_set`，不再使用已移除的 `geoip` / `geosite` 字段，DNS 使用新的服务器格式。mihomo 的 `listeners` 和 `tunnels` 转成入站；指定了 `proxy` 或 `rule` 的 TUN 监听器，仍像 mihomo 一样先自己应答 DNS。`xray` 输出完整的 Xray-core 配置（v26.11.9 格式），包括路由、DNS 和负载均衡；v2rayN、v2rayNG 订阅请用 `v2ray`（分享链接）。`clash` 面向原版 Clash 和 Premium 内核；`clash-meta` 仍然指 mihomo。
 
 **sing-box 版本。** sing-box 只要遇到一个不认识类型的出站，就会拒绝整份配置，所以 1.12 之后才加入的节点类型，只在客户端的版本支持时才写入。用 `--sing-box-version` 指定版本（`/sub` 和 `/convert` 用 `sing_box_version=`，网页里是「sing-box 版本」选项）：
 
@@ -177,9 +177,9 @@ sing-box 输出采用 1.12 格式（之后的版本都能加载）：规则使�
 
 NaiveProxy 节点（`naive+https://` / `naive+quic://` 链接、sing-box 的 `naive` 出站，以及 mihomo Alpha 或 Stash TestFlight 配置里的 `type: naive`）写入 1.13 及以上的 `sing-box` 和分享链接目标。sing-box 只有包含 NaiveProxy 的构建才能用它，所以含这类节点的配置会提示需要这样的构建。其他目标的正式版客户端都没有这个协议（mihomo 目前只有 Alpha 构建支持），这些节点会被丢弃并给出说明。
 
-Snell 节点写入 1.14 及以上的 `sing-box`，用它的 v4 或 v6 出站，带上 `psk`、`obfs-opts`（`http`、`tls`，仅 v4），以及 mihomo 的 `reuse`、`userkey` 和 `mode`（仅 v6）。v5 节点按 v4 写入：sing-box 没有 v5 客户端，而 Surge 说明 v5 服务端向后兼容 v4 客户端。损失的是 v5 的 QUIC Proxy Mode（QUIC 改为和其他 UDP 一样走 UDP over TCP），会在该节点上报告；Dynamic Record Sizing 只在服务端，照常生效。v1 到 v3 在 sing-box 里没有客户端，会被丢弃。
+Snell 节点写入 1.14 及以上的 `sing-box`，用它的 v4 或 v6 出站，带上 `psk`、`obfs-opts`（`http`、`tls`，仅 v4），以及 mihomo 的 `reuse`、`userkey` 和 `mode`（仅 v6）。v5 节点按 v4 写入：sing-box 没有 v5 客户端，而 Surge 说明 v5 服务端向后兼容 v4 客户端。损失的是 v5 的 QUIC Proxy Mode（QUIC 改为和其他 UDP 一样走 UDP over TCP），会在该节点上报告；Dynamic Record Sizing 只在服务端，照常生效。v1 到 v3 在 sing-box 里没有客户端，会被丢弃。Surge 和 Loon 的 `reuse`、Surge 的 v6 `mode` 也会读入，并写回 Surge 和 mihomo（Surfboard 没有 `reuse`，会报告）。
 
-代理集合（proxy-providers）在客户端自己能读时保持原样（mihomo，以及 Stash、Clash、Loon、Quantumult X、Egern 的 http 集合）。其他客户端由命令行和 `submorph serve` 下载集合，按 mihomo 的方式套用集合的 `filter`、`exclude-filter`、`exclude-type` 和 `override`，把节点写进输出；`--no-fetch-providers` 可以关闭。网页版不下载代理集合，会逐个报告，并指出因此只剩 DIRECT 的策略组。
+代理集合（proxy-providers）在客户端自己能读时保持原样（mihomo，以及 Stash、Clash、Loon、Quantumult X、Egern 的 http 集合）。其他客户端由命令行和 `submorph serve` 下载集合，按 mihomo 的方式套用集合的 `filter`、`exclude-filter`、`exclude-type` 和 `override`，把节点写进输出；`--no-fetch-providers` 可以关闭。http 集合下载时带上它的 `header`，发送方式与 mihomo 相同（其中的 `User-Agent` 替换默认值；`Host`、`Accept-Encoding` 和连接相关的头不发送；重定向到别的主机时不带凭据）。命令行还会读取 `file` 集合，路径相对于 mihomo 的主目录：`--home-dir`，默认是第一个输入文件所在的目录；`path` 指向目录之外的会被拒绝，与 mihomo 一样。`submorph serve` 从不读取本地文件。网页版不下载代理集合，会逐个报告，并指出因此只剩 DIRECT 的策略组。
 
 ## 快速上手
 
@@ -247,9 +247,14 @@ options:
                            are dropped and reported: NaiveProxy needs 1.13,
                            Snell 1.14
       --no-defaults        do not add a group, final rule or port to bare node lists
-      --no-fetch-providers do not download proxy providers; by default those the
-                           target cannot read are downloaded and their nodes
+      --no-fetch-providers do not load proxy providers; by default those the
+                           target cannot read are downloaded (with their
+                           `header`) or read (`file`), and their nodes
                            written into the output
+      --home-dir DIR       where `file` proxy providers are read from, like
+                           mihomo's -d (default: the first input file's
+                           directory; none for stdin and URLs). A path outside
+                           it is refused, as mihomo refuses it
       --diagnostics FMT    text (default, to stderr), json (to stderr) or none
       --strict             exit with status 2 when any item was dropped
       --user-agent UA      User-Agent for URL inputs (default: mihomo's, see
@@ -341,8 +346,8 @@ options:
 | `POST /convert?target=ID` | 请求体是订阅原文，返回转换结果，例如 `curl --data-binary @sub.yaml`。参数同 `/sub`，同样会下载代理集合。 |
 | `POST /api/convert`、`POST /api/matrix` | 网页版使用的 JSON 接口，结果与 WebAssembly 引擎相同（不下载代理集合）。 |
 | `POST /api/short` | `{"link": "<一个 /sub 链接或其查询串>"}` → `{"ok": true, "path": "/s/…"}` |
-| `GET /api/fetch?url=URL` | 返回未转换的订阅原文。服务商不允许浏览器跨域访问（CORS）时，网页版用它获取订阅。 |
-| `GET /api/health` | 供网页版读取的服务器信息，始终不需要令牌。 |
+| `GET /api/fetch?url=URL[&url=URL…]` | 返回未转换的订阅。服务商不允许浏览器跨域访问（CORS），或需要以某个客户端的 User-Agent 抓取时，网页版用它获取订阅。和 `/sub` 一样接受 `ua=`、`client=`，限制也相同。只有一份结果时原样返回；有多份（多个链接，或机场对不同客户端返回不同内容）时合并后以 mihomo YAML 返回，保留每个节点在各格式里的写法。会传回 `subscription-userinfo`。 |
+| `GET /api/health` | 供网页版读取的服务器信息，包括 `client=` 可用的客户端，始终不需要令牌。 |
 
 设置令牌后，`/sub`、`/convert` 和 `/api/*` 都需要令牌，可以用 `?token=`、`Authorization: Bearer` 或 `X-Submorph-Token` 传入。除非加上 `--allow-private`，服务器只会抓取公网地址（解析出的每个地址、每次重定向都会检查）。访问日志从不记录查询参数。
 
@@ -406,7 +411,7 @@ for (const d of result.diagnostics) {
 | 使用方式 | 哪些内容会离开你的设备 |
 |---|---|
 | 网页版：粘贴文本或打开文件 | 没有。转换在浏览器里完成。 |
-| 网页版：填写订阅链接 | 浏览器直接抓取订阅。服务商不允许浏览器跨域访问（CORS）时，由网站的服务器代为抓取（`/api/fetch`），原样返回、不做转换；服务器能看到链接和内容，但都不记录。 |
+| 网页版：填写订阅链接 | 浏览器直接抓取订阅。服务商不允许浏览器跨域访问（CORS），或在「以客户端身份获取」里选了客户端时，由网站的服务器代为抓取（`/api/fetch`），不做转换（多个客户端的结果会合并）；服务器能看到链接和内容，但都不记录。 |
 | 自动更新链接（`/sub`） | 每次客户端更新订阅，托管该链接的服务器都会抓取并转换你的订阅。如果介意，请用 `submorph serve` 自己部署。 |
 | 命令行 | 只有你的电脑向订阅链接（以及目标客户端读不了的代理集合链接）发出的请求，没有其他。 |
 
@@ -434,7 +439,6 @@ SUBMORPH_KERNEL_XRAY=/path/to/xray \
 
 ## 已知不足
 
-- **尚未发布。**当前版本 0.1.0，还没有 crates.io 包和预编译的二进制文件。
 - **没有在客户端 App 里测试。**Stash、Surge、Surfboard、Quantumult X、Loon、Shadowrocket 和 Egern 的输出按官方文档编写，并由 submorph 读回检查，但没有在这些 App 里实际加载过。
 - **Egern** 没有输入解析器；**Shadowrocket** 没有专门的解析器（它的 `.conf` 按 Surge 格式读取）。
 - Quantumult X、Shadowrocket 和 Egern 上的 **GEOSITE** 映射到 blackmatrix7 规则列表（近似处理，会给出警告）；不在映射表里的分类会被丢弃并报告。

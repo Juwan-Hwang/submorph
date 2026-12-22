@@ -84,7 +84,7 @@
 
 **往返。** mihomo YAML 可以带厂商扩展键，所以 mihomo 目标（`Target::keeps_variants`）把其余写法写成 `x-variants`：键是格式家族，值是相对本节点映射的 JSON Merge Patch（RFC 7396，`null` 表示删除）；本节点的写法不是来自 clash 家族时再写 `x-origin`。mihomo 会忽略这两个键（已用 mihomo 内核验证）。Clash 和 sing-box 输入都读这两个键：把补丁套到节点映射上再按同一解析器读出变体，读不了的条目给警告并跳过。sing-box 会拒绝未知字段，所以 sing-box 目标从不写它们；网页版合并（`web/src/ui/pipeline.ts` 的 `mergeConfigs`）在交回引擎的 sing-box JSON 里写同样的键，规则与 Rust 一致（端点身份、补全、按格式家族保存变体），并有与命令行逐节点比对的测试。
 
-**按多个 User-Agent 抓取。** 命令行可以重复 `--user-agent` 或 `--client`，`/sub` 可以重复 `ua=`、`client=`：每个订阅链接按每个 User-Agent 各抓一次（并行，同样的私有地址防护和大小限制；`/sub` 最多 4 个 User-Agent，且链接数 × User-Agent 数不超过 `--max-urls`），按顺序作为后续来源合并。与之前某次回答字节完全相同的回答不再加入；流量信息每个链接只算一次；代理集合用第一个 User-Agent 下载。只给一个 User-Agent 时行为与以前相同。
+**按多个 User-Agent 抓取。** 命令行可以重复 `--user-agent` 或 `--client`，`/sub` 和 `/api/fetch` 可以重复 `ua=`、`client=`：每个订阅链接按每个 User-Agent 各抓一次（并行，同样的私有地址防护和大小限制；`/sub` 最多 4 个 User-Agent，且链接数 × User-Agent 数不超过 `--max-urls`），按顺序作为后续来源合并。与之前某次回答字节完全相同的回答不再加入；流量信息每个链接只算一次；代理集合用第一个 User-Agent 下载。只给一个 User-Agent 时行为与以前相同。`/api/fetch` 与 `/sub` 共用这段抓取代码（`server::fetch_query`）：只有一份回答时原样返回，有多份时合并后用 `output::mihomo::render_lossless` 输出（带 `x-variants`，不按 mihomo 能否加载删改，也不补默认策略组和规则），交给网页版再转换，结果与同参数的 `/sub` 相同（有测试）。
 
 `user_agents.rs` 里的 User-Agent 逐字节取自各客户端 2026-12-22 时最新发布版本的源码（版本和文件行号写在 `Client::source` 里），运行时才确定的部分（平台、语言）固定成 id 里写明的值。闭源客户端（Stash、Surge、Shadowrocket、Quantumult X、Loon、Egern）的官方文档没有给出确切的 User-Agent，Karing 公开的源码缺少拼 User-Agent 的文件，Xray-core 本身不拉订阅，所以都不列；需要时用 `--user-agent` 填实际抓到的值。默认 User-Agent 即 mihomo 发送的 `clash.meta/v1.19.35`。
 
@@ -119,7 +119,10 @@ mihomo 能读全部三种代理集合，Stash 和 Clash 读 http / file，Loon�
 - `use` 了这个集合的策略组，按组自己的过滤器（看改名后的名字）加入这些节点；`include-all` 本来就包含集合节点，`include-all-proxies` 只包含配置自己的节点，必要时先展开。
 - 与已有节点重名时改名并报告；每个写入的集合给一条 info，说明这是转换时的快照。
 
-命令行和 `submorph serve`（`/sub`、`POST /convert`）默认下载这些 http 集合（经过同样的私有地址防护，最多 16 个），`--no-fetch-providers` / `fetch_providers=0` 关闭。网页版、WebAssembly 和 `/api/convert` 不下载。没有内容的集合留给目标报告；某个策略组因此只剩 DIRECT 时，会单独给一条警告。
+命令行和 `submorph serve`（`/sub`、`POST /convert`）默认下载这些 http 集合（经过同样的私有地址防护，最多 16 个），`--no-fetch-providers` / `fetch_providers=0` 关闭。
+
+- 请求头按 mihomo v1.19.35 的方式带上集合的 `header`（`adapter/provider/parser.go`、`component/http/http.go`）：每个名字对应一组值，其中的 `User-Agent` 替换默认值；`Host`（Go 也忽略）、`Accept-Encoding`、`Content-Length` 等分帧头、`Connection` 等逐跳头和 `Proxy-*` 不发送并给 info；名字不合法或值里有换行的给警告不发送。重定向离开原主机（及其子域名）时，像 Go 的 HTTP 客户端一样去掉 `Authorization`、`Cookie` 等凭据头（`fetch::fetch`）。
+- `file` 集合只有命令行读：`FetchOptions::provider_dir` 相当于 mihomo 的主目录（`-d`），命令行取 `--home-dir`，默认第一个输入文件所在的目录（标准输入和 URL 没有目录，不读）。相对路径从这里算，清理 `.`、`..` 后落在目录之外的（包括目录外的绝对路径）拒绝，与 mihomo `constant/path.go` 的 `Resolve` / `IsSafePath` 一致。服务器从不设置它，所以从不读本地文件；没读到的 `file` 集合在诊断里说明只有命令行能读。网页版、WebAssembly 和 `/api/convert` 不下载。没有内容的集合留给目标报告；某个策略组因此只剩 DIRECT 时，会单独给一条警告。
 
 ### mihomo
 
@@ -131,9 +134,9 @@ mihomo 能读全部三种代理集合，Stash 和 Clash 读 http / file，Loon�
 - 用户可以用 `--provider NAME=FILE` 提供规则集内容，内联成 sing-box 的 inline 规则集。
 - DNS 用 1.12 的新服务器格式（`type` + `server`），fake-ip、规则、策略都转。
 - 输出按 1.12 格式写，之后的版本都能加载。`ConvertOptions::sing_box_version`（`SingBoxVersion`：1.12 / 1.13 / 1.14，默认 1.12）只决定写不写之后才加入的出站类型：NaiveProxy 需要 1.13，Snell 需要 1.14。sing-box 遇到不认识的出站类型会拒绝整份配置，所以低于所需版本时丢弃节点并报告该写哪个版本。默认取最旧版本，因为少一个节点只影响这个节点，而多一个不认识的类型会让旧内核整份配置无法启动。
-- Snell：v4 / v6 原样写（`psk`、`obfs_mode` / `obfs_host` 仅 v4 且只有 `http`、`tls`，mihomo 的 `reuse`、`userkey`，`mode` 仅 v6）；v5 写成 v4（sing-box 没有 v5 客户端，v5 服务端兼容 v4 客户端），以 info 报告丢失 QUIC Proxy Mode；v1–v3 丢弃。
+- Snell：v4 / v6 原样写（`psk`、`obfs_mode` / `obfs_host` 仅 v4 且只有 `http`、`tls`，mihomo 的 `reuse`、`userkey`，`mode` 仅 v6）；v5 写成 v4（sing-box 没有 v5 客户端，v5 服务端兼容 v4 客户端），以 info 报告丢失 QUIC Proxy Mode；v1–v3 丢弃。Surge、Loon 的 `reuse` 和 Surge v6 的 `mode` 读入时按 mihomo 的键名存进节点的 `extra`，sing-box、mihomo、Surge 都写出；Surfboard 没有 `reuse`，以 info 报告。
 - sing-box 没有 fallback 和 load-balance 策略组，转成 urltest 并报告；没有 SSR，丢弃并报告。
-- 入站：`mixed-port` 等端口、`tun`，以及 mihomo 的 `listeners`（mixed、http、socks、redir、tproxy、tun、tunnel、shadowsocks、vmess）和 `tunnels`（转成带 `override_address` 的 direct 入站）。`authentication` 用于没有自己 `users` 的 HTTP / SOCKS / mixed 入站。监听器或隧道指定了 `proxy`（或监听器指定了子规则 `rule`）时，生成按入站匹配的路由规则，排在 DNS 劫持和其他所有规则之前，与 mihomo 一样先于规则列表处理；子规则没匹配上的流量走 DIRECT。
+- 入站：`mixed-port` 等端口、`tun`，以及 mihomo 的 `listeners`（mixed、http、socks、redir、tproxy、tun、tunnel、shadowsocks、vmess）和 `tunnels`（转成带 `override_address` 的 direct 入站）。`authentication` 用于没有自己 `users` 的 HTTP / SOCKS / mixed 入站。监听器或隧道指定了 `proxy`（或监听器指定了子规则 `rule`）时，生成按入站匹配的路由规则，排在 DNS 劫持和其他所有规则之前，与 mihomo 一样先于规则列表处理；子规则没匹配上的流量走 DIRECT。例外是绑定了 `proxy` / `rule` 的 TUN 监听器：mihomo 在交给监听器的策略之前先应答它的 DNS（`listener/sing_tun/server.go`、`dns.go`），所以为这个入站生成的 `hijack-dns` 规则排在它的策略规则之前：`dns-hijack` 里的每个地址（`any` 表示任意地址的该端口），以及 TUN 每个地址的下一个地址的 53 端口。
 - 其余 sing-box 没有对应项的顶层设置逐个报告；`external-ui` / `external-ui-url` 写进 Clash API。
 - Clash API 的 `default_mode` 用小写（`rule` / `global` / `direct`）。有选择组时开启 `cache_file`，重启后保留选择（对应 mihomo 默认开启的 `profile.store-selected`；设为 `false` 则不开启）；fake-ip 时同时 `store_fakeip`（`profile.store-fake-ip: false` 关闭）。
 - 裸节点列表（没有策略组和规则）会补一个 `PROXY` 选择组、最终规则；整份配置一个入站都没有时，再补一个本地 mixed 入站，保证输出能直接用；`--no-defaults` 关掉。

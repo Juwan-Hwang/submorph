@@ -138,7 +138,7 @@ export const zhMore: Record<MoreKey, string> = {
   'al.pasted': '粘贴的内容无法自动更新。请填写订阅链接，或直接下载配置。',
   'al.fill': '填写订阅链接后，链接会显示在这里',
   'al.badSource': '订阅链接需以 http:// 或 https:// 开头。',
-  'al.tooMany': '此服务器最多合并 {n} 个订阅。',
+  'al.tooMany': '此服务器每个链接最多获取 {n} 次订阅（订阅数 × 客户端数）。',
   'al.lockedNoServer': '需要 submorph 服务器。填写服务器地址后即可使用。',
   'al.lockedToken': '此服务器需要访问令牌。',
   'al.linkFor': '{client} 自动更新链接',

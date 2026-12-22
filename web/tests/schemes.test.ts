@@ -60,6 +60,8 @@ describe('server links', () => {
     expect(l).toContain('add_defaults=0');
   });
   it('always carries the sing-box version for sing-box, and only for it', () => {
+    const as = new URL(subLink('https://s.example.com', 'mihomo', 'https://a.example.com/', {}, '', '', ['mihomo', 'sfi']));
+    expect(as.searchParams.getAll('client')).toEqual(['mihomo', 'sfi']);
     const sb = new URL(subLink('https://s.example.com', 'sing-box', 'https://a.example.com/', { sing_box_version: '1.12' }));
     expect(sb.searchParams.get('sing_box_version')).toBe('1.12');
     expect(subLink('https://s.example.com', 'mihomo', 'https://a.example.com/', { sing_box_version: '1.14' })).not.toContain('sing_box_version');
@@ -89,6 +91,8 @@ describe('server API calls', () => {
   it('detects a submorph server and ignores static hosting', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => json(200, { ok: true, name: 'submorph', version: '0.1.0', auth: true, shortLinks: false, maxUrls: 8, web: true })));
     expect(await detectServer('https://s.example.com')).toMatchObject({ version: '0.1.0', auth: true, shortLinks: false });
+    vi.stubGlobal('fetch', vi.fn(async () => json(200, { name: 'submorph', version: '0.1.1', clients: [{ id: 'sfa', name: 'sing-box for Android' }, { id: 1 }] })));
+    expect((await detectServer('https://s.example.com'))?.clients).toEqual([{ id: 'sfa', name: 'sing-box for Android' }]);
     vi.stubGlobal('fetch', vi.fn(async () => new Response('<!doctype html>', { status: 200, headers: { 'content-type': 'text/html' } })));
     expect(await detectServer('https://s.example.com')).toBeNull();
     vi.stubGlobal('fetch', vi.fn(async () => json(404, {})));
@@ -116,6 +120,8 @@ describe('server API calls', () => {
     vi.stubGlobal('fetch', f);
     expect(await fetchViaServer('https://s.example.com', 'https://p.example.com/sub?t=1')).toContain('trojan://');
     expect(String((f.mock.calls[0] as unknown as [URL])[0])).toBe('https://s.example.com/api/fetch?url=https%3A%2F%2Fp.example.com%2Fsub%3Ft%3D1');
+    await fetchViaServer('https://s.example.com', 'https://p.example.com/s', '', ['mihomo', 'sfa']);
+    expect(String((f.mock.calls[1] as unknown as [URL])[0])).toBe('https://s.example.com/api/fetch?url=https%3A%2F%2Fp.example.com%2Fs&client=mihomo&client=sfa');
     vi.stubGlobal('fetch', vi.fn(async () => new Response('subscription: blocked: private', { status: 403 })));
     await expect(fetchViaServer('https://s.example.com', 'http://10.0.0.1/')).rejects.toMatchObject({ code: 'failed', message: 'subscription: blocked: private' });
   });

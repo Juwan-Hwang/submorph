@@ -30,6 +30,16 @@ use crate::value::{Map, Value};
 pub const FETCH_HINT: &str =
     "the submorph CLI and `submorph serve` download proxy providers and write their nodes in";
 
+/// [`FETCH_HINT`] for one provider: a `file` provider is on the disk of the
+/// machine the client runs on, which only the CLI can read.
+pub fn hint(v: &Value) -> &'static str {
+    if kind(v) == "file" {
+        "only the submorph CLI reads `file` providers, from the config file's directory or `--home-dir`; `submorph serve` and the web app never read local files"
+    } else {
+        FETCH_HINT
+    }
+}
+
 /// A provider's kind: its `type` (`http`, `file` or `inline`), or the kind
 /// mihomo infers from its keys when `type` is missing.
 pub fn kind(v: &Value) -> String {
@@ -45,17 +55,18 @@ pub fn kind(v: &Value) -> String {
     }
 }
 
-/// The `http` providers a target that reads the given kinds needs
-/// downloaded, as `(name, url)`.
+/// The providers whose content submorph can load for a target that reads
+/// the given kinds: `http` and `file` ones it does not read, as `(name,
+/// provider, kind)`.
 #[cfg_attr(not(feature = "fetch"), allow(dead_code))]
-pub fn to_fetch(cfg: &Config, reads: &dyn Fn(&str) -> bool) -> Vec<(String, String)> {
+pub fn to_load<'c>(
+    cfg: &'c Config,
+    reads: &dyn Fn(&str) -> bool,
+) -> Vec<(&'c str, &'c Value, String)> {
     cfg.proxy_providers
         .iter()
-        .filter(|(_, v)| {
-            let k = kind(v);
-            k == "http" && !reads(&k)
-        })
-        .filter_map(|(name, v)| Some((name.clone(), v.get("url")?.as_string()?)))
+        .map(|(name, v)| (name.as_str(), v, kind(v)))
+        .filter(|(_, _, k)| matches!(k.as_str(), "http" | "file") && !reads(k))
         .collect()
 }
 
@@ -425,21 +436,21 @@ fn group_filter(g: &Group) -> NodeFilter {
 /// Reports each group whose nodes would all come from providers the client
 /// cannot read and submorph could not list.
 fn report_direct_only(cfg: &Config, reads: &dyn Fn(&str) -> bool, d: &mut Diagnostics) {
-    let unread: Vec<&str> = cfg
+    let unread: Vec<(&str, &Value)> = cfg
         .proxy_providers
         .iter()
         .filter(|(_, v)| !reads(&kind(v)))
-        .map(|(k, _)| k.as_str())
+        .map(|(k, v)| (k.as_str(), v))
         .collect();
     if unread.is_empty() {
         return;
     }
     for g in &cfg.groups {
         let all = g.include_all || g.include_all_providers;
-        let missing: Vec<&str> = unread
+        let missing: Vec<(&str, &Value)> = unread
             .iter()
             .copied()
-            .filter(|p| all || g.use_providers.iter().any(|u| u == p))
+            .filter(|(p, _)| all || g.use_providers.iter().any(|u| u == p))
             .collect();
         if missing.is_empty() {
             continue;
@@ -450,14 +461,15 @@ fn report_direct_only(cfg: &Config, reads: &dyn Fn(&str) -> bool, d: &mut Diagno
         }
         let list = missing
             .iter()
-            .map(|p| format!("{p:?}"))
+            .map(|(p, _)| format!("{p:?}"))
             .collect::<Vec<_>>()
             .join(", ");
+        let hint = hint(missing[0].1);
         d.warn(
             Kind::Unsupported,
             group_loc(&g.name),
             Some("use"),
-            format!("all its nodes come from proxy provider(s) {list}, which the client cannot read and submorph could not list, so the group is left with only DIRECT and its traffic is not proxied ({FETCH_HINT})"),
+            format!("all its nodes come from proxy provider(s) {list}, which the client cannot read and submorph could not list, so the group is left with only DIRECT and its traffic is not proxied ({hint})"),
         );
     }
 }
@@ -560,11 +572,10 @@ override:
             Cow::Borrowed(_)
         ));
         assert!(d.is_empty());
-        assert_eq!(to_fetch(&cfg, &|k| k == "http"), vec![]);
-        assert_eq!(
-            to_fetch(&cfg, &|_| false),
-            vec![("p".to_string(), "https://example.com/p".to_string())]
-        );
+        assert!(to_load(&cfg, &|k| k == "http").is_empty());
+        let wanted = to_load(&cfg, &|_| false);
+        assert_eq!(wanted.len(), 1);
+        assert_eq!((wanted[0].0, wanted[0].2.as_str()), ("p", "http"));
         let out = inline(&cfg, &|_| false, &opts, &mut d);
         assert_eq!(out.proxies[0].name, "A");
         assert_eq!(out.groups[0].members, ["A"]);

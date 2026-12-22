@@ -29,7 +29,12 @@ export interface ServerInfo {
   shortLinks: boolean;
   maxUrls: number;
   web: boolean;
+  /** Clients `client=` takes (their exact User-Agents live on the server). */
+  clients: { id: string; name: string }[];
 }
+
+/** Most clients one fetch can ask for (the server's limit). */
+export const MAX_CLIENTS = 4;
 
 export function normaliseBase(base: string): URL {
   let u: URL;
@@ -84,6 +89,7 @@ export async function detectServer(base: string = pageBase(), timeoutMs = 3000):
       shortLinks: !!j.shortLinks,
       maxUrls: typeof j.maxUrls === 'number' ? j.maxUrls : 1,
       web: !!j.web,
+      clients: Array.isArray(j.clients) ? j.clients.filter((c) => typeof c?.id === 'string' && typeof c?.name === 'string') : [],
     };
   } catch {
     return null;
@@ -104,7 +110,7 @@ export function splitSources(source: string): string[] {
  * `<base>/sub?target=<id>&url=<source>[&url=...]` plus options that differ
  * from the defaults, and the token when the server needs one.
  */
-export function subLink(base: string, target: TargetId, source: string, options: Options = {}, token = '', fileName = ''): string {
+export function subLink(base: string, target: TargetId, source: string, options: Options = {}, token = '', fileName = '', clients: string[] = []): string {
   const sources = splitSources(source);
   if (!sources.length || !sources.every(isHttpUrl)) throw new ServerLinkError('bad-source', 'subscription must be an http(s) URL');
   const u = new URL('sub', normaliseBase(base));
@@ -114,6 +120,7 @@ export function subLink(base: string, target: TargetId, source: string, options:
   if (options.add_defaults === false) u.searchParams.set('add_defaults', '0');
   // Always sent for sing-box, so the link keeps meaning the same release if the server's default changes.
   if (target === 'sing-box' && typeof options.sing_box_version === 'string') u.searchParams.set('sing_box_version', options.sing_box_version);
+  for (const c of clients) u.searchParams.append('client', c);
   const name = fileName.trim().replace(/\.[a-z0-9]{1,5}$/i, '');
   if (name) u.searchParams.set('filename', name);
   // Clients cannot send headers, so a link for a server that needs a token has to carry it.
@@ -258,10 +265,15 @@ export async function shortLink(base: string, long: string, token = ''): Promise
   return new URL(j.path.replace(/^\//, ''), b).toString();
 }
 
-/** Fetches a subscription through the server (`GET /api/fetch`), unconverted. */
-export async function fetchViaServer(base: string, source: string, token = ''): Promise<string> {
+/**
+ * Fetches a subscription through the server (`GET /api/fetch`), as the given
+ * clients (`client=`; none: the server's default). One answer comes back
+ * unchanged; answers that differ by client come back merged.
+ */
+export async function fetchViaServer(base: string, source: string, token = '', clients: string[] = []): Promise<string> {
   const u = new URL('api/fetch', normaliseBase(base));
   u.searchParams.set('url', source.trim());
+  for (const c of clients) u.searchParams.append('client', c);
   let res: Response;
   try {
     res = await fetch(u, { credentials: 'omit', cache: 'no-store', headers: authHeaders(token) });

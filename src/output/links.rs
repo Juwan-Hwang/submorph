@@ -153,12 +153,12 @@ pub fn links(cfg: &Config, d: &mut Diagnostics) -> Vec<String> {
 
 /// Config-level settings a node list cannot carry.
 fn report_config_level(cfg: &Config, d: &mut Diagnostics) {
-    for (name, _) in &cfg.proxy_providers {
+    for (name, v) in &cfg.proxy_providers {
         d.warn(
             Kind::Unsupported,
             format!("proxy-provider {name:?}"),
             None,
-            format!("a share-link list cannot reference a remote node list; its nodes are not included ({}, or use the mihomo target)", crate::proxy_providers::FETCH_HINT),
+            format!("a share-link list cannot reference a remote node list; its nodes are not included ({}, or use the mihomo target)", crate::proxy_providers::hint(v)),
         );
     }
     let mut parts: Vec<String> = Vec::new();

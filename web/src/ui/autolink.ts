@@ -25,6 +25,7 @@ import {
 } from '../serverClient';
 import { effectiveOptions, state, usingSite } from '../state';
 import { activeOps } from './ops';
+import { activeClients, renderClientPicker } from './clients';
 import { $, copyText, h, icon, store } from './dom';
 import './autolink.css';
 
@@ -88,6 +89,7 @@ const el = {} as {
   targetName: HTMLElement;
   menu: HTMLElement;
   opsNote: HTMLElement;
+  fetchAs: HTMLElement;
   out: HTMLElement;
 };
 
@@ -416,6 +418,7 @@ function build() {
   buildServer();
   buildToken();
   el.opsNote = h('p', { class: 'al-note' });
+  el.fetchAs = h('div', { class: 'al-fetch-as' });
   el.out = h('div', { class: 'al-out', id: 'al-out' });
   el.top = h('div', { class: 'al-top' });
 
@@ -427,7 +430,7 @@ function build() {
       h('div', { class: 'al-titles' }, h('h2', { id: 'autolink-title', class: 'sheet-title', text: t('al.title') }), h('p', { class: 'sheet-lead', id: 'autolink-lead', text: t('al.lead') })),
       close,
     ),
-    h('div', { class: 'sheet-body' }, el.top, h('div', { class: 'al-grid' }, buildSource(), buildTarget()), el.tokenBox, el.opsNote, el.out, el.foot),
+    h('div', { class: 'sheet-body' }, el.top, h('div', { class: 'al-grid' }, buildSource(), buildTarget()), el.fetchAs, el.tokenBox, el.opsNote, el.out, el.foot),
   );
   dlg.setAttribute('aria-describedby', 'autolink-lead');
   dlg.addEventListener('click', (e) => e.target === dlg && dlg.close());
@@ -570,6 +573,11 @@ function draw() {
   const max = si?.maxUrls ?? 8;
   const info = TARGETS.find((x) => x.id === state.target)!;
   drawSource(max);
+  renderClientPicker(el.fetchAs, si, () => {
+    short = null;
+    draw();
+    props.onServer();
+  });
   el.opsNote.textContent = activeOps(state.ops).length ? t('al.opsNote') : '';
   el.opsNote.hidden = !activeOps(state.ops).length;
 
@@ -578,11 +586,11 @@ function draw() {
   if (si === undefined) return preview(t('al.checking'));
   if (!sources.length) return preview(t('al.fill'));
   if (!sources.every(isHttpUrl)) return preview(t('al.badSource'), 'bad');
-  if (sources.length > si.maxUrls) return preview(t('al.tooMany', { n: si.maxUrls }), 'bad');
+  if (sources.length * Math.max(1, activeClients(si).length) > si.maxUrls) return preview(t('al.tooMany', { n: si.maxUrls }), 'bad');
   if (si.auth && !state.token.trim()) return preview(t('al.lockedToken'), 'lock');
 
   const token = si.auth ? state.token : '';
-  const long = subLink(state.server, state.target, state.source, effectiveOptions(), token, state.fileName);
+  const long = subLink(state.server, state.target, state.source, effectiveOptions(), token, state.fileName, activeClients(si));
   const isShort = short?.long === long;
   const link = isShort ? short!.link : long;
   const name = state.fileName.trim().replace(/\.[a-z0-9]{1,5}$/i, '') || 'submorph';

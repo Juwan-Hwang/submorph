@@ -19,8 +19,11 @@
 //!   (same options as `/sub`, providers downloaded likewise).
 //! - `POST /api/convert`, `POST /api/matrix` — the web UI's JSON contract.
 //! - `POST /api/short` — `{"link": "<a /sub link or its query>"}`.
-//! - `GET /api/fetch?url=URL` — the raw subscription, for the web UI to
-//!   convert locally when the provider blocks browsers (CORS).
+//! - `GET /api/fetch?url=URL[&url=URL...]` — the subscription, for the web
+//!   UI to convert locally when the provider blocks browsers (CORS) or a
+//!   client's User-Agent is wanted. Takes `ua=` and `client=` like `/sub`;
+//!   one answer comes back unchanged, several merged (mihomo YAML that
+//!   keeps each format's form of every node).
 //! - anything else: files of the built web UI (`--web-root`).
 //!
 //! Outbound fetches only reach public addresses unless `--allow-private`.
@@ -462,6 +465,10 @@ fn route(st: &State, rq: &Req) -> Resp {
                 "shortLinks": st.short.is_some(),
                 "maxUrls": st.settings.max_urls,
                 "web": st.settings.web_root.is_some(),
+                "clients": crate::user_agents::CLIENTS
+                    .iter()
+                    .map(|c| json!({"id": c.id, "name": c.name}))
+                    .collect::<Vec<_>>(),
             }),
         );
     }
@@ -605,6 +612,103 @@ fn diag_counts(d: &crate::Diagnostics) -> String {
     )
 }
 
+/// The subscriptions a `/sub` or `/api/fetch` query names, fetched as
+/// every User-Agent it asks for.
+struct Fetches {
+    urls: usize,
+    /// The User-Agents, the first one also for proxy providers.
+    agents: Vec<String>,
+    /// Each URL's distinct answers (see [`fetch::fetch_each`]).
+    answers: Vec<Vec<fetch::Fetched>>,
+}
+
+impl Fetches {
+    /// Every answer's body, URL by URL.
+    fn bodies(&self) -> Vec<&[u8]> {
+        self.answers
+            .iter()
+            .flatten()
+            .map(|f| f.body.as_slice())
+            .collect()
+    }
+
+    /// The accounts' traffic and expiry added up: one account per URL,
+    /// however many clients it was fetched as.
+    fn userinfo(&self) -> Option<UserInfo> {
+        let infos: Vec<UserInfo> = self
+            .answers
+            .iter()
+            .filter_map(|a| a.first()?.userinfo.as_deref().and_then(UserInfo::parse))
+            .collect();
+        UserInfo::sum(&infos)
+    }
+}
+
+/// Fetches the `url=`s of a query (`|` also separates them) as each of its
+/// `ua=` and `client=` (see [`user_agents`]), within `--max-urls`; the
+/// response to send instead when the query is refused or a fetch fails.
+fn fetch_query(st: &State, params: &[(String, String)]) -> Result<Fetches, Resp> {
+    let urls: Vec<&str> = params
+        .iter()
+        .filter(|(k, _)| k == "url")
+        .flat_map(|(_, v)| v.split('|'))
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+        .collect();
+    let max = st.settings.max_urls;
+    if urls.is_empty() {
+        return Err(Resp::text(
+            400,
+            "missing ?url= (the subscription URL, URL-encoded; repeat for several)",
+        ));
+    }
+    if urls.len() > max {
+        return Err(Resp::text(
+            400,
+            format!("at most {max} subscription URLs per request"),
+        ));
+    }
+    for u in &urls {
+        if let Err(e) = fetch::check_url(u) {
+            return Err(Resp::text(400, e.to_string()));
+        }
+    }
+    let agents = match user_agents(params) {
+        Ok(a) if a.is_empty() => vec![st.settings.fetch.user_agent.clone()],
+        Ok(a) => a,
+        Err(e) => return Err(Resp::text(400, e)),
+    };
+    if urls.len() * agents.len() > max {
+        return Err(Resp::text(
+            400,
+            format!("at most {max} subscription fetches per request (URLs × user agents)"),
+        ));
+    }
+    match fetch::fetch_each(&urls, &agents, &st.settings.fetch) {
+        Ok(answers) => Ok(Fetches {
+            urls: urls.len(),
+            agents,
+            answers,
+        }),
+        Err(f) => {
+            let status = match f.error {
+                FetchError::Blocked(_) => 403,
+                FetchError::BadUrl(_) => 400,
+                _ => 502,
+            };
+            let mut which = if urls.len() > 1 {
+                format!("subscription #{}", f.url + 1)
+            } else {
+                "subscription".into()
+            };
+            if agents.len() > 1 {
+                which.push_str(&format!(" (as {:?})", agents[f.agent]));
+            }
+            Err(Resp::text(status, format!("{which}: {}", f.error)))
+        }
+    }
+}
+
 /// `/sub` with an already-authorized query string.
 fn sub(st: &State, query: &str) -> Resp {
     let params: Vec<(String, String)> = url::form_urlencoded::parse(query.as_bytes())
@@ -620,33 +724,6 @@ fn sub(st: &State, query: &str) -> Resp {
             crate::ConvertError::UnknownTarget(target.into()).to_string(),
         );
     };
-    let urls: Vec<&str> = params
-        .iter()
-        .filter(|(k, _)| k == "url")
-        .flat_map(|(_, v)| v.split('|'))
-        .map(str::trim)
-        .filter(|u| !u.is_empty())
-        .collect();
-    if urls.is_empty() {
-        return Resp::text(
-            400,
-            "missing ?url= (the subscription URL, URL-encoded; repeat for several)",
-        );
-    }
-    if urls.len() > st.settings.max_urls {
-        return Resp::text(
-            400,
-            format!(
-                "at most {} subscription URLs per request",
-                st.settings.max_urls
-            ),
-        );
-    }
-    for u in &urls {
-        if let Err(e) = fetch::check_url(u) {
-            return Resp::text(400, e.to_string());
-        }
-    }
     let mut opts = ConvertOptions::default();
     let mut strict = false;
     let mut fetch_providers = true;
@@ -662,60 +739,14 @@ fn sub(st: &State, query: &str) -> Resp {
             _ => {}
         }
     }
-    let mut fo = st.settings.fetch.clone();
-    let agents = match user_agents(&params) {
-        Ok(a) if a.is_empty() => vec![fo.user_agent.clone()],
-        Ok(a) => a,
-        Err(e) => return Resp::text(400, e),
+    let fetched = match fetch_query(st, &params) {
+        Ok(f) => f,
+        Err(r) => return r,
     };
-    if urls.len() * agents.len() > st.settings.max_urls {
-        return Resp::text(
-            400,
-            format!(
-                "at most {} subscription fetches per request (URLs × user agents)",
-                st.settings.max_urls
-            ),
-        );
-    }
     // proxy providers are downloaded as the first client
-    fo.user_agent.clone_from(&agents[0]);
-    let answers = match fetch::fetch_each(&urls, &agents, &fo) {
-        Ok(a) => a,
-        Err(f) => {
-            let status = match f.error {
-                FetchError::Blocked(_) => 403,
-                FetchError::BadUrl(_) => 400,
-                _ => 502,
-            };
-            let mut which = if urls.len() > 1 {
-                format!("subscription #{}", f.url + 1)
-            } else {
-                "subscription".into()
-            };
-            if agents.len() > 1 {
-                which.push_str(&format!(" (as {:?})", agents[f.agent]));
-            }
-            return Resp::text(status, format!("{which}: {}", f.error));
-        }
-    };
-    let mut bodies = Vec::new();
-    let mut infos = Vec::new();
-    let mut first: Option<fetch::Fetched> = None;
-    for per_url in answers {
-        // one account per URL, however many clients it was fetched as
-        if let Some(u) = per_url
-            .first()
-            .and_then(|f| f.userinfo.as_deref())
-            .and_then(UserInfo::parse)
-        {
-            infos.push(u);
-        }
-        for f in per_url {
-            bodies.push(f.body.clone());
-            first.get_or_insert(f);
-        }
-    }
-    let slices: Vec<&[u8]> = bodies.iter().map(Vec::as_slice).collect();
+    let mut fo = st.settings.fetch.clone();
+    fo.user_agent.clone_from(&fetched.agents[0]);
+    let slices = fetched.bodies();
     let res = if fetch_providers {
         fetch::convert_sources(&slices, t.id(), &opts, &fo)
     } else {
@@ -744,14 +775,14 @@ fn sub(st: &State, query: &str) -> Resp {
             format!("strict: {dropped} item(s) dropped\n{}", lines.join("\n")),
         );
     }
+    let first = fetched.answers.iter().flatten().next();
     let ext = t.extension();
     let name = get("filename")
         .and_then(clean_filename)
         .or_else(|| {
-            (urls.len() == 1)
+            (fetched.urls == 1)
                 .then(|| {
-                    first
-                        .as_ref()?
+                    first?
                         .content_disposition
                         .as_deref()
                         .and_then(upstream_filename)
@@ -763,10 +794,10 @@ fn sub(st: &State, query: &str) -> Resp {
         .header("Content-Disposition", content_disposition(&name, ext))
         .header("X-Submorph-Diagnostics", diag_counts(&res.diagnostics))
         .header("X-Submorph-Nodes", res.nodes_in.to_string());
-    if let Some(u) = UserInfo::sum(&infos) {
+    if let Some(u) = fetched.userinfo() {
         r = r.header("subscription-userinfo", u.header_value());
     }
-    if let Some(f) = &first {
+    if let Some(f) = first {
         if let Some(v) = f
             .update_interval
             .as_deref()
@@ -774,7 +805,7 @@ fn sub(st: &State, query: &str) -> Resp {
         {
             r = r.header("profile-update-interval", v.trim());
         }
-        if urls.len() == 1
+        if fetched.urls == 1
             && let Some(v) = f
                 .web_page_url
                 .as_deref()
@@ -786,7 +817,7 @@ fn sub(st: &State, query: &str) -> Resp {
     r
 }
 
-/// The User-Agents a `/sub` query asks for, in order: each `ua=` as given
+/// The User-Agents a `/sub` or `/api/fetch` query asks for, in order: each `ua=` as given
 /// and each `client=` as that client's (see [`crate::user_agents`]), once
 /// each. Empty when there are none; an error message for an unknown client
 /// or too many.
@@ -818,43 +849,45 @@ fn user_agents(params: &[(String, String)]) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// Most User-Agents one `/sub` request fetches each URL as.
+/// Most User-Agents one request fetches each URL as.
 const MAX_USER_AGENTS: usize = 4;
 
-/// `GET /api/fetch?url=`: the upstream body unchanged (same guard and limits
-/// as `/sub`), with its subscription-userinfo.
+/// `GET /api/fetch?url=`: the subscription for the web app to convert
+/// itself, fetched with the same guard, limits, `ua=` and `client=` as
+/// `/sub`. A single answer is returned unchanged; several (more URLs, or
+/// clients the provider answers differently) are merged as `/sub` merges
+/// them and returned as mihomo YAML that keeps every form of each node
+/// (see [`crate::output::mihomo::render_lossless`]). Passes the summed
+/// subscription-userinfo on.
 fn raw_fetch(st: &State, rq: &Req) -> Resp {
     let params = rq.params();
-    let Some(u) = params
-        .iter()
-        .find(|(k, _)| k == "url")
-        .map(|(_, v)| v.as_str())
-    else {
-        return Resp::text(400, "missing ?url=");
+    let fetched = match fetch_query(st, &params) {
+        Ok(f) => f,
+        Err(r) => return r,
     };
-    let mut fo = st.settings.fetch.clone();
-    if let Some((_, ua)) = params.iter().find(|(k, v)| {
-        k == "ua" && !v.is_empty() && v.len() <= 256 && !v.chars().any(char::is_control)
-    }) {
-        fo.user_agent = ua.clone();
-    }
-    match fetch::fetch(u, &fo) {
-        Ok(f) => {
-            let mut r = Resp::new(200, "text/plain; charset=utf-8", f.body);
-            if let Some(v) = f.userinfo.as_deref().and_then(UserInfo::parse) {
-                r = r.header("subscription-userinfo", v.header_value());
-            }
-            r
-        }
-        Err(e) => {
-            let status = match e {
-                FetchError::Blocked(_) => 403,
-                FetchError::BadUrl(_) => 400,
-                _ => 502,
+    let mut r = match fetched.bodies()[..] {
+        [one] => Resp::new(200, "text/plain; charset=utf-8", one.to_vec()),
+        ref several => {
+            // no default group, rule or port: the web app adds those (or
+            // not) when it converts, as its options say
+            let opts = ConvertOptions {
+                add_defaults: false,
+                ..ConvertOptions::default()
             };
-            Resp::text(status, format!("subscription: {e}"))
+            match crate::parse_sources(several, &opts) {
+                Ok((cfg, mut d)) => {
+                    let out = crate::output::mihomo::render_lossless(&cfg, &opts, &mut d);
+                    Resp::new(200, "text/yaml; charset=utf-8", out)
+                        .header("X-Submorph-Diagnostics", diag_counts(&d))
+                }
+                Err(e) => return Resp::text(422, format!("cannot merge: {e}")),
+            }
         }
+    };
+    if let Some(u) = fetched.userinfo() {
+        r = r.header("subscription-userinfo", u.header_value());
     }
+    r
 }
 
 /// `POST /convert?target=`: raw body in, config out.

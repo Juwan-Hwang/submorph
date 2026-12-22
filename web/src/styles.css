@@ -2561,3 +2561,37 @@ body.dragging .dropzone {
 :root[data-srv] #server-note[hidden] {
   display: inline;
 }
+.fetch-as {
+  font-size: 12.5px;
+}
+.fetch-as summary {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  cursor: pointer;
+  color: var(--muted);
+}
+.fetch-as summary::after {
+  content: "▾";
+  margin-left: 2px;
+}
+.fetch-as[open] summary::after {
+  content: "▴";
+}
+.fetch-as-label {
+  flex: none;
+  font-weight: 400;
+}
+.fetch-as-value {
+  color: var(--ink-2);
+  font-weight: 560;
+}
+.fetch-as .chips {
+  margin-top: 8px;
+}
+.fetch-as .hint {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 400;
+}

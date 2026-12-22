@@ -136,7 +136,7 @@ export const enMore = {
   'al.pasted': 'Pasted content can\'t update on its own. Enter a subscription URL, or download the config instead.',
   'al.fill': 'Your link appears here once you add a subscription URL',
   'al.badSource': 'Subscription URLs start with http:// or https://.',
-  'al.tooMany': 'This server merges up to {n} subscriptions.',
+  'al.tooMany': 'This server fetches up to {n} subscriptions per link, counting each client a subscription is fetched as.',
   'al.lockedNoServer': 'Needs a submorph server. Enter a server address to continue.',
   'al.lockedToken': 'This server needs an access token.',
   'al.linkFor': 'Auto-update link for {client}',

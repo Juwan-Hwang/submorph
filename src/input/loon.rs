@@ -922,8 +922,8 @@ fn parse_node(
             if p.take("obfs-uri").is_some() {
                 dropped.push("obfs-uri".into());
             }
-            p.take("reuse");
-            base_proxy(
+            let reuse = p.b("reuse");
+            let mut proxy = base_proxy(
                 name,
                 server,
                 port,
@@ -933,7 +933,12 @@ fn parse_node(
                     obfs_mode,
                     obfs_host: p.s("obfs-host"),
                 },
-            )
+            );
+            // kept under mihomo's key, which the sing-box and mihomo targets read
+            if reuse == Some(true) {
+                proxy.extra.push(("reuse".into(), Value::bool(true)));
+            }
+            proxy
         }
         "mieru" => {
             if p.take("traffic-pattern").is_some() {

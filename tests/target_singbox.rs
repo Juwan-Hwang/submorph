@@ -363,3 +363,28 @@ fn cache_file_keeps_selections_unless_store_selected_is_off() {
     let (j, _) = sb(y);
     assert!(j.get("experimental").is_none(), "{j:#}");
 }
+
+#[test]
+fn a_tun_listener_bound_to_a_proxy_still_answers_its_dns_like_mihomo() {
+    let (j, _) = sb(r#"proxies:
+  - {name: A, type: trojan, server: a.example.com, port: 443, password: p}
+listeners:
+  - {name: t, type: tun, proxy: A, dns-hijack: ["any:53", "1.1.1.1:5353"], inet4-address: [198.19.0.1/30]}
+  - {name: plain, type: tun, device: utun9, dns-hijack: ["any:53"], inet4-address: [198.20.0.1/30]}
+rules:
+  - MATCH,DIRECT
+"#);
+    let rules = j["route"]["rules"].as_array().unwrap();
+    // mihomo answers a TUN's DNS before the listener's proxy sees it
+    assert_eq!(
+        rules[1],
+        json!({"port": 53, "action": "hijack-dns", "inbound": ["t"]})
+    );
+    assert_eq!(
+        rules[2],
+        json!({"ip_cidr": ["1.1.1.1/32"], "port": 5353, "action": "hijack-dns", "inbound": ["t"]})
+    );
+    assert_eq!(rules[3], json!({"inbound": ["t"], "outbound": "A"}));
+    // an unbound one keeps the shared rule
+    assert_eq!(rules[4], json!({"protocol": "dns", "action": "hijack-dns"}));
+}

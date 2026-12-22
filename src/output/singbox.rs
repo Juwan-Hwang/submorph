@@ -172,14 +172,14 @@ fn to_json(cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> J {
     }
 
     // providers whose nodes could not be written in (see proxy_providers)
-    for (name, _) in &cfg.proxy_providers {
+    for (name, v) in &cfg.proxy_providers {
         ctx.d.warn(
             Kind::Unsupported,
             format!("proxy-provider {name:?}"),
             None,
             format!(
                 "sing-box cannot read proxy providers; its nodes are not included ({})",
-                crate::proxy_providers::FETCH_HINT
+                crate::proxy_providers::hint(v)
             ),
         );
     }
@@ -261,7 +261,9 @@ fn to_json(cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> J {
         cfg.sub_rules.iter().map(|(k, v)| (k.as_str(), v)).collect();
     let mut resolved = fakeip;
     // listeners and tunnels bound to a policy are routed before anything
-    // else, DNS hijacking included, as mihomo does
+    // else, as mihomo does; only the DNS a TUN listener answers itself goes
+    // first
+    route_rules.extend(inbounds.hijack.iter().cloned());
     for (loc, r) in &inbounds.rules {
         let mut rc = RuleCtx {
             ctx: &mut ctx,

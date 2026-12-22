@@ -217,14 +217,14 @@ impl<'a> Renderer<'a> {
         }
 
         // providers whose nodes could not be written in (see proxy_providers)
-        for (name, _) in &cfg.proxy_providers {
+        for (name, v) in &cfg.proxy_providers {
             self.d.warn(
                 Kind::Unsupported,
                 format!("proxy-provider {name:?}"),
                 None,
                 format!(
                     "{CLIENT} cannot read proxy providers; its nodes are not included ({})",
-                    crate::proxy_providers::FETCH_HINT
+                    crate::proxy_providers::hint(v)
                 ),
             );
         }
