@@ -7,6 +7,40 @@ change bumps the minor version).
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-22
+
+### Added
+
+- Proxy providers are downloaded with their `header`, sent as mihomo
+  v1.19.35 sends it: a `User-Agent` there replaces the default, `Host`,
+  `Accept-Encoding` and connection headers are not sent (reported), and
+  `Authorization` and cookies are not passed on when a redirect leaves the
+  provider's host.
+- The CLI reads `file` proxy providers for targets that cannot read them,
+  from mihomo's home directory: the new `--home-dir`, or by default the first
+  input file's directory. A `path` that leads outside it is refused, as
+  mihomo refuses it. `submorph serve` never reads local files and says so in
+  the diagnostics.
+- `GET /api/fetch` takes `client=`, `ua=` and repeated `url=` like `/sub`,
+  with the same limits; several answers come back merged as mihomo YAML that
+  keeps each format's form of every node. `GET /api/health` lists the
+  clients `client=` takes.
+- Web app: with a server, "Fetch as" picks up to four clients to fetch a
+  subscription as, and auto-update links carry the same choice.
+
+### Fixed
+
+- sing-box: a TUN listener bound to a `proxy` or `rule` answers its own DNS
+  first, as mihomo does, instead of sending it to the listener's proxy: its
+  `dns-hijack` addresses become `hijack-dns` rules for that inbound, placed
+  before the listener's route rule.
+- Surge and Loon Snell nodes keep `reuse`, and Surge v6 nodes their `mode`,
+  in sing-box, mihomo and Surge output (Surfboard has no `reuse`, reported).
+
+### Changed
+
+- The web app's preview image lists every client a config is written for.
+
 ## [0.1.0] - 2026-12-22
 
 The first release, published as the `submorph` crate on crates.io and the
@@ -57,5 +91,6 @@ The first release, published as the `submorph` crate on crates.io and the
 - `submorph serve` (feature `server`): refreshable subscription links,
   optional short links, a conversion API and the web app.
 
-[Unreleased]: https://github.com/Juwan-Hwang/submorph/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Juwan-Hwang/submorph/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/Juwan-Hwang/submorph/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Juwan-Hwang/submorph/releases/tag/v0.1.0
