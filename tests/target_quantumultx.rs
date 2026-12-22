@@ -428,6 +428,7 @@ fn port_range_only_nodes_take_the_first_port() {
         udp: None,
         dial: Dial::default(),
         extra: Vec::new(),
+        variants: None,
     };
     let mut d = Diagnostics::default();
     let l = submorph::output::quanx::proxy_line(&p, "m", &mut d).unwrap();

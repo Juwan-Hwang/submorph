@@ -286,11 +286,9 @@ fn cli_takes_the_sing_box_version() {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        c.stdin
-            .take()
-            .unwrap()
-            .write_all(MIHOMO.as_bytes())
-            .unwrap();
+        // a run that rejects its options exits before reading stdin, and
+        // the write then fails with a broken pipe
+        let _ = c.stdin.take().unwrap().write_all(MIHOMO.as_bytes());
         let o = c.wait_with_output().unwrap();
         (
             o.status.success(),

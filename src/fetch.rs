@@ -15,9 +15,10 @@ use std::io::Read;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
 use std::time::Duration;
 
-/// Default `User-Agent`. Many providers pick the format by user agent; a
-/// Clash.Meta agent gets the full YAML (groups, rules, DNS) where they offer it.
-pub const DEFAULT_USER_AGENT: &str = concat!("clash.meta submorph/", env!("CARGO_PKG_VERSION"));
+/// Default `User-Agent`: exactly what mihomo sends (see
+/// [`crate::user_agents`]). Many providers pick the format by user agent;
+/// mihomo's gets the full YAML (groups, rules, DNS) where they offer it.
+pub const DEFAULT_USER_AGENT: &str = crate::user_agents::CLIENTS[0].user_agent;
 
 /// How to fetch.
 #[derive(Debug, Clone)]
@@ -255,6 +256,61 @@ pub fn fetch(url: &str, o: &FetchOptions) -> Result<Fetched, FetchError> {
         return Ok(out);
     }
     Err(FetchError::TooManyRedirects)
+}
+
+/// A subscription fetch that failed: which URL, as which User-Agent, and why.
+#[derive(Debug)]
+pub struct FailedFetch {
+    /// Index into the URLs.
+    pub url: usize,
+    /// Index into the User-Agents.
+    pub agent: usize,
+    pub error: FetchError,
+}
+
+/// Fetches every URL once per User-Agent in `agents`, all at once, and
+/// gives each URL's answers in the order of `agents`. An answer identical to
+/// an earlier answer for the same URL is left out: the provider does not
+/// tell those clients apart, so it adds nothing. With one agent this is
+/// [`fetch`] for each URL. Stops at the first failure, in URL then agent
+/// order.
+pub fn fetch_each(
+    urls: &[&str],
+    agents: &[String],
+    o: &FetchOptions,
+) -> Result<Vec<Vec<Fetched>>, FailedFetch> {
+    let jobs: Vec<(usize, usize)> = (0..urls.len())
+        .flat_map(|u| (0..agents.len()).map(move |a| (u, a)))
+        .collect();
+    let results: Vec<Result<Fetched, FetchError>> = std::thread::scope(|s| {
+        let hs: Vec<_> = jobs
+            .iter()
+            .map(|&(u, a)| {
+                let mut o = o.clone();
+                o.user_agent.clone_from(&agents[a]);
+                let url = urls[u];
+                s.spawn(move || fetch(url, &o))
+            })
+            .collect();
+        hs.into_iter()
+            .map(|h| {
+                h.join()
+                    .unwrap_or_else(|_| Err(FetchError::Network("fetch thread panicked".into())))
+            })
+            .collect()
+    });
+    let mut out: Vec<Vec<Fetched>> = vec![Vec::new(); urls.len()];
+    for ((u, a), r) in jobs.into_iter().zip(results) {
+        let f = r.map_err(|error| FailedFetch {
+            url: u,
+            agent: a,
+            error,
+        })?;
+        if out[u].iter().all(|g| g.body != f.body) {
+            out[u].push(f);
+        }
+    }
+    Ok(out)
 }
 
 /// Most proxy providers downloaded for one conversion; the rest are

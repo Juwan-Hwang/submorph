@@ -487,6 +487,7 @@ pub fn parse_server_line(line: &str, d: &mut Diagnostics) -> Result<Proxy, Strin
             ..Default::default()
         },
         extra: Vec::new(),
+        variants: None,
     })
 }
 

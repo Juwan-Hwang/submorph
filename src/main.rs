@@ -12,7 +12,9 @@ Surfboard, Quantumult X, Loon, share links or Base64) from INPUT or stdin and
 writes the converted config to stdout. An INPUT may be a file, `-` (stdin)
 or an http(s) subscription URL, fetched directly from this computer. With
 several INPUTs the first one's groups and rules are kept and the others add
-their nodes.
+their nodes. A node that several inputs share (same server, port and
+credentials) is kept once; where inputs of different formats write it
+differently, each target gets the form written in its own format.
 
 options:
   -t, --target ID          mihomo (clash-meta), sing-box, xray (Xray-core JSON),
@@ -33,7 +35,16 @@ options:
                            written into the output
       --diagnostics FMT    text (default, to stderr), json (to stderr) or none
       --strict             exit with status 2 when any item was dropped
-      --user-agent UA      User-Agent for URL inputs (default: clash.meta submorph/VERSION)
+      --user-agent UA      User-Agent for URL inputs (default: mihomo's, see
+                           --list-clients). Repeat it, or mix it with --client,
+                           to fetch each URL once per User-Agent and merge the
+                           answers: a provider that answers each client in its
+                           own format then gives every target its own form of
+                           each node. Proxy providers use the first one
+      --client ID          fetch URL inputs as this client: its exact User-Agent
+                           (repeatable, like --user-agent)
+      --list-clients       list the clients --client knows, with the source each
+                           User-Agent was read from
       --timeout SECS       timeout per URL request (default 20)
       --max-size SIZE      largest URL response accepted, e.g. 16M (default 16M)
   -h, --help               show this help
@@ -85,6 +96,7 @@ fn run() -> Result<ExitCode, String> {
     let mut fetch_providers = true;
     let mut opts = submorph::ConvertOptions::default();
     let mut fetch = submorph::fetch::FetchOptions::default();
+    let mut agents: Vec<String> = Vec::new();
     while let Some(a) = args.next() {
         let mut val = |name: &str| args.next().ok_or_else(|| format!("{name} needs a value"));
         match a.as_str() {
@@ -107,7 +119,23 @@ fn run() -> Result<ExitCode, String> {
             "--no-defaults" => opts.add_defaults = false,
             "--no-fetch-providers" => fetch_providers = false,
             "--strict" => strict = true,
-            "--user-agent" => fetch.user_agent = val(&a)?,
+            "--user-agent" => agents.push(val(&a)?),
+            "--client" => {
+                let id = val(&a)?;
+                let c = submorph::user_agents::client(&id).ok_or_else(|| {
+                    format!(
+                        "unknown client {id:?} (expected one of: {})",
+                        submorph::user_agents::ids()
+                    )
+                })?;
+                agents.push(c.user_agent.to_string());
+            }
+            "--list-clients" => {
+                for c in submorph::user_agents::CLIENTS {
+                    println!("{:<16} {}\n{:<16} {}\n", c.id, c.user_agent, "", c.source);
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
             "--timeout" => {
                 let v = val(&a)?;
                 let secs: f64 = v
@@ -143,6 +171,12 @@ fn run() -> Result<ExitCode, String> {
     if inputs.iter().filter(|i| *i == "-").count() > 1 {
         return Err("stdin (`-`) can only be read once".into());
     }
+    if let Some(first) = agents.first() {
+        // proxy providers are downloaded as the first client
+        fetch.user_agent.clone_from(first);
+    } else {
+        agents.push(fetch.user_agent.clone());
+    }
     let mut bodies = Vec::with_capacity(inputs.len());
     for input in &inputs {
         let bytes = if input == "-" {
@@ -152,9 +186,16 @@ fn run() -> Result<ExitCode, String> {
                 .map_err(|e| e.to_string())?;
             b
         } else if is_url(input) {
-            submorph::fetch::fetch(input, &fetch)
-                .map_err(|e| format!("{}: {e}", redact(input)))?
-                .body
+            let answers =
+                submorph::fetch::fetch_each(&[input.as_str()], &agents, &fetch).map_err(|f| {
+                    let who = match agents.len() {
+                        1 => String::new(),
+                        _ => format!(" (as {:?})", agents[f.agent]),
+                    };
+                    format!("{}{who}: {}", redact(input), f.error)
+                })?;
+            bodies.extend(answers.into_iter().flatten().map(|f| f.body));
+            continue;
         } else {
             std::fs::read(input).map_err(|e| format!("{input}: {e}"))?
         };

@@ -8,7 +8,7 @@
 use crate::value::{Map, Value};
 
 /// The format a config was read from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum SourceFormat {
     #[default]
     ClashYaml,
@@ -18,6 +18,48 @@ pub enum SourceFormat {
     QuantumultX,
     Surge,
     Loon,
+}
+
+impl SourceFormat {
+    /// Every format, in the order [`SourceFormat::id`] names are listed.
+    pub const ALL: [SourceFormat; 7] = [
+        SourceFormat::ClashYaml,
+        SourceFormat::ClashJson,
+        SourceFormat::SingBox,
+        SourceFormat::Links,
+        SourceFormat::QuantumultX,
+        SourceFormat::Surge,
+        SourceFormat::Loon,
+    ];
+
+    /// The format a node variant is filed under: Clash YAML and JSON are one
+    /// format written two ways, so they share it.
+    pub fn family(self) -> SourceFormat {
+        match self {
+            SourceFormat::ClashJson => SourceFormat::ClashYaml,
+            other => other,
+        }
+    }
+
+    /// The name of the format's family in `x-variants` and `x-origin`.
+    pub fn id(self) -> &'static str {
+        match self.family() {
+            SourceFormat::ClashYaml | SourceFormat::ClashJson => "clash",
+            SourceFormat::SingBox => "sing-box",
+            SourceFormat::Links => "links",
+            SourceFormat::QuantumultX => "quantumultx",
+            SourceFormat::Surge => "surge",
+            SourceFormat::Loon => "loon",
+        }
+    }
+
+    /// The family named `id` (see [`SourceFormat::id`]).
+    pub fn from_id(id: &str) -> Option<SourceFormat> {
+        SourceFormat::ALL
+            .into_iter()
+            .find(|f| f.id() == id)
+            .map(SourceFormat::family)
+    }
 }
 
 /// A whole client configuration.
@@ -119,6 +161,24 @@ pub struct Proxy {
     pub dial: Dial,
     /// Unmodelled keys, kept for same-format output.
     pub extra: Map,
+    /// The other forms of this node, when sources of different formats
+    /// wrote it differently (see [`crate::variants`]); `None` when there is
+    /// no other form.
+    pub variants: Option<Box<Variants>>,
+}
+
+/// The forms of one node that sources of different formats wrote
+/// differently: the same server, port and credentials, with settings that
+/// differ (a provider that answers each client's User-Agent with its own
+/// format often fills in different defaults or extra fields).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Variants {
+    /// The format family the node's own fields were read from.
+    pub origin: SourceFormat,
+    /// The node as sources of other format families wrote it, at most one
+    /// per family and none of `origin`'s; never empty. Each is a whole node
+    /// whose name and chain are the node's, and no variants of its own.
+    pub others: Vec<(SourceFormat, Proxy)>,
 }
 
 /// Dialer options shared by all protocols.

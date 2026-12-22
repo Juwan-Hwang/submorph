@@ -540,6 +540,7 @@ fn base_proxy(name: &str, server: String, port: u16, protocol: Protocol) -> Prox
         udp: None,
         dial: Dial::default(),
         extra: Vec::new(),
+        variants: None,
     }
 }
 

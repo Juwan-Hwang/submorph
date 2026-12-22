@@ -28,7 +28,9 @@ pub mod output;
 pub mod proxy_providers;
 #[cfg(feature = "server")]
 pub mod server;
+pub mod user_agents;
 pub mod value;
+pub mod variants;
 pub mod yaml;
 
 pub use diag::{Diagnostic, Diagnostics, Kind, Severity};

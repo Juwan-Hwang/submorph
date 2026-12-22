@@ -83,7 +83,10 @@ async function prepare(): Promise<Prepared> {
       notes.push({ level: 'error', kind: 'unsupported', node: n.name, location: srcs.length > 1 ? `source #${i + 1}` : 'node processing', message: t('proc.pivotDropped', { msg: why.replace(/^node dropped:\s*/, '') }) });
     }
   });
-  const merged = mergeConfigs(pivots.map((p) => JSON.parse(p.output) as SingBox));
+  const merged = mergeConfigs(
+    pivots.map((p) => JSON.parse(p.output) as SingBox),
+    pivots.map((p) => p.sourceFormat),
+  );
   const applied = applyOps(merged.cfg, state.ops);
   notes.push(...merged.notes, ...applied.notes);
   if (effectiveOptions().strict === true && lost.length) throw new EngineError('strict', `${lost.length} node(s) cannot pass through node processing`);

@@ -34,17 +34,34 @@ pub trait Target {
         let _ = kind;
         false
     }
+    /// The input formats written for this client, most fitting first. A node
+    /// that sources of different formats wrote differently is written in the
+    /// form read from the first of these it has (see [`crate::variants`]).
+    fn native_formats(&self) -> &'static [SourceFormat] {
+        &[]
+    }
+    /// Whether the output keeps a node's other forms (`x-variants`).
+    fn keeps_variants(&self) -> bool {
+        false
+    }
     /// Writes the config in this target's format, pushing a diagnostic for
     /// anything not carried over. Called by [`Target::render`], which first
-    /// writes in the nodes of proxy providers the client cannot read.
+    /// writes in the nodes of proxy providers the client cannot read and
+    /// picks the form of each node written for this target.
     fn emit(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String;
     /// Renders the config, pushing a diagnostic for anything not carried over.
     fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
         let cfg =
             crate::proxy_providers::inline(cfg, &|kind| self.reads_proxy_providers(kind), opts, d);
+        let cfg = crate::variants::resolve(&cfg, self.native_formats(), self.keeps_variants(), d);
         self.emit(&cfg, opts, d)
     }
 }
+
+/// Clash YAML and JSON: what mihomo, Clash and Stash read.
+const CLASH: &[SourceFormat] = &[SourceFormat::ClashYaml];
+/// Share links: what v2rayN, v2rayNG and other Xray clients read.
+const LINKS: &[SourceFormat] = &[SourceFormat::Links];
 
 /// mihomo / Clash.Meta YAML.
 pub struct Mihomo;
@@ -52,6 +69,12 @@ pub struct Mihomo;
 pub struct SingBox;
 
 impl Target for Mihomo {
+    fn native_formats(&self) -> &'static [SourceFormat] {
+        CLASH
+    }
+    fn keeps_variants(&self) -> bool {
+        true
+    }
     fn reads_proxy_providers(&self, kind: &str) -> bool {
         matches!(kind, "http" | "file" | "inline")
     }
@@ -67,6 +90,9 @@ impl Target for Mihomo {
 }
 
 impl Target for SingBox {
+    fn native_formats(&self) -> &'static [SourceFormat] {
+        &[SourceFormat::SingBox]
+    }
     fn id(&self) -> &'static str {
         "sing-box"
     }
@@ -82,6 +108,9 @@ impl Target for SingBox {
 pub struct Xray;
 
 impl Target for Xray {
+    fn native_formats(&self) -> &'static [SourceFormat] {
+        LINKS
+    }
     fn id(&self) -> &'static str {
         "xray"
     }
@@ -99,6 +128,9 @@ pub struct V2ray;
 pub struct Uri;
 
 impl Target for V2ray {
+    fn native_formats(&self) -> &'static [SourceFormat] {
+        LINKS
+    }
     fn id(&self) -> &'static str {
         "v2ray"
     }
@@ -111,6 +143,9 @@ impl Target for V2ray {
 }
 
 impl Target for Uri {
+    fn native_formats(&self) -> &'static [SourceFormat] {
+        LINKS
+    }
     fn id(&self) -> &'static str {
         "uri"
     }
@@ -126,6 +161,9 @@ impl Target for Uri {
 pub struct QuantumultX;
 
 impl Target for QuantumultX {
+    fn native_formats(&self) -> &'static [SourceFormat] {
+        &[SourceFormat::QuantumultX]
+    }
     fn reads_proxy_providers(&self, kind: &str) -> bool {
         kind == "http"
     }
@@ -176,6 +214,9 @@ impl Target for Egern {
 pub struct Loon;
 
 impl Target for Loon {
+    fn native_formats(&self) -> &'static [SourceFormat] {
+        &[SourceFormat::Loon]
+    }
     fn reads_proxy_providers(&self, kind: &str) -> bool {
         kind == "http"
     }
@@ -194,6 +235,9 @@ impl Target for Loon {
 pub struct Stash;
 
 impl Target for Stash {
+    fn native_formats(&self) -> &'static [SourceFormat] {
+        CLASH
+    }
     fn reads_proxy_providers(&self, kind: &str) -> bool {
         matches!(kind, "http" | "file")
     }
@@ -212,6 +256,9 @@ impl Target for Stash {
 pub struct Clash;
 
 impl Target for Clash {
+    fn native_formats(&self) -> &'static [SourceFormat] {
+        CLASH
+    }
     fn reads_proxy_providers(&self, kind: &str) -> bool {
         matches!(kind, "http" | "file")
     }
@@ -230,6 +277,9 @@ impl Target for Clash {
 pub struct Surge;
 
 impl Target for Surge {
+    fn native_formats(&self) -> &'static [SourceFormat] {
+        &[SourceFormat::Surge]
+    }
     fn id(&self) -> &'static str {
         "surge"
     }
@@ -245,6 +295,9 @@ impl Target for Surge {
 pub struct Surfboard;
 
 impl Target for Surfboard {
+    fn native_formats(&self) -> &'static [SourceFormat] {
+        &[SourceFormat::Surge]
+    }
     fn id(&self) -> &'static str {
         "surfboard"
     }

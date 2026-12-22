@@ -162,6 +162,7 @@ fn diff(a: &Proxy, b: &Proxy) -> Vec<String> {
         udp,
         dial,
         extra,
+        variants,
     } = a;
     let mut out = Vec::new();
     let mut cmp = |field: &str, x: String, y: String| {
@@ -185,6 +186,11 @@ fn diff(a: &Proxy, b: &Proxy) -> Vec<String> {
     cmp("udp", format!("{udp:?}"), format!("{:?}", b.udp));
     cmp("dial", format!("{dial:?}"), format!("{:?}", b.dial));
     cmp("extra", format!("{extra:?}"), format!("{:?}", b.extra));
+    cmp(
+        "variants",
+        format!("{variants:?}"),
+        format!("{:?}", b.variants),
+    );
     match (tls, &b.tls) {
         (Some(x), Some(y)) => {
             let Tls {
@@ -400,6 +406,7 @@ fn node(name: &str, protocol: Protocol) -> Proxy {
         udp: None,
         dial: Dial::default(),
         extra: Vec::new(),
+        variants: None,
     }
 }
 

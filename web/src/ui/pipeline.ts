@@ -479,28 +479,170 @@ function canonical(v: unknown): string {
 }
 
 /** An outbound without its tag, its chain set to `detour`, for finding the same node under another name. */
-const identity = (n: Outbound, detour: string | undefined) => canonical({ ...n, tag: '', detour });
+const exact = (n: Outbound, detour: string | undefined) => canonical({ ...n, tag: '', detour });
+
+const lower = (v: unknown) => String(v ?? '').toLowerCase();
+const text = (v: unknown) => String(v ?? '');
+
+/**
+ * What makes two outbounds the same endpoint, as the converter decides it
+ * (`variants::identity`): the type, the server (any case) and port, the
+ * credentials, and the transport path or service name the server routes by;
+ * `null` for a type without them, which is matched on every setting.
+ */
+function endpoint(n: Outbound): string | null {
+  const peer = (n.peers as { public_key?: unknown }[] | undefined)?.[0]?.public_key ?? n.peer_public_key;
+  const cred: Record<string, () => unknown[]> = {
+    shadowsocks: () => [lower(n.method), text(n.password)],
+    shadowsocksr: () => [lower(n.method), text(n.password)],
+    vmess: () => [lower(n.uuid)],
+    vless: () => [lower(n.uuid)],
+    trojan: () => [text(n.password)],
+    hysteria2: () => [text(n.password)],
+    anytls: () => [text(n.password)],
+    snell: () => [text(n.psk ?? n.password)],
+    hysteria: () => [text(n.auth_str ?? n.auth)],
+    tuic: () => [lower(n.uuid), text(n.password)],
+    naive: () => [text(n.username), text(n.password)],
+    socks: () => [text(n.username), text(n.password)],
+    http: () => [text(n.username), text(n.password)],
+    ssh: () => [text(n.user), text(n.password), text(n.private_key)],
+    wireguard: () => [text(n.private_key), text(peer)],
+  };
+  const c = cred[n.type];
+  if (!c) return null;
+  const t = n.transport as { type?: string; path?: string; service_name?: string } | undefined;
+  const route = t ? [t.type, t.type === 'grpc' ? text(t.service_name) : text(t.path) || '/'] : null;
+  return JSON.stringify([n.type, lower(n.server), n.server_port ?? 0, ...c(), route]);
+}
+
+/** The format family each engine source format is filed under, as `SourceFormat::id` names it. */
+export function formatFamily(f: string): string {
+  return f === 'uri' || f === 'base64' ? 'links' : f;
+}
+
+const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const unset = (v: unknown) => v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length);
+/** Settings, not identity or bookkeeping: the name, the chain and the variant keys are left alone. */
+const SKIP = new Set(['tag', 'detour', 'x-origin', 'x-variants']);
+
+interface Folded {
+  filled: string[];
+  conflicts: string[];
+}
+
+/** Fills what `a` leaves unset from `b`; a setting both set differently is a conflict, and `a` keeps its own. */
+function fold(a: Record<string, unknown>, b: Record<string, unknown>, at = '', r: Folded = { filled: [], conflicts: [] }): Folded {
+  for (const [k, v] of Object.entries(b)) {
+    if (!at && SKIP.has(k)) continue;
+    const path = at ? `${at}.${k}` : k;
+    const mine = a[k];
+    if (unset(v)) continue;
+    if (unset(mine)) {
+      a[k] = structuredClone(v);
+      r.filled.push(path);
+    } else if (isMap(mine) && isMap(v)) fold(mine, v, path, r);
+    else if (!at && k === 'server' ? lower(mine) !== lower(v) : canonical(mine) !== canonical(v)) r.conflicts.push(path);
+  }
+  return r;
+}
+
+/** A JSON merge patch (RFC 7396) that turns `from` into `to`. */
+function patchOf(from: Record<string, unknown>, to: Record<string, unknown>): Record<string, unknown> {
+  const p: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(to)) {
+    const old = from[k];
+    if (canonical(old) === canonical(v)) continue;
+    p[k] = isMap(old) && isMap(v) ? patchOf(old, v) : structuredClone(v);
+  }
+  for (const k of Object.keys(from)) if (!(k in to)) p[k] = null;
+  return p;
+}
+
+/** The forms of one kept node: its own family, and other families' forms of it that differ. */
+interface Forms {
+  own: string;
+  others: Map<string, Outbound>;
+}
+
+type Absorbed = { kind: 'same' } | { kind: 'filled'; filled: string[] } | { kind: 'variant'; differs: string[]; filled: string[] } | { kind: 'conflict'; differs: string[] };
+
+/** Adds `form`, read from a source of family `from`, to `node` (the same endpoint): as `variants::absorb`. */
+function absorb(node: Outbound, forms: Forms, form: Outbound, from: string): Absorbed {
+  const filled = (f: string[]): Absorbed => (f.length ? { kind: 'filled', filled: f } : { kind: 'same' });
+  // the same host, however it is spelled
+  form = { ...form, server: node.server };
+  const theirs = forms.others.get(from);
+  let result: Absorbed;
+  if (forms.own === from || theirs) {
+    const r = fold(theirs ?? node, form);
+    const mine = theirs ? fold(node, form) : r;
+    for (const o of forms.others.values()) if (o !== theirs) fold(o, form);
+    result = r.conflicts.length ? { kind: 'conflict', differs: r.conflicts } : filled(mine.filled);
+  } else {
+    const r = fold(node, form);
+    for (const o of forms.others.values()) fold(o, form);
+    if (r.conflicts.length) {
+      const v = structuredClone(form);
+      fold(v, node);
+      forms.others.set(from, v);
+      result = { kind: 'variant', differs: r.conflicts, filled: r.filled };
+    } else result = filled(r.filled);
+  }
+  // a form that folding made equal to the node's own adds nothing
+  for (const [f, o] of forms.others) if (!fold(structuredClone(node), o).conflicts.length) forms.others.delete(f);
+  return result;
+}
+
+/** Writes a node's other forms as the converter reads them back: `x-origin` and `x-variants` (merge patches). */
+function writeForms(node: Outbound, forms: Forms) {
+  if (!forms.others.size) return;
+  const base = { ...node };
+  const variants: Record<string, unknown> = {};
+  for (const [f, o] of forms.others) {
+    const patch = patchOf(base, { ...o, tag: node.tag, detour: node.detour });
+    if (Object.keys(patch).length) variants[f] = patch;
+  }
+  if (!Object.keys(variants).length) return;
+  if (forms.own !== 'sing-box') node['x-origin'] = forms.own;
+  node['x-variants'] = variants;
+}
 
 /**
  * Merges several configs: the first is the base (its groups, rules and DNS
- * stay); later ones add their nodes. A node the config already has (every
- * setting equal but its name) is added once; a clashing name gets a number
- * that is free in the config and not a name a later node of its own source
- * keeps, and the source's chains (`detour`) follow it. Added nodes join every base group that already listed
- * every base node.
+ * stay); later ones add their nodes. `formats` are the sources' formats
+ * (`ConvertResult.sourceFormat`), by position. A node the config already has
+ * (the same endpoint, see `endpoint`, chained through the same node) is added
+ * once: settings it leaves unset are filled in, and a source of another
+ * format family that sets some differently keeps its form as a variant,
+ * which the converter writes for targets of that format. A clashing name
+ * gets a number that is free in the config and not a name a later node of
+ * its own source keeps, and the source's chains (`detour`) follow it. Added
+ * nodes join every base group that already listed every base node.
  */
-export function mergeConfigs(cfgs: SingBox[]): { cfg: SingBox; notes: Diagnostic[] } {
+export function mergeConfigs(cfgs: SingBox[], formats: string[] = []): { cfg: SingBox; notes: Diagnostic[] } {
   const notes: Diagnostic[] = [];
   const base = structuredClone(cfgs[0] ?? {}) as SingBox;
+  const familyOf = (i: number) => formatFamily(formats[i] ?? 'sing-box');
   const baseNodes = new Set(nodesOf(base).map((n) => n.tag));
   const allGroups = (base.outbounds ?? []).filter((g) => GROUP_TYPES.has(g.type) && baseNodes.size > 0 && [...baseNodes].every((n) => g.outbounds?.includes(n)));
   const taken = new Set([...(base.outbounds ?? []), ...(base.endpoints ?? [])].map((x) => x.tag));
-  // the nodes in the config, by identity
-  const known = new Map<string, string>();
-  for (const n of nodesOf(base)) if (!known.has(identity(n, n.detour))) known.set(identity(n, n.detour), n.tag);
+  // the nodes in the config, by endpoint and chain (or every setting), and the forms of each
+  const known = new Map<string, Outbound>();
+  const forms = new Map<Outbound, Forms>();
+  const keyOf = (n: Outbound, detour: string | undefined) => {
+    const e = endpoint(n);
+    return e === null ? `=${exact(n, detour)}` : `${e}|${detour ?? ''}`;
+  };
+  const remember = (n: Outbound, family: string) => {
+    forms.set(n, { own: family, others: new Map() });
+    if (!known.has(keyOf(n, n.detour))) known.set(keyOf(n, n.detour), n);
+  };
+  for (const n of nodesOf(base)) remember(n, familyOf(0));
   const added: string[] = [];
   cfgs.slice(1).forEach((src, k) => {
     const label = `source #${k + 2}`;
+    const family = familyOf(k + 1);
     const groups = (src.outbounds ?? []).filter((g) => GROUP_TYPES.has(g.type)).length;
     const rules = src.route?.rules?.length ?? 0;
     if (groups || rules)
@@ -515,13 +657,13 @@ export function mergeConfigs(cfgs: SingBox[]): { cfg: SingBox; notes: Diagnostic
       const j = index.get(n.detour);
       return j === undefined ? n.detour : final(j);
     };
-    // the config's name for each node it already has; a node chained through a new node is new
-    const same: (string | null | undefined)[] = [];
-    const sameAs = (i: number): string | null => {
+    // the node the config already has for each one; a node chained through a new node is new
+    const same: (Outbound | null | undefined)[] = [];
+    const sameAs = (i: number): Outbound | null => {
       if (same[i] !== undefined) return same[i];
       same[i] = null; // a chain that loops back is new
-      const d = chain(nodes[i], sameAs);
-      return (same[i] = d === null ? null : (known.get(identity(nodes[i], d)) ?? null));
+      const d = chain(nodes[i], (j) => sameAs(j)?.tag ?? null);
+      return (same[i] = d === null ? null : (known.get(keyOf(nodes[i], d)) ?? null));
     };
     nodes.forEach((_, i) => sameAs(i));
     const named = assignTags(
@@ -530,12 +672,23 @@ export function mergeConfigs(cfgs: SingBox[]): { cfg: SingBox; notes: Diagnostic
     ).values();
     const final = nodes.map((_, i) => (same[i] === null ? named.next().value : undefined));
     nodes.forEach((n, i) => {
-      if (same[i] !== null)
-        note(notes, 'info', `the same node as "${same[i]}" (only the name differs); not added again`, { kind: 'repaired', node: n.tag, location: `proxy "${n.tag}" (${label})` });
-      else if (final[i] !== n.tag)
-        note(notes, 'info', `name already taken; renamed to "${final[i]}"`, { kind: 'renamed', node: final[i], location: `proxy "${n.tag}" (${label})` });
+      const kept = same[i];
+      const at = { node: n.tag, location: `proxy "${n.tag}" (${label})` };
+      if (kept) {
+        const r = absorb(kept, forms.get(kept)!, { ...n, detour: kept.detour }, family);
+        const prefix = `the same node as "${kept.tag}"`;
+        const took = (f: string[]) => (f.length ? `; it filled in ${f.join(', ')}, which "${kept.tag}" left unset` : '');
+        if (r.kind === 'same') note(notes, 'info', `${prefix}; not added again`, { kind: 'repaired', ...at });
+        else if (r.kind === 'filled') note(notes, 'info', `${prefix}; not added again${took(r.filled)}`, { kind: 'repaired', ...at });
+        else if (r.kind === 'variant')
+          note(notes, 'info', `${prefix} (same server, port and credentials), written differently by this ${family} source (${r.differs.join(', ')}); not added again but kept as its ${family} variant, which targets that read ${family} use${took(r.filled)}`, {
+            kind: 'repaired',
+            ...at,
+          });
+        else note(notes, 'warning', `${prefix} (same server, port and credentials), but with a different ${r.differs.join(', ')}; "${kept.tag}" already has a ${family} form, which was kept`, { kind: 'field-dropped', ...at });
+      } else if (final[i] !== n.tag) note(notes, 'info', `name already taken; renamed to "${final[i]}"`, { kind: 'renamed', node: final[i], location: at.location });
     });
-    const nameOf = (j: number) => final[j] ?? same[j]!;
+    const nameOf = (j: number) => final[j] ?? same[j]!.tag;
     const fresh: Outbound[] = [];
     nodes.forEach((n, i) => {
       const tag = final[i];
@@ -555,8 +708,9 @@ export function mergeConfigs(cfgs: SingBox[]): { cfg: SingBox; notes: Diagnostic
       fresh.push(c);
     });
     // later sources match these too, not the source itself (its own repeats stay)
-    for (const c of fresh) if (!known.has(identity(c, c.detour))) known.set(identity(c, c.detour), c.tag);
+    for (const c of fresh) remember(c, family);
   });
+  for (const [n, f] of forms) writeForms(n, f);
   if (added.length && !allGroups.length && (base.outbounds ?? []).some((g) => GROUP_TYPES.has(g.type)))
     note(notes, 'warning', 'no group of the first source lists all of its nodes, so the merged nodes were not added to any group', { location: 'merge' });
   for (const g of allGroups) g.outbounds = [...(g.outbounds ?? []), ...added];

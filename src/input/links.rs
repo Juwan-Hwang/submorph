@@ -172,6 +172,7 @@ fn proxy(name: String, server: String, port: u16, protocol: Protocol) -> Proxy {
         udp: None,
         dial: Dial::default(),
         extra: Vec::new(),
+        variants: None,
     }
 }
 

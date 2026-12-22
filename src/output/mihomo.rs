@@ -896,6 +896,7 @@ pub fn proxy_map(p: &Proxy) -> Map {
     for (k, v) in &p.extra {
         set(&mut m, k, v.clone());
     }
+    crate::variants::write(p, &mut m, SourceFormat::ClashYaml, proxy_map);
     m
 }
 

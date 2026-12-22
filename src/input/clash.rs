@@ -4,6 +4,7 @@
 use crate::diag::{Diagnostics, Kind, group_loc, proxy_loc, rule_loc};
 use crate::model::*;
 use crate::value::{Map, Value, get, take};
+use crate::variants;
 
 /// Builds a [`Config`] from a parsed Clash/Mihomo document.
 pub fn from_value(root: Value, source: SourceFormat, d: &mut Diagnostics) -> Config {
@@ -175,8 +176,23 @@ fn headers(v: Option<Value>) -> Vec<(String, String)> {
     }
 }
 
-/// Parses one proxy mapping.
+/// Parses one proxy mapping, with the other forms of the node it carries
+/// under `x-variants` (see [`crate::variants`]).
 pub fn parse_proxy(mut m: Map, d: &mut Diagnostics) -> Result<Proxy, String> {
+    let keys = variants::take_keys(&mut m);
+    if keys.is_empty() {
+        return parse_node(m, d);
+    }
+    let mut p = parse_node(m.clone(), d)?;
+    p.variants = variants::read(keys, &p.name, &m, SourceFormat::ClashYaml, d, |form| {
+        // what the node's own form already reported is not repeated
+        parse_node(form, &mut Diagnostics::default())
+    });
+    Ok(p)
+}
+
+/// Parses one proxy mapping without its variant keys.
+fn parse_node(mut m: Map, d: &mut Diagnostics) -> Result<Proxy, String> {
     let name = s(&mut m, "name").ok_or("missing `name`")?;
     let kind = s(&mut m, "type")
         .ok_or("missing `type`")?
@@ -530,6 +546,7 @@ pub fn parse_proxy(mut m: Map, d: &mut Diagnostics) -> Result<Proxy, String> {
         udp,
         dial,
         extra: m,
+        variants: None,
     })
 }
 

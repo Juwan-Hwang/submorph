@@ -28,6 +28,9 @@
 | `output/mihomo.rs` | mihomo YAML |
 | `output/singbox.rs` | sing-box 1.12+ JSON |
 | `output/rulesets.rs` | 公开规则集在 mihomo（.mrs/.yaml/.list）和 sing-box（.srs）之间的 URL 映射 |
+| `merge.rs` | 多个输入合并成一份配置 |
+| `variants.rs` | 同一节点在不同格式来源里的不同写法：端点身份、补全、变体、按目标选用 |
+| `user_agents.rs` | 各客户端拉订阅时发送的 User-Agent（取自各客户端源码） |
 
 依赖只有 `base64`、`saphyr-parser`、`serde_json`、`percent-encoding`、`regex`，全部 MIT 或 MIT/Apache-2.0。
 
@@ -44,6 +47,7 @@
 - `rule_providers`、`proxy_providers`：规则集和远程节点列表（代理集合）。
 - `dns: Option<Dns>`、`general`（端口、模式、控制器）、`tun`、`hosts`、`sub_rules`。
 - `extra`：源配置里没有建模的顶层键，按原顺序保留，目标支持就原样写出。
+- 节点的 `variants`：同一个节点在其他格式家族的来源里的写法（见下文「合并与节点变体」），只在确实有不同写法时存在。
 
 设计原则：IR 存「意思」而不是某个客户端的写法，例如 Hysteria2 端口跳跃存成端口范围，输出时 mihomo 写 `ports`、sing-box 写 `server_ports`。
 
@@ -60,6 +64,30 @@
 - 重名节点自动改名并报告：后出现的改成 `名字 n`（最小的空闲编号），原样写着的名字先保留，所以 `[A, A, "A 2"]` 里第二个 `A` 叫 `A 3`，引用 `A 2` 的分组和链式代理仍指向原来那个节点。
 - 输入大小上限 64 MiB；YAML 有深度、节点数和别名展开上限，防止恶意输入。
 
+## 合并与节点变体（`merge.rs`、`variants.rs`）
+
+多个输入时，第一个是基础：它的策略组、规则、DNS 和设置原样保留；后面的输入只贡献节点和代理集合，被忽略的策略组和规则给一条警告。
+
+**同一个节点。** 按端点判断（`variants::identity`）：协议、服务器（不分大小写）和端口、凭据（SS/SSR 的加密方式和密码、VMess/VLESS/TUIC 的 UUID、Trojan/Hysteria2/AnyTLS/Snell 的密码、用户名和密码、WireGuard 的私钥和对端公钥……），加上服务器据以分流的传输路径（ws/httpupgrade/h2/xhttp 的 path、grpc 的 serviceName），再加链式代理指向的节点（已映射成合并后的名字）。名字、SNI、ALPN、指纹、UDP 等都不算身份。没有端点的类型（`direct`、IR 未建模的类型）仍按「除名字外全部相同」判断。
+
+**补全与冲突。** 后来的同一节点不再新增，引用它的策略组、链式代理（`dialer-proxy`）和代理集合的 `proxy` 都改指保留的节点。逐字段（`Fold`，解构穷举，新增字段不会漏掉）比较：
+
+- 一方没设、另一方设了：补进保留的节点（info，列出补了哪些字段）。
+- 双方都设了但不同：保留节点的值不变。来源属于另一个格式家族（`SourceFormat::family`：clash、sing-box、links、surge、quantumultx、loon；Clash YAML 与 JSON 同属 clash）时，把这个来源的写法（同样补全过）作为该节点在这个家族下的**变体**保存（info，列出不同的字段）；同一家族已有写法时，后来的值不用，给一条警告。
+- 与节点本身相同的变体会被去掉，所以 `variants` 只在确有不同时存在。
+
+这正是「同一订阅、不同 User-Agent」的情况：服务商给 mihomo 返回 YAML、给 sing-box 返回 JSON，各自带默认值和对方表达不了的字段。
+
+**按目标选用。** `Target::render` 在写入代理集合节点之后调用 `variants::resolve`：每个目标声明自己读的输入格式（`Target::native_formats`：mihomo、Clash、Stash → clash；sing-box → sing-box；Surge、Surfboard → surge；Loon、Quantumult X 各自；Xray、v2ray、uri → links；Shadowrocket、Egern 没有），有该家族写法的节点就用它，否则用节点本身的写法；每个有变体的节点给一条 info，说明用了哪种写法、各写法在哪些字段不同。
+
+协议类型是端点身份的一部分，所以一个节点的各种写法协议相同；sing-box 目标按 `sing_box_version` 去掉旧版本不认识的类型（NaiveProxy 要 1.13，Snell 要 1.14）发生在选好写法之后，不论选的是哪种写法，结果都一样。Snell 的 `psk` 算凭据，`version`、`obfs`、`mode`、`reuse`、`userkey`（后三个按 mihomo 的键名存在 `extra` 里）和其他设置一样补全或成为变体。
+
+**往返。** mihomo YAML 可以带厂商扩展键，所以 mihomo 目标（`Target::keeps_variants`）把其余写法写成 `x-variants`：键是格式家族，值是相对本节点映射的 JSON Merge Patch（RFC 7396，`null` 表示删除）；本节点的写法不是来自 clash 家族时再写 `x-origin`。mihomo 会忽略这两个键（已用 mihomo 内核验证）。Clash 和 sing-box 输入都读这两个键：把补丁套到节点映射上再按同一解析器读出变体，读不了的条目给警告并跳过。sing-box 会拒绝未知字段，所以 sing-box 目标从不写它们；网页版合并（`web/src/ui/pipeline.ts` 的 `mergeConfigs`）在交回引擎的 sing-box JSON 里写同样的键，规则与 Rust 一致（端点身份、补全、按格式家族保存变体），并有与命令行逐节点比对的测试。
+
+**按多个 User-Agent 抓取。** 命令行可以重复 `--user-agent` 或 `--client`，`/sub` 可以重复 `ua=`、`client=`：每个订阅链接按每个 User-Agent 各抓一次（并行，同样的私有地址防护和大小限制；`/sub` 最多 4 个 User-Agent，且链接数 × User-Agent 数不超过 `--max-urls`），按顺序作为后续来源合并。与之前某次回答字节完全相同的回答不再加入；流量信息每个链接只算一次；代理集合用第一个 User-Agent 下载。只给一个 User-Agent 时行为与以前相同。
+
+`user_agents.rs` 里的 User-Agent 逐字节取自各客户端 2026-12-22 时最新发布版本的源码（版本和文件行号写在 `Client::source` 里），运行时才确定的部分（平台、语言）固定成 id 里写明的值。闭源客户端（Stash、Surge、Shadowrocket、Quantumult X、Loon、Egern）的官方文档没有给出确切的 User-Agent，Karing 公开的源码缺少拼 User-Agent 的文件，Xray-core 本身不拉订阅，所以都不列；需要时用 `--user-agent` 填实际抓到的值。默认 User-Agent 即 mihomo 发送的 `clash.meta/v1.19.35`。
+
 ## 输出（`output/`）
 
 ### `Target` 接口
@@ -72,7 +100,11 @@ pub trait Target {
     fn reads_proxy_providers(&self, kind: &str) -> bool { false }
     // 把 IR 写成自己的格式
     fn emit(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String;
-    // 入口：先把客户端读不了、但 submorph 拿得到内容的代理集合写成节点，再 emit
+    // 为这个客户端写的输入格式（选用节点变体），以及输出是否保留其余变体（x-variants）
+    fn native_formats(&self) -> &'static [SourceFormat] { &[] }
+    fn keeps_variants(&self) -> bool { false }
+    // 入口：先把客户端读不了、但 submorph 拿得到内容的代理集合写成节点，
+    // 再给每个节点选用适合这个目标的写法，然后 emit
     fn render(&self, cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String;
 }
 ```

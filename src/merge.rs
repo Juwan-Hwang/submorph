@@ -5,9 +5,13 @@
 //! providers; their groups, rules and DNS are not merged, and a diagnostic
 //! says so.
 //!
-//! - A node that is already in the config (the same server, credentials and
-//!   settings, under any name) is not added again; whatever pointed at it
-//!   points at the node already there.
+//! - A node that is already in the config (the same endpoint, see
+//!   [`variants::identity`], chained through the same node, under any name)
+//!   is not added again; whatever pointed at it points at the node already
+//!   there. Settings the node there leaves unset are filled in from it.
+//!   Settings both set differently stay as they are, and when the later
+//!   source is of another format family its form of the node is kept as a
+//!   variant, which targets reading that format use (see [`crate::variants`]).
 //! - A node or provider whose name is taken is renamed to `"<name> <n>"`,
 //!   with `n` chosen so the new name is free in the config and is not one
 //!   that a later item of the same source keeps (`[A, "A 2"]` added to a
@@ -25,9 +29,10 @@ use std::collections::{HashMap, HashSet};
 #[cfg(test)]
 use crate::diag::Severity;
 use crate::diag::{Diagnostics, Kind, group_loc, proxy_loc};
-use crate::model::{Config, Proxy};
+use crate::model::{Config, Proxy, SourceFormat};
 use crate::names::Names;
 use crate::value::{Map, Value};
+use crate::variants::{self, Absorbed, Identity};
 
 /// Policies every client knows; never a node name.
 const BUILTINS: [&str; 6] = [
@@ -69,6 +74,12 @@ pub fn merge(sources: Vec<(usize, Config)>, d: &mut Diagnostics) -> Config {
     for i in 0..base.proxies.len() {
         known.insert(&base.proxies, i);
     }
+    // the format family each node's own fields were read from
+    let mut origins: Vec<SourceFormat> = base
+        .proxies
+        .iter()
+        .map(|p| variants::origin(p, base.source))
+        .collect();
     let mut added = Vec::new();
     let mut added_providers = Vec::new();
     for (number, src) in rest {
@@ -89,13 +100,29 @@ pub fn merge(sources: Vec<(usize, Config)>, d: &mut Diagnostics) -> Config {
         let first_new = base.proxies.len();
         let refs = place_nodes(&src, &base.proxies, &known, &mut nodes, &label, d);
         for (mut p, place) in src.proxies.into_iter().zip(&refs.place) {
-            let Place::Added(name) = place else { continue };
-            if let Some(t) = p.dial.detour.take() {
-                p.dial.detour = refs.retarget(&t, &label, &proxy_loc(name), "dialer-proxy", d);
+            match place {
+                Place::Added(name) => {
+                    if let Some(t) = p.dial.detour.take() {
+                        p.dial.detour =
+                            refs.retarget(&t, &label, &proxy_loc(name), "dialer-proxy", d);
+                    }
+                    p.name = name.clone();
+                    origins.push(variants::origin(&p, src.source));
+                    added.push(p.name.clone());
+                    base.proxies.push(p);
+                }
+                &Place::Same(k, _) => {
+                    let loc = proxy_loc(&p.name);
+                    let kept = &mut base.proxies[k];
+                    // the chain was matched already; align it
+                    p.dial.detour.clone_from(&kept.dial.detour);
+                    let results: Vec<(SourceFormat, Absorbed)> = variants::forms(&p, src.source)
+                        .into_iter()
+                        .map(|(f, form)| (f, variants::absorb(kept, origins[k], &form, f)))
+                        .collect();
+                    report_absorbed(&label, &loc, &kept.name, &results, d);
+                }
             }
-            p.name = name.clone();
-            added.push(p.name.clone());
-            base.proxies.push(p);
         }
         for i in first_new..base.proxies.len() {
             known.insert(&base.proxies, i);
@@ -174,27 +201,46 @@ pub fn merge(sources: Vec<(usize, Config)>, d: &mut Diagnostics) -> Config {
     base
 }
 
-/// The nodes already in the config, by endpoint, to find a node that is
-/// added again under another name.
+/// The nodes already in the config, to find a node that is added again
+/// under another name.
 #[derive(Default)]
-struct Known(HashMap<(String, u16), Vec<usize>>);
+struct Known {
+    /// By endpoint and chain; the first node wins.
+    endpoints: HashMap<(Identity, Option<String>), usize>,
+    /// Nodes without an endpoint identity (`direct`, types the IR does not
+    /// model), by server and port, matched on every setting.
+    others: HashMap<(String, u16), Vec<usize>>,
+}
 
 impl Known {
     fn insert(&mut self, proxies: &[Proxy], i: usize) {
         let p = &proxies[i];
-        self.0
-            .entry((p.server.clone(), p.port))
-            .or_default()
-            .push(i);
+        match variants::identity(p) {
+            Some(id) => {
+                self.endpoints
+                    .entry((id, p.dial.detour.clone()))
+                    .or_insert(i);
+            }
+            None => self
+                .others
+                .entry((p.server.clone(), p.port))
+                .or_default()
+                .push(i),
+        }
     }
 
-    /// The first node of `proxies` that is `p` but for its name.
-    fn find<'a>(&self, proxies: &'a [Proxy], p: &Proxy) -> Option<&'a Proxy> {
-        self.0
-            .get(&(p.server.clone(), p.port))?
-            .iter()
-            .map(|&i| &proxies[i])
-            .find(|q| same_but_name(q, p))
+    /// The node of `proxies` that `p` is (its chain already in the config's
+    /// names), by index.
+    fn find(&self, proxies: &[Proxy], p: &Proxy) -> Option<usize> {
+        match variants::identity(p) {
+            Some(id) => self.endpoints.get(&(id, p.dial.detour.clone())).copied(),
+            None => self
+                .others
+                .get(&(p.server.clone(), p.port))?
+                .iter()
+                .copied()
+                .find(|&i| same_but_name(&proxies[i], p)),
+        }
     }
 }
 
@@ -211,6 +257,7 @@ fn same_but_name(a: &Proxy, b: &Proxy) -> bool {
         udp,
         dial,
         extra,
+        variants,
     } = a;
     *server == b.server
         && *port == b.port
@@ -220,6 +267,63 @@ fn same_but_name(a: &Proxy, b: &Proxy) -> bool {
         && *udp == b.udp
         && *dial == b.dial
         && *extra == b.extra
+        && *variants == b.variants
+}
+
+/// Reports what became of a node of a later source that the config already
+/// has as `kept`: one result per form of it, by format family.
+fn report_absorbed(
+    label: &str,
+    loc: &str,
+    kept: &str,
+    results: &[(SourceFormat, Absorbed)],
+    d: &mut Diagnostics,
+) {
+    let same = format!("{label}: the same node as {kept:?}");
+    if results.iter().all(|(_, r)| *r == Absorbed::Same) {
+        d.info(
+            Kind::Repaired,
+            loc,
+            None,
+            format!("{same}; not added again"),
+        );
+        return;
+    }
+    let took = |filled: &[String]| match filled {
+        [] => String::new(),
+        f => format!("; it filled in {}, which {kept:?} left unset", f.join(", ")),
+    };
+    for (f, r) in results {
+        let fam = f.id();
+        match r {
+            Absorbed::Same => {}
+            Absorbed::Filled(filled) => d.info(
+                Kind::Repaired,
+                loc,
+                None,
+                format!("{same}; not added again{}", took(filled)),
+            ),
+            Absorbed::Variant { differs, filled } => d.info(
+                Kind::Repaired,
+                loc,
+                None,
+                format!(
+                    "{same} (same server, port and credentials), written differently by this {fam} source ({}); not added again but kept as its {fam} variant, which targets that read {fam} use{}",
+                    differs.join(", "),
+                    took(filled)
+                ),
+            ),
+            Absorbed::Conflict(c) => d.warn(
+                Kind::FieldDropped,
+                loc,
+                None,
+                format!(
+                    "{same} (same server, port and credentials), but with a different {}; {kept:?} already has a {fam} form, which was kept",
+                    c.join(", ")
+                ),
+            ),
+        }
+    }
 }
 
 /// Where a node of a later source ends up.
@@ -227,8 +331,9 @@ fn same_but_name(a: &Proxy, b: &Proxy) -> bool {
 enum Place {
     /// Added under this name.
     Added(String),
-    /// Not added: the config already has it under this name.
-    Same(String),
+    /// Not added: the config already has it, at this index and under this
+    /// name.
+    Same(usize, String),
 }
 
 /// How the names a later source uses map into the merged config.
@@ -253,7 +358,7 @@ impl SourceRefs {
         d: &mut Diagnostics,
     ) -> Option<String> {
         if let Some(&i) = self.index.get(target) {
-            let (Place::Added(n) | Place::Same(n)) = &self.place[i];
+            let (Place::Added(n) | Place::Same(_, n)) = &self.place[i];
             return Some(n.clone());
         }
         if self.groups.contains(target) {
@@ -297,7 +402,7 @@ fn place_nodes(
         known,
         state: vec![None; src.proxies.len()],
     };
-    let same: Vec<Option<String>> = (0..src.proxies.len()).map(|i| dedup.same_as(i)).collect();
+    let same: Vec<Option<usize>> = (0..src.proxies.len()).map(|i| dedup.same_as(i)).collect();
     let mut new_names = names
         .assign(
             src.proxies
@@ -312,18 +417,11 @@ fn place_nodes(
         .iter()
         .zip(same)
         .map(|(p, same)| {
-            let loc = proxy_loc(&p.name);
-            if let Some(kept) = same {
-                d.info(
-                    Kind::Repaired,
-                    &loc,
-                    None,
-                    format!(
-                        "{label}: the same node as {kept:?} (only the name differs); not added again"
-                    ),
-                );
-                return Place::Same(kept);
+            if let Some(k) = same {
+                // reported once the node is folded in
+                return Place::Same(k, proxies[k].name.clone());
             }
+            let loc = proxy_loc(&p.name);
             let new = new_names.next().expect("a name per added node");
             if new != p.name {
                 d.warn(
@@ -353,14 +451,14 @@ struct Dedup<'a> {
     proxies: &'a [Proxy],
     known: &'a Known,
     /// Per source node: `None` not settled yet, `Some(None)` in progress or
-    /// new, `Some(Some(name))` already in the config as `name`.
-    state: Vec<Option<Option<String>>>,
+    /// new, `Some(Some(k))` already in the config as `proxies[k]`.
+    state: Vec<Option<Option<usize>>>,
 }
 
 impl Dedup<'_> {
-    fn same_as(&mut self, i: usize) -> Option<String> {
+    fn same_as(&mut self, i: usize) -> Option<usize> {
         if let Some(s) = &self.state[i] {
-            return s.clone();
+            return *s;
         }
         self.state[i] = Some(None); // a chain that loops back is new
         let p = &self.src[i];
@@ -368,7 +466,7 @@ impl Dedup<'_> {
             None => None,
             Some(t) => match self.index.get(t) {
                 // chained through a node that is new: new as well
-                Some(&j) => Some(self.same_as(j)?),
+                Some(&j) => Some(self.proxies[self.same_as(j)?].name.clone()),
                 // the chain through an unmerged group is removed
                 None if self.groups.contains(t) => None,
                 None => Some(t.to_string()),
@@ -376,11 +474,8 @@ impl Dedup<'_> {
         };
         let mut probe = p.clone();
         probe.dial.detour = detour;
-        let found = self
-            .known
-            .find(self.proxies, &probe)
-            .map(|q| q.name.clone());
-        self.state[i] = Some(found.clone());
+        let found = self.known.find(self.proxies, &probe);
+        self.state[i] = Some(found);
         found
     }
 }
@@ -425,6 +520,7 @@ fn retarget_provider(v: &mut Value, f: &mut impl FnMut(&str, &str) -> Option<Str
 mod tests {
     use super::*;
     use crate::input::{ParseOptions, parse};
+    use crate::model::Protocol;
 
     fn cfg(s: &str) -> Config {
         parse(s, &ParseOptions::default()).unwrap().0
@@ -522,12 +618,12 @@ mod tests {
     }
 
     #[test]
-    fn exact_duplicates_are_added_once_and_references_follow_the_kept_node() {
+    fn a_repeated_endpoint_is_added_once_and_references_follow_the_kept_node() {
         let a = cfg(
             "proxies:\n  - {name: HK, type: trojan, server: hk.example.com, port: 443, password: p, sni: hk.example.com}\nproxy-groups:\n  - {name: All, type: select, proxies: [HK]}\n",
         );
         let b = cfg(
-            "proxies:\n  - {name: HK-copy, type: trojan, server: hk.example.com, port: 443, password: p, sni: hk.example.com}\n  - {name: HK-other-sni, type: trojan, server: hk.example.com, port: 443, password: p, sni: other.example.com}\n  - {name: HK, type: trojan, server: hk.example.com, port: 443, password: other}\n  - {name: Exit, type: trojan, server: exit.example.com, port: 443, password: p, dialer-proxy: HK-copy}\n",
+            "proxies:\n  - {name: HK-copy, type: trojan, server: hk.example.com, port: 443, password: p, sni: hk.example.com}\n  - {name: HK-other-sni, type: trojan, server: HK.example.com, port: 443, password: p, sni: other.example.com, alpn: [h2]}\n  - {name: HK, type: trojan, server: hk.example.com, port: 443, password: other}\n  - {name: Exit, type: trojan, server: exit.example.com, port: 443, password: p, dialer-proxy: HK-copy}\n",
         );
         // a third source repeats the chained node: same chain target, so the same node
         let c = cfg(
@@ -535,9 +631,28 @@ mod tests {
         );
         let mut d = Diagnostics::default();
         let m = merge(numbered(vec![a, b, c]), &mut d);
-        assert_eq!(names(&m), ["HK", "HK-other-sni", "HK 2", "Exit"]);
+        // other credentials: another node; another SNI: the same endpoint
+        assert_eq!(names(&m), ["HK", "HK 2", "Exit"]);
         assert_eq!(detour(&m, "Exit"), Some("HK"));
-        assert_eq!(m.groups[0].members, ["HK", "HK-other-sni", "HK 2", "Exit"]);
+        assert_eq!(m.groups[0].members, ["HK", "HK 2", "Exit"]);
+        let hk = &m.proxies[0];
+        let tls = hk.tls.as_ref().unwrap();
+        // the setting HK left unset is filled in; the one it set is kept
+        assert_eq!(tls.sni.as_deref(), Some("hk.example.com"));
+        assert_eq!(tls.alpn, ["h2"]);
+        // both are Clash sources, so there is no variant to keep
+        assert!(hk.variants.is_none());
+        let other = d
+            .items
+            .iter()
+            .find(|x| x.location == "proxy \"HK-other-sni\"")
+            .unwrap();
+        assert_eq!(other.severity, Severity::Warning);
+        assert!(
+            other.message.contains("a different tls.sni"),
+            "{}",
+            other.message
+        );
         let same: Vec<&str> = d
             .items
             .iter()
@@ -553,6 +668,57 @@ mod tests {
                 .iter()
                 .filter(|x| x.message.contains("not added again"))
                 .all(|x| x.severity == Severity::Info)
+        );
+    }
+
+    #[test]
+    fn a_node_from_another_format_is_folded_in_and_kept_as_a_variant() {
+        let a = cfg(
+            "proxies:\n  - {name: A, type: vless, server: a.example.com, port: 443, uuid: 5f6e2a1c-2c3a-4f7e-9a51-4b8f0d6c9e21, tls: true, servername: a.example.com, network: ws, ws-opts: {path: /ws}}\n  - {name: Relay, type: trojan, server: r.example.com, port: 443, password: p}\nproxy-groups:\n  - {name: All, type: select, proxies: [A, Relay]}\n",
+        );
+        let b = cfg(r#"{"outbounds":[
+              {"type":"vless","tag":"A 2","server":"a.example.com","server_port":443,"uuid":"5f6e2a1c-2c3a-4f7e-9a51-4b8f0d6c9e21","packet_encoding":"xudp","tls":{"enabled":true,"server_name":"cdn.example.com"},"transport":{"type":"ws","path":"/ws"}},
+              {"type":"trojan","tag":"Exit","server":"e.example.com","server_port":443,"password":"p","detour":"A 2"},
+              {"type":"selector","tag":"S","outbounds":["A 2"]}
+            ]}"#);
+        let mut d = Diagnostics::default();
+        let m = merge(numbered(vec![a, b]), &mut d);
+        assert_eq!(names(&m), ["A", "Relay", "Exit"]);
+        // the chain follows the node kept for "A 2"
+        assert_eq!(detour(&m, "Exit"), Some("A"));
+        let a = &m.proxies[0];
+        assert!(matches!(
+            &a.protocol,
+            Protocol::Vless { packet_encoding: Some(e), .. } if e == "xudp"
+        ));
+        assert_eq!(
+            a.tls.as_ref().unwrap().sni.as_deref(),
+            Some("a.example.com")
+        );
+        let v = a.variants.as_ref().unwrap();
+        assert_eq!(v.origin, SourceFormat::ClashYaml);
+        assert_eq!(v.others.len(), 1);
+        assert_eq!(v.others[0].0, SourceFormat::SingBox);
+        assert_eq!(
+            v.others[0].1.tls.as_ref().unwrap().sni.as_deref(),
+            Some("cdn.example.com")
+        );
+        let note = d
+            .items
+            .iter()
+            .find(|x| x.location == "proxy \"A 2\"")
+            .unwrap();
+        assert_eq!(note.severity, Severity::Info);
+        assert!(
+            note.message.contains("kept as its sing-box variant"),
+            "{}",
+            note.message
+        );
+        assert!(note.message.contains("(tls.sni)"), "{}", note.message);
+        assert!(
+            note.message.contains("filled in packet_encoding"),
+            "{}",
+            note.message
         );
     }
 

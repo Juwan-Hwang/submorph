@@ -145,10 +145,42 @@ of its own).
 
 Several inputs can be merged: the first keeps its groups, rules and DNS, and
 the rest add their nodes and proxy providers. A node that is already there
-(same server, credentials and settings under another name) is added once. A
-name that is taken gets a number (`HK 2`), and the chains (`dialer-proxy`)
-of its own subscription follow the new name. Added nodes join the first
-input's groups that list all of its nodes.
+(the same protocol, server, port and credentials, and the same transport
+path or gRPC service, under any name) is added once: settings it lacked are
+filled in from the other input, and where inputs of different formats set
+something differently, both forms are kept and each target gets the one
+written in its own format (sing-box the sing-box JSON form, mihomo, Clash and
+Stash the YAML form, Xray and v2ray the share-link form). mihomo output keeps
+the other forms under `x-variants` (and `x-origin`), which mihomo ignores and
+submorph reads back, so a mihomo file can be converted again without losing
+them. A name that is taken gets a number (`HK 2`), and the chains
+(`dialer-proxy`) of its own subscription follow the new name. Added nodes
+join the first input's groups that list all of its nodes.
+
+**Fetching as several clients.** Many providers pick the format by
+User-Agent. Give `--user-agent` or `--client` more than once (on `/sub`,
+`ua=` and `client=`) and each URL is fetched once per User-Agent and the
+answers merged as above, so every target gets the form its provider wrote
+for it. The default User-Agent is mihomo's. Each `--client` string is
+copied byte for byte from the client's source at its latest release as of
+2026-12-22 (`submorph --list-clients` prints the file and line); parts the
+client fills in at run time are fixed by the id, and the sing-box apps send
+an English (United States) language tag.
+
+| `--client` | User-Agent | Read from |
+|---|---|---|
+| `mihomo` | `clash.meta/v1.19.35` | mihomo v1.19.35 |
+| `clash-verge` | `clash-verge/v2.6.0` | Clash Verge Rev v2.6.0 |
+| `flclash-android` `flclash-windows` `flclash-macos` `flclash-linux` | `FlClash/v0.9.7 clash-verge Platform/android` (`windows`, `macos`, `linux`) | FlClash v0.9.7 |
+| `sfa` `sfi` `sfm` `sft` | `SFA (sing-box 1.14.10; language en_US)` (`SFI`, `SFM`, `SFT`) | sing-box v1.14.10 (Android and Apple apps) |
+| `hiddify-android` `hiddify-ios` `hiddify-windows` `hiddify-macos` `hiddify-linux` | `HiddifyNext/5.9.15 (android) like ClashMeta v2ray sing-box` (`ios`, `windows`, `macos`, `linux`) | Hiddify v5.9.15 |
+| `v2rayn` | `v2rayN/7.25.6` | v2rayN 7.25.6 |
+| `v2rayng` | `v2rayNG/2.3.15` | v2rayNG 2.3.15 |
+
+Stash, Surge, Shadowrocket, Quantumult X, Loon and Egern are closed source
+and do not document their exact User-Agent, and Karing's published source
+leaves out the code that builds it, so they are not listed; pass the string
+you see the client send with `--user-agent`.
 
 **Output** (`-t ID`, case-insensitive):
 
@@ -250,6 +282,9 @@ cat subscription.txt | submorph -t mihomo > config.yaml
 
 # Fetch a subscription URL from this computer and merge in a local file
 submorph -t surge 'https://provider.example.com/sub?token=…' extra.yaml -o surge.conf
+
+# Fetch it as mihomo and as sing-box for Android, and merge the two answers
+submorph -t sing-box --client mihomo --client sfa 'https://provider.example.com/sub?token=…'
 ```
 
 Diagnostics go to stderr, one line per item:
@@ -272,7 +307,9 @@ Surfboard, Quantumult X, Loon, share links or Base64) from INPUT or stdin and
 writes the converted config to stdout. An INPUT may be a file, `-` (stdin)
 or an http(s) subscription URL, fetched directly from this computer. With
 several INPUTs the first one's groups and rules are kept and the others add
-their nodes.
+their nodes. A node that several inputs share (same server, port and
+credentials) is kept once; where inputs of different formats write it
+differently, each target gets the form written in its own format.
 
 options:
   -t, --target ID          mihomo (clash-meta), sing-box, xray (Xray-core JSON),
@@ -293,7 +330,16 @@ options:
                            written into the output
       --diagnostics FMT    text (default, to stderr), json (to stderr) or none
       --strict             exit with status 2 when any item was dropped
-      --user-agent UA      User-Agent for URL inputs (default: clash.meta submorph/VERSION)
+      --user-agent UA      User-Agent for URL inputs (default: mihomo's, see
+                           --list-clients). Repeat it, or mix it with --client,
+                           to fetch each URL once per User-Agent and merge the
+                           answers: a provider that answers each client in its
+                           own format then gives every target its own form of
+                           each node. Proxy providers use the first one
+      --client ID          fetch URL inputs as this client: its exact User-Agent
+                           (repeatable, like --user-agent)
+      --list-clients       list the clients --client knows, with the source each
+                           User-Agent was read from
       --timeout SECS       timeout per URL request (default 20)
       --max-size SIZE      largest URL response accepted, e.g. 16M (default 16M)
   -h, --help               show this help
@@ -345,11 +391,14 @@ options:
                        else ./web/dist when present); `none` disables it
   --short-links FILE   enable short links, stored encrypted in FILE
   --short-max N        most short links kept (default 100000)
-  --user-agent UA      User-Agent for fetching subscriptions
+  --user-agent UA      User-Agent for fetching subscriptions (default: mihomo's,
+                       clash.meta/v1.19.35); a /sub link can ask for others
+                       with ua= and client= (see `submorph --list-clients`)
   --timeout SECS       timeout per upstream request (default 20)
   --max-size SIZE      largest upstream response (default 16M)
   --max-body SIZE      largest POST body (default 8M)
-  --max-urls N         most subscription URLs in one /sub request (default 8)
+  --max-urls N         most subscription fetches in one /sub request, URLs times
+                       user agents (default 8)
   --rate-limit N       requests per minute per client IP, 0 = off (default 60)
   --trust-proxy        take the client IP from X-Forwarded-For / X-Real-IP
                        (only behind a reverse proxy you control)
@@ -372,7 +421,7 @@ Environment variables: `SUBMORPH_LISTEN`, `SUBMORPH_TOKEN` and
 
 | Endpoint | What it does |
 |---|---|
-| `GET /sub?target=ID&url=URL[&url=URL…]` | Fetch, merge and convert. Optional `strict=1` (422 when anything was dropped), `add_defaults=0`, `fetch_providers=0` (do not download proxy providers the target cannot read), `sing_box_version=` (`1.12`, `1.13` or `1.14`, default `1.12`; see above), `ua=`, `filename=`. Passes `subscription-userinfo` through and adds `X-Submorph-Diagnostics: error=N; warning=N; info=N`. |
+| `GET /sub?target=ID&url=URL[&url=URL…]` | Fetch, merge and convert. Optional `strict=1` (422 when anything was dropped), `add_defaults=0`, `fetch_providers=0` (do not download proxy providers the target cannot read), `sing_box_version=` (`1.12`, `1.13` or `1.14`, default `1.12`; see above), `ua=` (a User-Agent) and `client=` (a `--client` id), each repeatable to fetch every URL as several clients (at most 4, and URLs × User-Agents within `--max-urls`), `filename=`. Passes `subscription-userinfo` through and adds `X-Submorph-Diagnostics: error=N; warning=N; info=N`. |
 | `GET /s/TOKEN` | A short link; same as the `/sub` it was made from. |
 | `POST /convert?target=ID` | Raw subscription in the body, config out: `curl --data-binary @sub.yaml`. Same options as `/sub`; proxy providers are downloaded likewise. |
 | `POST /api/convert`, `POST /api/matrix` | The web app's JSON contract; same results as the WebAssembly engine (proxy providers are not downloaded). |

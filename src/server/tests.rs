@@ -253,6 +253,92 @@ fn sub_fetches_converts_and_passes_headers_through() {
     assert_eq!(get(&st, &format!("/sub?target=uri{many}")).status, 400);
 }
 
+/// An upstream that answers `/s` by User-Agent: sing-box JSON to the
+/// sing-box apps, mihomo YAML to everyone else, each with the same account.
+fn upstream_by_agent() -> String {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let Ok(mut s) = s else { continue };
+            let mut buf = [0u8; 4096];
+            let n = s.read(&mut buf).unwrap_or(0);
+            let head = String::from_utf8_lossy(&buf[..n]).to_string();
+            let ua = head
+                .lines()
+                .find_map(|l| {
+                    let (k, v) = l.split_once(": ")?;
+                    k.eq_ignore_ascii_case("user-agent").then_some(v)
+                })
+                .unwrap_or("");
+            let body = if ua.contains("(sing-box ") {
+                r#"{"outbounds":[{"type":"trojan","tag":"SG","server":"sg.example.com","server_port":443,"password":"pw","tls":{"enabled":true,"server_name":"cdn.example.com"}}]}"#
+            } else {
+                "proxies:\n  - {name: SG, type: trojan, server: sg.example.com, port: 443, password: pw, sni: sg.example.com}\n"
+            };
+            let out = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\nsubscription-userinfo: upload=1; download=2; total=100\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = s.write_all(out.as_bytes());
+        }
+    });
+    format!("http://{addr}")
+}
+
+#[test]
+fn sub_fetches_a_url_as_several_clients_and_merges_the_answers() {
+    let up = upstream_by_agent();
+    let st = state(|s| s.fetch.block_private = false);
+    let url = enc(&format!("{up}/s"));
+    let r = get(
+        &st,
+        &format!("/sub?target=sing-box&url={url}&client=mihomo&client=sfi"),
+    );
+    assert_eq!(r.status, 200, "{}", body(&r));
+    let out = body(&r);
+    assert_eq!(out.matches("\"type\": \"trojan\"").count(), 1, "{out}");
+    assert!(out.contains("cdn.example.com"), "{out}");
+    assert_eq!(r.get_header("X-Submorph-Nodes"), Some("1"));
+    // the same account, counted once
+    assert_eq!(
+        r.get_header("subscription-userinfo"),
+        Some("upload=1; download=2; total=100")
+    );
+    let r = get(
+        &st,
+        &format!(
+            "/sub?target=mihomo&url={url}&ua={}&client=sfa",
+            enc("clash.meta/v1.19.35")
+        ),
+    );
+    assert_eq!(r.status, 200, "{}", body(&r));
+    assert!(body(&r).contains("x-variants"), "{}", body(&r));
+    // one agent: as before
+    let r = get(&st, &format!("/sub?target=sing-box&url={url}&client=sfa"));
+    assert!(body(&r).contains("cdn.example.com"));
+    let r = get(&st, &format!("/sub?target=sing-box&url={url}"));
+    assert!(body(&r).contains("sg.example.com") && !body(&r).contains("cdn."));
+    // unknown clients and too many fetches are refused
+    let r = get(&st, &format!("/sub?target=mihomo&url={url}&client=nope"));
+    assert_eq!(r.status, 400);
+    assert!(body(&r).contains("unknown client"));
+    let r = get(
+        &st,
+        &format!(
+            "/sub?target=mihomo&url={url}&client=sfa&client=sfi&client=sfm&client=sft&client=v2rayn"
+        ),
+    );
+    assert_eq!(r.status, 400);
+    let urls: String = (0..3).map(|_| format!("&url={url}")).collect();
+    let r = get(
+        &st,
+        &format!("/sub?target=mihomo{urls}&client=sfa&client=mihomo&client=v2rayn"),
+    );
+    assert_eq!(r.status, 400);
+    assert!(body(&r).contains("URLs × user agents"), "{}", body(&r));
+}
+
 #[test]
 fn api_fetch_returns_the_raw_body_with_the_same_guard() {
     let up = upstream(vec![(
@@ -630,6 +716,40 @@ fn short_links_keep_the_sing_box_version() {
     let r = get(&st, v["path"].as_str().unwrap());
     assert_eq!(r.status, 200, "{}", body(&r));
     assert!(body(&r).contains("\"naive\""), "{}", body(&r));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn short_links_keep_the_clients_to_fetch_as() {
+    let up = upstream_by_agent();
+    let dir = std::env::temp_dir().join(format!("submorph-srv-cli-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("short.jsonl");
+    let _ = std::fs::remove_file(&file);
+    let st = state(|s| {
+        s.fetch.block_private = false;
+        s.short_links = Some(file.clone());
+    });
+    let link = format!(
+        "/sub?target=sing-box&sing_box_version=1.14&url={}&client=mihomo&ua={}",
+        enc(&format!("{up}/s")),
+        enc("SFA (sing-box 1.14.10; language en_US)")
+    );
+    let r = req(
+        &st,
+        "POST",
+        "/api/short",
+        vec![],
+        serde_json::json!({"link": link}).to_string().into(),
+    );
+    assert_eq!(r.status, 200, "{}", body(&r));
+    let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+    let r = get(&st, v["path"].as_str().unwrap());
+    assert_eq!(r.status, 200, "{}", body(&r));
+    // fetched as both clients: one node, in the sing-box answer's form
+    let out = body(&r);
+    assert_eq!(out.matches("\"type\": \"trojan\"").count(), 1, "{out}");
+    assert!(out.contains("cdn.example.com"), "{out}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

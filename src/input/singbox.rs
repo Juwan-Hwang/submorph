@@ -4,6 +4,7 @@
 use crate::diag::{Diagnostics, Kind, proxy_loc};
 use crate::model::*;
 use crate::value::{Map, Value};
+use crate::variants;
 use serde_json::Value as J;
 
 fn st(o: &J, k: &str) -> Option<String> {
@@ -114,7 +115,7 @@ pub fn from_json(j: &J, d: &mut Diagnostics) -> Config {
             "direct" => direct_tags.push(tag),
             "block" => block_tags.push(tag),
             "dns" | "shadowtls" => {}
-            _ => match outbound(o, &ty, &tag, &shadowtls) {
+            _ => match outbound_with_variants(o, &ty, &tag, &shadowtls, d) {
                 Ok(p) => cfg.proxies.push(p),
                 Err(e) => d.error(Kind::Invalid, proxy_loc(&tag), None, e),
             },
@@ -412,6 +413,33 @@ fn transport_of(o: &J) -> Option<Transport> {
         "quic" => Some(Transport::Quic),
         _ => None,
     }
+}
+
+/// An outbound with the other forms of the node it carries under
+/// `x-variants` (see [`crate::variants`]). sing-box itself has no such key;
+/// the web UI's merge writes it into the sing-box JSON it hands back.
+fn outbound_with_variants(
+    o: &J,
+    ty: &str,
+    tag: &str,
+    shadowtls: &[&J],
+    d: &mut Diagnostics,
+) -> Result<Proxy, String> {
+    let Some(obj) = o.as_object() else {
+        return outbound(o, ty, tag, shadowtls);
+    };
+    if !obj.contains_key("x-variants") && !obj.contains_key("x-origin") {
+        return outbound(o, ty, tag, shadowtls);
+    }
+    let Value::Map(mut m) = Value::from_json(o) else {
+        unreachable!("an object")
+    };
+    let keys = variants::take_keys(&mut m);
+    let mut p = outbound(&Value::Map(m.clone()).to_json(), ty, tag, shadowtls)?;
+    p.variants = variants::read(keys, tag, &m, SourceFormat::SingBox, d, |form| {
+        outbound(&Value::Map(form).to_json(), ty, tag, shadowtls)
+    });
+    Ok(p)
 }
 
 fn outbound(o: &J, ty: &str, tag: &str, shadowtls: &[&J]) -> Result<Proxy, String> {
@@ -716,6 +744,7 @@ fn outbound(o: &J, ty: &str, tag: &str, shadowtls: &[&J]) -> Result<Proxy, Strin
             detour: st(o, "detour").filter(|_| ty != "shadowsocks" || shadowtls.is_empty()),
         },
         extra,
+        variants: None,
     })
 }
 

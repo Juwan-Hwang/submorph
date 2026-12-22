@@ -180,6 +180,55 @@ describe('mergeConfigs', () => {
   });
 });
 
+describe('mergeConfigs: one endpoint from sources of different formats', () => {
+  const asMihomo = (): SingBox => ({
+    outbounds: [
+      { type: 'selector', tag: 'Proxy', outbounds: ['HK'] },
+      { type: 'trojan', tag: 'HK', server: 'hk.example.com', server_port: 443, password: 'p', tls: { enabled: true, server_name: 'hk.example.com' } },
+    ],
+  });
+  const asSingBox = (): SingBox => ({
+    outbounds: [
+      { type: 'trojan', tag: '🇭🇰 HK', server: 'HK.example.com', server_port: 443, password: 'p', tls: { enabled: true, server_name: 'cdn.example.com', alpn: ['h2'] } },
+      { type: 'trojan', tag: 'Exit', server: 'exit.example.com', server_port: 443, password: 'p', detour: '🇭🇰 HK' },
+    ],
+  });
+  it('keeps one node, fills in what it lacked and keeps the other form as a variant', () => {
+    const { cfg, notes } = mergeConfigs([asMihomo(), asSingBox()], ['clash', 'sing-box']);
+    expect(tags(cfg)).toEqual(['HK', 'Exit']);
+    const hk = group(cfg, 'HK');
+    expect(hk.tls).toEqual({ enabled: true, server_name: 'hk.example.com', alpn: ['h2'] });
+    expect(hk['x-origin']).toBe('clash');
+    expect(hk['x-variants']).toEqual({ 'sing-box': { tls: { server_name: 'cdn.example.com' } } });
+    // the chain follows the kept node
+    expect(group(cfg, 'Exit').detour).toBe('HK');
+    const n = notes.find((x) => x.node === '🇭🇰 HK')!;
+    expect(n.level).toBe('info');
+    expect(n.message).toContain('kept as its sing-box variant');
+    expect(n.message).toContain('(tls.server_name)');
+    expect(n.message).toContain('filled in tls.alpn');
+  });
+  it('writes no variant when the forms agree, or for a second form of the same family', () => {
+    const agree = asSingBox();
+    (agree.outbounds![0].tls as Record<string, unknown>).server_name = 'hk.example.com';
+    const r = mergeConfigs([asMihomo(), agree], ['clash', 'sing-box']);
+    expect(group(r.cfg, 'HK')['x-variants']).toBeUndefined();
+    expect(r.notes.find((x) => x.node === '🇭🇰 HK')!.message).toContain('not added again; it filled in tls.alpn');
+    const same = mergeConfigs([asMihomo(), asSingBox()], ['clash', 'clash']);
+    expect(group(same.cfg, 'HK')['x-variants']).toBeUndefined();
+    const w = same.notes.find((x) => x.node === '🇭🇰 HK')!;
+    expect(w.level).toBe('warning');
+    expect(w.message).toContain('already has a clash form');
+  });
+  it('tells endpoints apart by credentials and transport path, not by name or settings', () => {
+    const ws = (tag: string, path: string, uuid = 'U-1'): SingBox['outbounds'] => [
+      { type: 'vless', tag, server: 'a.example.com', server_port: 443, uuid, transport: { type: 'ws', path } },
+    ];
+    const { cfg } = mergeConfigs([{ outbounds: ws('A', '/a') }, { outbounds: [...ws('B', '/b')!, ...ws('C', '/a', 'u-1')!, ...ws('D', '/a', 'other')!] }], ['clash', 'sing-box']);
+    expect(tags(cfg)).toEqual(['A', 'B', 'D']);
+  });
+});
+
 describe('converter links', () => {
   it('imports a subconverter link', () => {
     const l = parseConverterLink(
@@ -232,5 +281,55 @@ describe.skipIf(!existsSync(join(PKG, 'submorph_wasm_bg.wasm')))('pipeline on th
     expect(mihomo.output).toContain('url-test');
     expect(mihomo.output).toContain('skip-cert-verify: true');
     expect(mihomo.output).toContain('RULE-SET');
+  });
+
+  // The same provider answering mihomo and sing-box: merged here as the converter merges it.
+  const AS_MIHOMO = `proxies:
+  - {name: HK, type: vless, server: hk.example.com, port: 443, uuid: 5f6e2a1c-2c3a-4f7e-9a51-4b8f0d6c9e21, tls: true, servername: hk.example.com, network: ws, ws-opts: {path: /ws}}
+  - {name: Relay, type: trojan, server: relay.example.com, port: 443, password: pw}
+  - {name: Exit, type: trojan, server: exit.example.com, port: 443, password: pw, dialer-proxy: Relay}
+proxy-groups:
+  - {name: Proxy, type: select, proxies: [HK, Exit]}
+rules:
+  - MATCH,Proxy
+`;
+  const AS_SING_BOX = JSON.stringify({
+    outbounds: [
+      { type: 'vless', tag: '🇭🇰 HK', server: 'hk.example.com', server_port: 443, uuid: '5f6e2a1c-2c3a-4f7e-9a51-4b8f0d6c9e21', packet_encoding: 'xudp', tls: { enabled: true, server_name: 'cdn.example.com' }, transport: { type: 'ws', path: '/ws' } },
+      { type: 'trojan', tag: 'relay', server: 'relay.example.com', server_port: 443, password: 'pw' },
+      { type: 'trojan', tag: 'exit', server: 'exit.example.com', server_port: 443, password: 'pw', detour: 'relay' },
+    ],
+  });
+  it.skipIf(!process.env.SUBMORPH_BIN)('merges sources of different formats into the same nodes as the CLI', async () => {
+    const { execFileSync } = await import('node:child_process');
+    const { mkdtempSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const mod = (await import('../src/wasm/pkg/submorph_wasm.js' as string)) as WasmExports;
+    mod.initSync({ module: readFileSync(join(PKG, 'submorph_wasm_bg.wasm')) });
+    const e = new WasmEngine(mod);
+    const dir = mkdtempSync(join(tmpdir(), 'submorph-merge-'));
+    writeFileSync(join(dir, 'a.yaml'), AS_MIHOMO);
+    writeFileSync(join(dir, 'b.json'), AS_SING_BOX);
+    const pivots = await Promise.all([AS_MIHOMO, AS_SING_BOX].map((input) => e.convert({ input, target: 'sing-box', options: { add_defaults: false } })));
+    const { cfg } = mergeConfigs(
+      pivots.map((p) => JSON.parse(p.output) as SingBox),
+      pivots.map((p) => p.sourceFormat),
+    );
+    const nodes = (out: string) =>
+      (JSON.parse(out) as SingBox).outbounds!.filter((o) => o.server !== undefined).map((o) => ({ ...o }));
+    for (const target of ['sing-box', 'mihomo', 'surge']) {
+      const cli = execFileSync(process.env.SUBMORPH_BIN!, ['-t', target, '--diagnostics', 'none', join(dir, 'a.yaml'), join(dir, 'b.json')], { encoding: 'utf8' });
+      const web = (await e.convert({ input: JSON.stringify(cfg), target })).output;
+      if (target === 'sing-box') {
+        expect(nodes(web)).toEqual(nodes(cli));
+        expect(nodes(web).find((n) => n.tag === 'HK')!.tls).toMatchObject({ server_name: 'cdn.example.com' });
+      }
+      else {
+        // the node lines, whatever the groups around them
+        const lines = (out: string) => out.split('\n').filter((l) => /hk\.example|relay\.example|exit\.example|servername|sni|x-variants|sing-box:/.test(l));
+        expect(lines(web), target).toEqual(lines(cli));
+        expect(lines(web).some((l) => l.includes('x-variants')), target).toBe(target === 'mihomo');
+      }
+    }
   });
 });

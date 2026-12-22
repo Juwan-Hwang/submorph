@@ -9,8 +9,12 @@ use std::time::Duration;
 
 const LINKS: &str = "trojan://pw@hk.example.com:443?sni=hk.example.com#HK\n";
 const YAML: &str = "proxies:\n  - {name: JP, type: trojan, server: jp.example.com, port: 443, password: pw}\nproxy-groups:\n  - {name: Sel, type: select, proxies: [JP]}\nrules:\n  - MATCH,Sel\n";
+/// One provider's answer to mihomo and to sing-box: the same node, with an
+/// SNI that differs and settings each format fills in its own way.
+const AS_MIHOMO: &str = "proxies:\n  - {name: SG, type: trojan, server: sg.example.com, port: 443, password: pw, sni: sg.example.com, udp: true}\nproxy-groups:\n  - {name: Sel, type: select, proxies: [SG]}\nrules:\n  - MATCH,Sel\n";
+const AS_SING_BOX: &str = r#"{"outbounds":[{"type":"trojan","tag":"SG","server":"sg.example.com","server_port":443,"password":"pw","tls":{"enabled":true,"server_name":"cdn.example.com","alpn":["h2"]}}]}"#;
 
-/// Serves: /links, /yaml, /ua (body depends on User-Agent), /slow, /big,
+/// Serves: /links, /yaml, /ua and /format (body depends on User-Agent), /slow, /big,
 /// /redirect → /links, /gone (404). Records every User-Agent seen.
 fn server() -> (String, Arc<Mutex<Vec<String>>>) {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -41,6 +45,8 @@ fn server() -> (String, Arc<Mutex<Vec<String>>>) {
                     "/yaml" => (200, "", YAML.into()),
                     "/ua" if ua.contains("clash") => (200, "", YAML.into()),
                     "/ua" => (200, "", LINKS.into()),
+                    "/format" if ua.starts_with("SFA ") => (200, "", AS_SING_BOX.into()),
+                    "/format" => (200, "", AS_MIHOMO.into()),
                     "/slow" => {
                         std::thread::sleep(Duration::from_secs(3));
                         (200, "", LINKS.into())
@@ -133,7 +139,7 @@ fn files_and_urls_mix() {
 }
 
 #[test]
-fn user_agent_is_configurable_and_defaults_to_clash_meta() {
+fn user_agent_is_configurable_and_defaults_to_mihomos() {
     let (base, seen) = server();
     let (_, out, _) = run(&["-t", "uri", &format!("{base}/ua")]);
     assert!(
@@ -149,11 +155,55 @@ fn user_agent_is_configurable_and_defaults_to_clash_meta() {
     ]);
     assert!(out.contains("hk.example.com"));
     let seen = seen.lock().unwrap();
+    assert!(seen.iter().any(|u| u == "clash.meta/v1.19.35"), "{seen:?}");
+    assert!(seen.iter().any(|u| u == "v2rayN/7"), "{seen:?}");
+}
+
+#[test]
+fn one_url_fetched_as_several_clients_gives_each_target_its_own_form() {
+    let (base, seen) = server();
+    let url = format!("{base}/format");
+    let as_both =
+        |target: &str| run(&["-t", target, "--client", "mihomo", "--client", "sfa", &url]);
+    let (ok, out, err) = as_both("sing-box");
+    assert!(ok, "{err}");
+    // one node, in the form the sing-box answer gave it
+    assert_eq!(out.matches("\"type\": \"trojan\"").count(), 1, "{out}");
     assert!(
-        seen.iter().any(|u| u.starts_with("clash.meta submorph/")),
+        out.contains("\"server_name\": \"cdn.example.com\""),
+        "{out}"
+    );
+    assert!(err.contains("kept as its sing-box variant"), "{err}");
+    assert!(err.contains("wrote its sing-box form"), "{err}");
+    let (ok, out, err) = as_both("mihomo");
+    assert!(ok, "{err}");
+    assert!(out.contains("sni: sg.example.com"), "{out}");
+    assert!(out.contains("x-variants"), "{out}");
+    // the setting only the sing-box answer had is filled in
+    assert!(out.contains("alpn: [h2]"), "{out}");
+    let seen = seen.lock().unwrap();
+    assert!(
+        seen.iter()
+            .any(|u| u == "SFA (sing-box 1.14.10; language en_US)"),
         "{seen:?}"
     );
-    assert!(seen.iter().any(|u| u == "v2rayN/7"), "{seen:?}");
+    drop(seen);
+    // a provider that answers every client alike adds nothing
+    let (ok, _, err) = run(&[
+        "-t",
+        "uri",
+        "--user-agent",
+        "a",
+        "--user-agent",
+        "b",
+        &format!("{base}/links"),
+    ]);
+    assert!(ok, "{err}");
+    assert!(!err.contains("source #2"), "{err}");
+    let (ok, _, err) = run(&["-t", "uri", "--client", "nope", &url]);
+    assert!(!ok && err.contains("unknown client"), "{err}");
+    let (ok, out, _) = run(&["--list-clients"]);
+    assert!(ok && out.contains("sing-box-for-android"), "{out}");
 }
 
 #[test]

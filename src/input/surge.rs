@@ -1362,6 +1362,7 @@ impl<'a> Parser<'a> {
                     udp: None,
                     dial,
                     extra: Vec::new(),
+                    variants: None,
                 };
                 if !wg.1.is_empty() {
                     p.extra
@@ -1399,6 +1400,7 @@ impl<'a> Parser<'a> {
             udp,
             dial,
             extra: Vec::new(),
+            variants: None,
         })
     }
 

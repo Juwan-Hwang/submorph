@@ -124,7 +124,21 @@ mihomo、sing-box、Xray、Clash、Stash、Surge、Surfboard、Quantumult X、Lo
 - 分享链接：`ss`、`ssr`、`vmess`、`vless`、`trojan`、`hysteria`、`hysteria2` / `hy2`、`tuic`、`anytls`、`naive+https` / `naive+quic`、`wireguard`、`socks`、`http(s)`
 - Base64 订阅，最多嵌套三层
 
-可以同时给多个输入：以第一个的策略组、规则和 DNS 为准，其余的只添加节点和代理集合。已经有的节点（服务器、凭据和设置都相同，只是名字不同）只保留一个；重名的加编号（`HK 2`），它所在订阅里的链式代理（`dialer-proxy`）跟着改名。新加的节点会加入第一个输入中列出全部节点的策略组。
+可以同时给多个输入：以第一个的策略组、规则和 DNS 为准，其余的只添加节点和代理集合。已经有的节点（协议、服务器、端口、凭据相同，传输层路径或 gRPC 服务名也相同，名字不论）只保留一个：它缺的设置从另一个输入补上；不同格式的输入把某项设置写得不一样时，两种写法都保留，每个目标用自己格式的那一种（sing-box 用 sing-box JSON 的写法，mihomo、Clash、Stash 用 YAML 的写法，Xray 和 v2ray 用分享链接的写法）。mihomo 输出把其余写法放在 `x-variants`（以及 `x-origin`）里，mihomo 会忽略，submorph 能读回，所以 mihomo 文件再转换也不会丢。重名的加编号（`HK 2`），它所在订阅里的链式代理（`dialer-proxy`）跟着改名。新加的节点会加入第一个输入中列出全部节点的策略组。
+
+**以多个客户端的身份抓取。** 很多机场按 User-Agent 决定返回哪种格式。多次给出 `--user-agent` 或 `--client`（`/sub` 上是 `ua=` 和 `client=`），每个链接按每个 User-Agent 各抓一次，再按上面的方式合并，每个目标都拿到机场为它写的那种写法。默认 User-Agent 是 mihomo 的。每个 `--client` 的字符串都逐字节取自该客户端截至 2026-12-22 最新发布版本的源码（`submorph --list-clients` 列出文件和行号）；运行时才确定的部分由 id 固定，sing-box 官方客户端的语言标签按英语（美国）填写。
+
+| `--client` | User-Agent | 取自 |
+|---|---|---|
+| `mihomo` | `clash.meta/v1.19.35` | mihomo v1.19.35 |
+| `clash-verge` | `clash-verge/v2.6.0` | Clash Verge Rev v2.6.0 |
+| `flclash-android` `flclash-windows` `flclash-macos` `flclash-linux` | `FlClash/v0.9.7 clash-verge Platform/android` (`windows`, `macos`, `linux`) | FlClash v0.9.7 |
+| `sfa` `sfi` `sfm` `sft` | `SFA (sing-box 1.14.10; language en_US)` (`SFI`, `SFM`, `SFT`) | sing-box v1.14.10 （Android 和 Apple 客户端） |
+| `hiddify-android` `hiddify-ios` `hiddify-windows` `hiddify-macos` `hiddify-linux` | `HiddifyNext/5.9.15 (android) like ClashMeta v2ray sing-box` (`ios`, `windows`, `macos`, `linux`) | Hiddify v5.9.15 |
+| `v2rayn` | `v2rayN/7.25.6` | v2rayN 7.25.6 |
+| `v2rayng` | `v2rayNG/2.3.15` | v2rayNG 2.3.15 |
+
+Stash、Surge、Shadowrocket、Quantumult X、Loon、Egern 是闭源软件，文档也没有给出确切的 User-Agent；Karing 公开的源码缺少拼 User-Agent 的代码，所以都没有列出。需要时用 `--user-agent` 填入实际抓到的字符串。
 
 **输出**（`-t ID`，不区分大小写）：
 
@@ -187,6 +201,9 @@ cat subscription.txt | submorph -t mihomo > config.yaml
 
 # 在本机抓取订阅链接，并合并一个本地文件
 submorph -t surge 'https://provider.example.com/sub?token=…' extra.yaml -o surge.conf
+
+# 分别以 mihomo 和 sing-box Android 客户端的身份抓取，合并两份回答
+submorph -t sing-box --client mihomo --client sfa 'https://provider.example.com/sub?token=…'
 ```
 
 诊断信息写到标准错误，每项一行：
@@ -209,7 +226,9 @@ Surfboard, Quantumult X, Loon, share links or Base64) from INPUT or stdin and
 writes the converted config to stdout. An INPUT may be a file, `-` (stdin)
 or an http(s) subscription URL, fetched directly from this computer. With
 several INPUTs the first one's groups and rules are kept and the others add
-their nodes.
+their nodes. A node that several inputs share (same server, port and
+credentials) is kept once; where inputs of different formats write it
+differently, each target gets the form written in its own format.
 
 options:
   -t, --target ID          mihomo (clash-meta), sing-box, xray (Xray-core JSON),
@@ -230,7 +249,16 @@ options:
                            written into the output
       --diagnostics FMT    text (default, to stderr), json (to stderr) or none
       --strict             exit with status 2 when any item was dropped
-      --user-agent UA      User-Agent for URL inputs (default: clash.meta submorph/VERSION)
+      --user-agent UA      User-Agent for URL inputs (default: mihomo's, see
+                           --list-clients). Repeat it, or mix it with --client,
+                           to fetch each URL once per User-Agent and merge the
+                           answers: a provider that answers each client in its
+                           own format then gives every target its own form of
+                           each node. Proxy providers use the first one
+      --client ID          fetch URL inputs as this client: its exact User-Agent
+                           (repeatable, like --user-agent)
+      --list-clients       list the clients --client knows, with the source each
+                           User-Agent was read from
       --timeout SECS       timeout per URL request (default 20)
       --max-size SIZE      largest URL response accepted, e.g. 16M (default 16M)
   -h, --help               show this help
@@ -277,11 +305,14 @@ options:
                        else ./web/dist when present); `none` disables it
   --short-links FILE   enable short links, stored encrypted in FILE
   --short-max N        most short links kept (default 100000)
-  --user-agent UA      User-Agent for fetching subscriptions
+  --user-agent UA      User-Agent for fetching subscriptions (default: mihomo's,
+                       clash.meta/v1.19.35); a /sub link can ask for others
+                       with ua= and client= (see `submorph --list-clients`)
   --timeout SECS       timeout per upstream request (default 20)
   --max-size SIZE      largest upstream response (default 16M)
   --max-body SIZE      largest POST body (default 8M)
-  --max-urls N         most subscription URLs in one /sub request (default 8)
+  --max-urls N         most subscription fetches in one /sub request, URLs times
+                       user agents (default 8)
   --rate-limit N       requests per minute per client IP, 0 = off (default 60)
   --trust-proxy        take the client IP from X-Forwarded-For / X-Real-IP
                        (only behind a reverse proxy you control)
@@ -302,7 +333,7 @@ options:
 
 | 接口 | 作用 |
 |---|---|
-| `GET /sub?target=ID&url=URL[&url=URL…]` | 抓取、合并并转换。可选参数：`strict=1`（有内容被丢弃时返回 422）、`add_defaults=0`、`fetch_providers=0`（不下载目标读不了的代理集合）、`sing_box_version=`（`1.12`、`1.13` 或 `1.14`，默认 `1.12`，见上文）、`ua=`、`filename=`。会传回 `subscription-userinfo`，并附加 `X-Submorph-Diagnostics: error=N; warning=N; info=N`。 |
+| `GET /sub?target=ID&url=URL[&url=URL…]` | 抓取、合并并转换。可选参数：`strict=1`（有内容被丢弃时返回 422）、`add_defaults=0`、`fetch_providers=0`（不下载目标读不了的代理集合）、`sing_box_version=`（`1.12`、`1.13` 或 `1.14`，默认 `1.12`，见上文）、`ua=`（User-Agent）和 `client=`（`--client` 的 id），二者都可重复，以多个客户端的身份抓取每个链接（最多 4 个，且链接数 × User-Agent 数不超过 `--max-urls`）、`filename=`。会传回 `subscription-userinfo`，并附加 `X-Submorph-Diagnostics: error=N; warning=N; info=N`。 |
 | `GET /s/TOKEN` | 短链接，等同于生成它的那个 `/sub`。 |
 | `POST /convert?target=ID` | 请求体是订阅原文，返回转换结果，例如 `curl --data-binary @sub.yaml`。参数同 `/sub`，同样会下载代理集合。 |
 | `POST /api/convert`、`POST /api/matrix` | 网页版使用的 JSON 接口，结果与 WebAssembly 引擎相同（不下载代理集合）。 |

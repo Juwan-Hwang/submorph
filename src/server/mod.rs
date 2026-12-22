@@ -9,8 +9,11 @@
 //! - `GET /api/health` — server info for the UI (never needs the token).
 //! - `GET /sub?target=ID&url=URL[&url=URL...]` — fetch, merge, convert.
 //!   Optional: `strict=1`, `add_defaults=0`, `fetch_providers=0`,
-//!   `sing_box_version=` (`1.12` to `1.14`), `ua=`, `filename=`, `token=`. Proxy providers the target cannot read are
-//!   downloaded (through the same guard) unless `fetch_providers=0`.
+//!   `sing_box_version=` (`1.12` to `1.14`), `ua=`, `client=`, `filename=`,
+//!   `token=`. Proxy providers the target cannot read are downloaded
+//!   (through the same guard) unless `fetch_providers=0`. Several `ua=` /
+//!   `client=` fetch each URL once per User-Agent and merge the answers
+//!   (see [`crate::variants`]).
 //! - `GET /s/TOKEN` — a short link made by `POST /api/short`.
 //! - `POST /convert?target=ID` — raw subscription body in, config out
 //!   (same options as `/sub`, providers downloaded likewise).
@@ -53,11 +56,14 @@ options:
                        else ./web/dist when present); `none` disables it
   --short-links FILE   enable short links, stored encrypted in FILE
   --short-max N        most short links kept (default 100000)
-  --user-agent UA      User-Agent for fetching subscriptions
+  --user-agent UA      User-Agent for fetching subscriptions (default: mihomo's,
+                       clash.meta/v1.19.35); a /sub link can ask for others
+                       with ua= and client= (see `submorph --list-clients`)
   --timeout SECS       timeout per upstream request (default 20)
   --max-size SIZE      largest upstream response (default 16M)
   --max-body SIZE      largest POST body (default 8M)
-  --max-urls N         most subscription URLs in one /sub request (default 8)
+  --max-urls N         most subscription fetches in one /sub request, URLs times
+                       user agents (default 8)
   --rate-limit N       requests per minute per client IP, 0 = off (default 60)
   --trust-proxy        take the client IP from X-Forwarded-For / X-Real-IP
                        (only behind a reverse proxy you control)
@@ -657,52 +663,56 @@ fn sub(st: &State, query: &str) -> Resp {
         }
     }
     let mut fo = st.settings.fetch.clone();
-    if let Some(ua) =
-        get("ua").filter(|u| !u.is_empty() && u.len() <= 256 && !u.chars().any(char::is_control))
-    {
-        fo.user_agent = ua.to_string();
+    let agents = match user_agents(&params) {
+        Ok(a) if a.is_empty() => vec![fo.user_agent.clone()],
+        Ok(a) => a,
+        Err(e) => return Resp::text(400, e),
+    };
+    if urls.len() * agents.len() > st.settings.max_urls {
+        return Resp::text(
+            400,
+            format!(
+                "at most {} subscription fetches per request (URLs × user agents)",
+                st.settings.max_urls
+            ),
+        );
     }
-    // Fetch all sources in parallel.
-    let results: Vec<Result<fetch::Fetched, FetchError>> = std::thread::scope(|s| {
-        let hs: Vec<_> = urls
-            .iter()
-            .map(|u| {
-                let fo = &fo;
-                s.spawn(move || fetch::fetch(u, fo))
-            })
-            .collect();
-        hs.into_iter()
-            .map(|h| {
-                h.join()
-                    .unwrap_or_else(|_| Err(FetchError::Network("fetch thread panicked".into())))
-            })
-            .collect()
-    });
+    // proxy providers are downloaded as the first client
+    fo.user_agent.clone_from(&agents[0]);
+    let answers = match fetch::fetch_each(&urls, &agents, &fo) {
+        Ok(a) => a,
+        Err(f) => {
+            let status = match f.error {
+                FetchError::Blocked(_) => 403,
+                FetchError::BadUrl(_) => 400,
+                _ => 502,
+            };
+            let mut which = if urls.len() > 1 {
+                format!("subscription #{}", f.url + 1)
+            } else {
+                "subscription".into()
+            };
+            if agents.len() > 1 {
+                which.push_str(&format!(" (as {:?})", agents[f.agent]));
+            }
+            return Resp::text(status, format!("{which}: {}", f.error));
+        }
+    };
     let mut bodies = Vec::new();
     let mut infos = Vec::new();
     let mut first: Option<fetch::Fetched> = None;
-    for (i, r) in results.into_iter().enumerate() {
-        match r {
-            Ok(f) => {
-                if let Some(u) = f.userinfo.as_deref().and_then(UserInfo::parse) {
-                    infos.push(u);
-                }
-                bodies.push(f.body.clone());
-                first.get_or_insert(f);
-            }
-            Err(e) => {
-                let status = match e {
-                    FetchError::Blocked(_) => 403,
-                    FetchError::BadUrl(_) => 400,
-                    _ => 502,
-                };
-                let which = if urls.len() > 1 {
-                    format!("subscription #{}", i + 1)
-                } else {
-                    "subscription".into()
-                };
-                return Resp::text(status, format!("{which}: {e}"));
-            }
+    for per_url in answers {
+        // one account per URL, however many clients it was fetched as
+        if let Some(u) = per_url
+            .first()
+            .and_then(|f| f.userinfo.as_deref())
+            .and_then(UserInfo::parse)
+        {
+            infos.push(u);
+        }
+        for f in per_url {
+            bodies.push(f.body.clone());
+            first.get_or_insert(f);
         }
     }
     let slices: Vec<&[u8]> = bodies.iter().map(Vec::as_slice).collect();
@@ -775,6 +785,41 @@ fn sub(st: &State, query: &str) -> Resp {
     }
     r
 }
+
+/// The User-Agents a `/sub` query asks for, in order: each `ua=` as given
+/// and each `client=` as that client's (see [`crate::user_agents`]), once
+/// each. Empty when there are none; an error message for an unknown client
+/// or too many.
+fn user_agents(params: &[(String, String)]) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = Vec::new();
+    for (k, v) in params {
+        let ua = match k.as_str() {
+            // an unusable value is ignored, as it always was
+            "ua" if v.is_empty() || v.len() > 256 || v.chars().any(char::is_control) => continue,
+            "ua" => v.clone(),
+            "client" => crate::user_agents::client(v)
+                .ok_or_else(|| {
+                    format!(
+                        "client: unknown client {v:?} (expected one of: {})",
+                        crate::user_agents::ids()
+                    )
+                })?
+                .user_agent
+                .to_string(),
+            _ => continue,
+        };
+        if !out.contains(&ua) {
+            out.push(ua);
+        }
+    }
+    if out.len() > MAX_USER_AGENTS {
+        return Err(format!("at most {MAX_USER_AGENTS} user agents per request"));
+    }
+    Ok(out)
+}
+
+/// Most User-Agents one `/sub` request fetches each URL as.
+const MAX_USER_AGENTS: usize = 4;
 
 /// `GET /api/fetch?url=`: the upstream body unchanged (same guard and limits
 /// as `/sub`), with its subscription-userinfo.
@@ -912,6 +957,7 @@ fn short_create(st: &State, v: &serde_json::Value) -> Resp {
                     | "fetch_providers"
                     | "sing_box_version"
                     | "ua"
+                    | "client"
                     | "filename"
             )
         })

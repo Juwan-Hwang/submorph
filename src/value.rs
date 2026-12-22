@@ -71,6 +71,12 @@ impl Value {
     pub fn as_string(&self) -> Option<String> {
         self.as_text().map(str::to_string)
     }
+    /// Whether two values hold the same data, as their JSON reads them: a
+    /// string scalar's quoting and a mapping's key order do not count, so
+    /// `alice` read from YAML and `"alice"` read from JSON are the same.
+    pub fn same_data(&self, other: &Value) -> bool {
+        self == other || self.to_json() == other.to_json()
+    }
     pub fn is_null(&self) -> bool {
         matches!(self, Value::Null)
     }

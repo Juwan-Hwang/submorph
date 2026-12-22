@@ -9,7 +9,7 @@
 ```sh
 # 网页版：直接打开 GitHub Pages 上的页面即可，转换在浏览器里完成。
 
-# 命令行：输入可以是文件、`-`（标准输入）或订阅链接，多个输入会合并
+# 命令行：输入可以是文件、`-`（标准输入）或订阅链接，多个输入会合并（同一节点只留一个，各格式的写法分别保留）
 submorph -t mihomo https://provider.example.com/sub?token=xxx -o config.yaml
 submorph -t sing-box --user-agent 'clash.meta' --timeout 30 --max-size 32M URL1 URL2 local.yaml
 ```
@@ -43,7 +43,7 @@ cd web && npm ci && sh scripts/build-wasm.sh && npx vite build && cd ..
 | SSRF 防护（默认开） | 只抓取 http/https；域名解析后**所有**地址都检查，只连接检查过的地址（防 DNS 重绑定）；拒绝回环、私网、CGNAT、链路本地（含云元数据 169.254.169.254）、组播、文档/基准测试网段，以及嵌入这些 IPv4 的 IPv6 形式（::ffff:、NAT64、6to4）；重定向逐跳重新检查，最多 5 跳；超时 `--timeout`（默认 20 s）；响应体上限 `--max-size`（默认 16 MiB，按解压后计算）；拒绝 `user:pass@` 形式的链接。 |
 | `--rate-limit N` | 每个客户端 IP 每分钟 N 次（默认 60，令牌桶），超出返回 429 和 `Retry-After`。 |
 | `--trust-proxy` | 只在反向代理后面使用：从 `X-Forwarded-For`（取最后一个，即你的代理看到的地址）或 `X-Real-IP` 取客户端 IP，用于限流和日志。 |
-| `--max-urls`、`--max-body` | 单次 `/sub` 最多几个订阅（默认 8）、POST 请求体上限（默认 8 MiB）。 |
+| `--max-urls`、`--max-body` | 单次 `/sub` 最多抓取几次（订阅数 × User-Agent 数，默认 8）、POST 请求体上限（默认 8 MiB）。 |
 | 日志 | 每个请求一行：UTC 时间、IP、方法、路径、状态码、字节数、耗时。**从不记录查询参数**（订阅链接、令牌），短链接路径记为 `/s/…`。 |
 
 ### 短链接
@@ -117,7 +117,7 @@ server {
 | 接口 | 说明 |
 | --- | --- |
 | `GET /api/health` | `{"ok","name":"submorph","version","auth","shortLinks","maxUrls","web"}`，网页用它自动发现服务器；不需要令牌。 |
-| `GET /sub?target=ID&url=URL[&url=URL…]` | 抓取（多个并行）、合并、转换。可选 `strict=1`（有内容被丢弃则 422）、`add_defaults=0`、`sing_box_version=`（sing-box 目标写给哪个版本：`1.12`、`1.13` 或 `1.14`，默认 `1.12`）、`ua=`（覆盖 User-Agent）、`filename=`。返回 `Content-Type`、`Content-Disposition`（文件名优先 `filename=`，其次单一上游的文件名，否则 `submorph-<目标>`）、`subscription-userinfo`（多个订阅时流量相加、取最早到期）、`profile-update-interval`、`X-Submorph-Diagnostics: error=N; warning=N; info=N`、`Cache-Control: no-store`。上游失败 502，被 SSRF 防护拦截 403。 |
+| `GET /sub?target=ID&url=URL[&url=URL…]` | 抓取（多个并行）、合并、转换。可选 `strict=1`（有内容被丢弃则 422）、`add_defaults=0`、`sing_box_version=`（sing-box 目标写给哪个版本：`1.12`、`1.13` 或 `1.14`，默认 `1.12`）、`ua=`（覆盖 User-Agent）、`client=`（按 `submorph --list-clients` 里某个客户端的 User-Agent 抓取）；`ua=` 和 `client=` 都可重复，每个链接按每个 User-Agent 各抓一次再合并，同一节点在不同格式里的写法各自保留（最多 4 个 User-Agent，链接数 × User-Agent 数不超过 `--max-urls`）、`filename=`。返回 `Content-Type`、`Content-Disposition`（文件名优先 `filename=`，其次单一上游的文件名，否则 `submorph-<目标>`）、`subscription-userinfo`（多个订阅时流量相加、取最早到期）、`profile-update-interval`、`X-Submorph-Diagnostics: error=N; warning=N; info=N`、`Cache-Control: no-store`。上游失败 502，被 SSRF 防护拦截 403。 |
 | `GET /s/<令牌>` | 短链接，等同于对应的 `/sub`。 |
 | `POST /convert?target=ID` | 请求体为订阅原文，返回转换结果（方便 `curl --data-binary @sub.yaml`）。 |
 | `POST /api/convert`、`POST /api/matrix` | 网页版的 JSON 接口（与 wasm 引擎完全相同的结果）。 |
