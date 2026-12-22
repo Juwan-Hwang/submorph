@@ -10,10 +10,8 @@ use submorph::{ConvertOptions, Diagnostics, Kind, Severity, SingBoxVersion, conv
 
 /// sing-box output for 1.13, the first release with the NaiveProxy outbound.
 fn sb(input: &str) -> (J, Diagnostics) {
-    let opts = ConvertOptions {
-        sing_box_version: SingBoxVersion::V1_13,
-        ..Default::default()
-    };
+    let mut opts = ConvertOptions::default();
+    opts.sing_box_version = SingBoxVersion::V1_13;
     let out = convert(input, "sing-box", &opts).expect("conversion failed");
     (serde_json::from_str(&out.output).unwrap(), out.diagnostics)
 }
@@ -366,10 +364,8 @@ fn mihomo_alpha_naive_mapping() {
 fn sing_box_writes_naive_from_1_13_on() {
     let y = "proxies:\n  - {name: N, type: naive, server: n.example.com, port: 443, username: u, password: p}\n";
     for v in SingBoxVersion::ALL {
-        let opts = ConvertOptions {
-            sing_box_version: v,
-            ..Default::default()
-        };
+        let mut opts = ConvertOptions::default();
+        opts.sing_box_version = v;
         let out = convert(y, "sing-box", &opts).unwrap();
         let j: J = serde_json::from_str(&out.output).unwrap();
         let written = j["outbounds"]

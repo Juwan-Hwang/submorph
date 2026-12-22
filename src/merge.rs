@@ -6,12 +6,13 @@
 //! says so.
 //!
 //! - A node that is already in the config (the same endpoint, see
-//!   [`variants::identity`], chained through the same node, under any name)
+//!   the protocol, server, port, credentials and transport path, chained through the same node, under any name)
 //!   is not added again; whatever pointed at it points at the node already
 //!   there. Settings the node there leaves unset are filled in from it.
 //!   Settings both set differently stay as they are, and when the later
 //!   source is of another format family its form of the node is kept as a
-//!   variant, which targets reading that format use (see [`crate::variants`]).
+//!   variant, which targets reading that format use (see
+//!   [`Variants`](crate::model::Variants)).
 //! - A node or provider whose name is taken is renamed to `"<name> <n>"`,
 //!   with `n` chosen so the new name is free in the config and is not one
 //!   that a later item of the same source keeps (`[A, "A 2"]` added to a

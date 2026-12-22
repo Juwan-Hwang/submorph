@@ -9,7 +9,19 @@
 //!
 //! [`convert_sources`] also downloads the proxy providers a target cannot
 //! read, so their nodes are written into the output (see
-//! [`crate::proxy_providers`]); provider URLs go through the same guard.
+//! [`crate::ConvertOptions::proxy_provider_contents`]); provider URLs go
+//! through the same guard.
+//!
+//! ```no_run
+//! use submorph::fetch::{FetchOptions, convert_sources, fetch};
+//!
+//! let mut opts = FetchOptions::default();
+//! opts.block_private = true;
+//! let sub = fetch("https://example.com/sub", &opts)?;
+//! let out = convert_sources(&[&sub.body], "sing-box", &Default::default(), &opts)?;
+//! println!("{}", out.output);
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
 
 use std::io::Read;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
@@ -22,12 +34,16 @@ pub const DEFAULT_USER_AGENT: &str = crate::user_agents::CLIENTS[0].user_agent;
 
 /// How to fetch.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct FetchOptions {
+    /// `User-Agent` header; see [`crate::user_agents`] for the strings
+    /// clients send.
     pub user_agent: String,
     /// Whole-request timeout, per hop.
     pub timeout: Duration,
     /// Largest body accepted, after decompression.
     pub max_bytes: usize,
+    /// Redirects followed at most.
     pub max_redirects: u32,
     /// Refuse loopback, private, link-local, metadata and other
     /// non-public addresses (on for the server, off for the CLI).
@@ -48,11 +64,15 @@ impl Default for FetchOptions {
 
 /// A fetched body and the headers worth passing on.
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct Fetched {
+    /// The response body, decompressed.
     pub body: Vec<u8>,
+    /// The URL after redirects.
     pub final_url: String,
     /// `subscription-userinfo` (traffic and expiry).
     pub userinfo: Option<String>,
+    /// `content-disposition` (often carries the profile name).
     pub content_disposition: Option<String>,
     /// `profile-update-interval` (hours).
     pub update_interval: Option<String>,
@@ -62,6 +82,7 @@ pub struct Fetched {
 
 /// Why a fetch failed.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum FetchError {
     /// Not an http(s) URL, or no host.
     BadUrl(String),
@@ -69,7 +90,9 @@ pub enum FetchError {
     Blocked(String),
     /// The server answered with an error status.
     Status(u16),
+    /// The body is over [`FetchOptions::max_bytes`] (the limit).
     TooLarge(usize),
+    /// More than [`FetchOptions::max_redirects`] redirects.
     TooManyRedirects,
     /// DNS, connect, TLS or read failure, or a timeout.
     Network(String),
@@ -260,11 +283,13 @@ pub fn fetch(url: &str, o: &FetchOptions) -> Result<Fetched, FetchError> {
 
 /// A subscription fetch that failed: which URL, as which User-Agent, and why.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct FailedFetch {
     /// Index into the URLs.
     pub url: usize,
     /// Index into the User-Agents.
     pub agent: usize,
+    /// What went wrong.
     pub error: FetchError,
 }
 
@@ -391,13 +416,25 @@ pub fn convert_sources(
 /// Parsed `subscription-userinfo`: `upload=..; download=..; total=..; expire=..`.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct UserInfo {
+    /// Bytes uploaded.
     pub upload: u64,
+    /// Bytes downloaded.
     pub download: u64,
+    /// Traffic allowance in bytes.
     pub total: u64,
+    /// Expiry as a Unix timestamp (seconds).
     pub expire: Option<u64>,
 }
 
 impl UserInfo {
+    /// Reads a header value; `None` when it has no known field.
+    ///
+    /// ```
+    /// # #[cfg(feature = "fetch")] {
+    /// let u = submorph::fetch::UserInfo::parse("upload=1; download=2; total=10; expire=0").unwrap();
+    /// assert_eq!((u.upload, u.download, u.total, u.expire), (1, 2, 10, None));
+    /// # }
+    /// ```
     pub fn parse(s: &str) -> Option<UserInfo> {
         let mut u = UserInfo::default();
         let mut any = false;
@@ -434,6 +471,7 @@ impl UserInfo {
         }))
     }
 
+    /// The `subscription-userinfo` header value.
     pub fn header_value(&self) -> String {
         let mut s = format!(
             "upload={}; download={}; total={}",

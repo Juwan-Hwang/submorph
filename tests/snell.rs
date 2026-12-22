@@ -9,10 +9,8 @@ use submorph::value::Value;
 use submorph::{ConvertOptions, Diagnostics, Kind, Severity, SingBoxVersion, convert, parse};
 
 fn sb_for(input: &str, v: SingBoxVersion) -> (J, Diagnostics) {
-    let opts = ConvertOptions {
-        sing_box_version: v,
-        ..Default::default()
-    };
+    let mut opts = ConvertOptions::default();
+    opts.sing_box_version = v;
     let out = convert(input, "sing-box", &opts).expect("conversion failed");
     (serde_json::from_str(&out.output).unwrap(), out.diagnostics)
 }
@@ -298,15 +296,9 @@ fn cli_takes_the_sing_box_version() {
     };
     let (ok, out, err) = run(&["--sing-box-version", "1.14.10"]);
     assert!(ok, "{err}");
-    let lib = convert(
-        MIHOMO,
-        "sing-box",
-        &ConvertOptions {
-            sing_box_version: SingBoxVersion::V1_14,
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    let mut opts = ConvertOptions::default();
+    opts.sing_box_version = SingBoxVersion::V1_14;
+    let lib = convert(MIHOMO, "sing-box", &opts).unwrap();
     assert_eq!(out, lib.output);
     let (ok, out, _) = run(&[]);
     assert!(ok && !out.contains("\"snell\""));

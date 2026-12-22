@@ -29,7 +29,9 @@ impl Default for Limits {
 /// A YAML parse error with a line number when known.
 #[derive(Debug, Clone, PartialEq)]
 pub struct YamlError {
+    /// 1-based line of the problem.
     pub line: Option<usize>,
+    /// What went wrong.
     pub message: String,
 }
 

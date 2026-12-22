@@ -1,7 +1,7 @@
 //! The User-Agents subscription clients send, so a subscription can be
 //! fetched as each client fetches it. Providers often choose the format by
 //! User-Agent (mihomo YAML for one, sing-box JSON for another), and fetching
-//! one URL as several clients is how [`crate::variants`] gets each format's
+//! one URL as several clients is how [`crate::model::Variants`] gets each format's
 //! form of the same nodes.
 //!
 //! Every string is byte for byte what the client sends, read from the source
@@ -21,6 +21,7 @@
 
 /// A subscription client and the User-Agent it sends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Client {
     /// The name `--client` and `client=` take.
     pub id: &'static str,
@@ -49,7 +50,7 @@ lib/core/model/app_info_entity.dart:20, lib/core/app_info/app_info_provider.dart
 (Platform.operatingSystem), pubspec.yaml:4";
 
 /// Every client with a User-Agent taken from its source. The first is
-/// [`crate::fetch::DEFAULT_USER_AGENT`]'s.
+/// the one in `fetch::DEFAULT_USER_AGENT`.
 pub const CLIENTS: &[Client] = &[
     Client {
         id: "mihomo",

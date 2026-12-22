@@ -46,10 +46,9 @@ rules:
 "#;
 
 fn with_body(body: &str) -> ConvertOptions {
-    ConvertOptions {
-        proxy_provider_contents: vec![("sub".into(), body.as_bytes().to_vec())],
-        ..ConvertOptions::default()
-    }
+    let mut opts = ConvertOptions::default();
+    opts.proxy_provider_contents = vec![("sub".into(), body.as_bytes().to_vec())];
+    opts
 }
 
 fn sb(input: &str, opts: &ConvertOptions) -> (J, Diagnostics) {

@@ -594,10 +594,8 @@ rules:
   - RULE-SET,cls,P
   - MATCH,P
 "#;
-    let opts = ConvertOptions {
-        provider_contents: vec![("supplied".into(), "payload:\n  - '+.s.example'\n".into())],
-        ..Default::default()
-    };
+    let mut opts = ConvertOptions::default();
+    opts.provider_contents = vec![("supplied".into(), "payload:\n  - '+.s.example'\n".into())];
     let out = qx_with(y, &opts);
     let o = &out.output;
     let d = &out.diagnostics;

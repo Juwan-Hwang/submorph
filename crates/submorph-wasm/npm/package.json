@@ -1,0 +1,59 @@
+{
+  "name": "submorph",
+  "version": "0.0.0",
+  "description": "Convert proxy subscriptions between Clash/Mihomo, sing-box, Xray, Surge, Stash, Loon, Quantumult X, Shadowrocket and share links, with per-item diagnostics. WebAssembly, no dependencies.",
+  "license": "MIT",
+  "author": "Juwan <juwan.hwang@proton.me>",
+  "homepage": "https://submorph.juwanh.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Juwan-Hwang/submorph.git",
+    "directory": "crates/submorph-wasm"
+  },
+  "bugs": "https://github.com/Juwan-Hwang/submorph/issues",
+  "keywords": [
+    "clash",
+    "mihomo",
+    "sing-box",
+    "xray",
+    "surge",
+    "subscription",
+    "converter",
+    "proxy",
+    "wasm"
+  ],
+  "type": "module",
+  "sideEffects": [
+    "./index.js",
+    "./node.js",
+    "./workerd.js"
+  ],
+  "types": "./index.d.ts",
+  "main": "./node.js",
+  "browser": "./index.js",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "workerd": "./workerd.js",
+      "deno": "./node.js",
+      "bun": "./node.js",
+      "node": "./node.js",
+      "browser": "./index.js",
+      "default": "./index.js"
+    },
+    "./submorph.wasm": "./wasm/submorph_wasm_bg.wasm",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "node.js",
+    "workerd.js",
+    "core.js",
+    "index.d.ts",
+    "wasm/submorph_wasm.js",
+    "wasm/submorph_wasm_bg.wasm"
+  ],
+  "engines": {
+    "node": ">=18"
+  }
+}

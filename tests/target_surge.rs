@@ -385,13 +385,11 @@ fn rule_providers() {
             "rule #1 (RULE-SET,ads,REJECT): rule dropped",
         ],
     );
-    let opts = ConvertOptions {
-        provider_contents: vec![(
-            "telegram-ip".into(),
-            "payload:\n  - 91.108.4.0/22\n  - 2001:b28:f23d::/48\n".into(),
-        )],
-        ..Default::default()
-    };
+    let mut opts = ConvertOptions::default();
+    opts.provider_contents = vec![(
+        "telegram-ip".into(),
+        "payload:\n  - 91.108.4.0/22\n  - 2001:b28:f23d::/48\n".into(),
+    )];
     let mut cfg2 = cfg.clone();
     let mut sink = Diagnostics::default();
     submorph::apply_provider_contents(&mut cfg2, &opts, &mut sink);

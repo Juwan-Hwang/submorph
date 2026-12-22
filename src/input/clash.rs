@@ -113,7 +113,7 @@ fn port_of(v: Option<Value>) -> Option<u16> {
 }
 
 /// Parses the `proxies` list, skipping (and reporting) invalid entries and
-/// renaming duplicates (see [`crate::names`]).
+/// renaming duplicates (see `names`).
 pub fn parse_proxies(v: &Value, d: &mut Diagnostics) -> Vec<Proxy> {
     let mut out: Vec<Proxy> = Vec::new();
     let Some(items) = v.as_seq() else {
@@ -177,7 +177,7 @@ fn headers(v: Option<Value>) -> Vec<(String, String)> {
 }
 
 /// Parses one proxy mapping, with the other forms of the node it carries
-/// under `x-variants` (see [`crate::variants`]).
+/// under `x-variants` (see [`crate::model::Variants`]).
 pub fn parse_proxy(mut m: Map, d: &mut Diagnostics) -> Result<Proxy, String> {
     let keys = variants::take_keys(&mut m);
     if keys.is_empty() {

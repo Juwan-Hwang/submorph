@@ -4,17 +4,29 @@
 //! Quantumult X, Shadowrocket, Surfboard, Egern, Xray...) means adding one
 //! module that renders a [`Config`] and reports what it cannot express.
 
+#[doc(hidden)]
 pub mod clash_family;
+#[doc(hidden)]
 pub mod egern;
+#[doc(hidden)]
 pub mod iosutil;
+#[doc(hidden)]
 pub mod links;
+#[doc(hidden)]
 pub mod loon;
+#[doc(hidden)]
 pub mod mihomo;
+#[doc(hidden)]
 pub mod quanx;
+#[doc(hidden)]
 pub mod rulesets;
+#[doc(hidden)]
 pub mod shadowrocket;
+#[doc(hidden)]
 pub mod singbox;
+#[doc(hidden)]
 pub mod surge;
+#[doc(hidden)]
 pub mod xray;
 
 use crate::ConvertOptions;
@@ -29,14 +41,15 @@ pub trait Target {
     fn extension(&self) -> &'static str;
     /// Whether the client loads proxy providers of this kind (`http`,
     /// `file` or `inline`) itself. Nodes of the other providers are written
-    /// into the config when submorph has them (see [`crate::proxy_providers`]).
+    /// into the config when submorph has them (see
+    /// [`ConvertOptions::proxy_provider_contents`]).
     fn reads_proxy_providers(&self, kind: &str) -> bool {
         let _ = kind;
         false
     }
     /// The input formats written for this client, most fitting first. A node
     /// that sources of different formats wrote differently is written in the
-    /// form read from the first of these it has (see [`crate::variants`]).
+    /// form read from the first of these it has (see [`Variants`]).
     fn native_formats(&self) -> &'static [SourceFormat] {
         &[]
     }
@@ -349,10 +362,12 @@ pub fn target_by_id(id: &str) -> Option<Box<dyn Target>> {
 }
 
 /// Name of the group added when the input has no groups.
+#[doc(hidden)]
 pub const DEFAULT_GROUP: &str = "PROXY";
 
 /// The groups and rules to render. A bare node list gets one selector with
 /// every node and a final rule, so the output is usable on its own.
+#[doc(hidden)]
 pub fn default_groups(
     cfg: &Config,
     opts: &ConvertOptions,

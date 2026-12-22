@@ -184,6 +184,18 @@ fn provider_contents_are_inlined() {
 }
 
 #[test]
+fn proxy_provider_contents_are_written_in() {
+    let y = "proxy-providers:\n  sub: {type: http, url: 'https://example.com/sub', path: ./sub.yaml}\nproxy-groups:\n  - {name: P, type: select, use: [sub]}\nrules:\n  - MATCH,P\n";
+    let body = "trojan://pw@hk.example.com:443#HK";
+    let opts = serde_json::json!({ "proxy_providers": { "sub": body } }).to_string();
+    let r = call(y, "sing-box", &opts);
+    let out = r["result"]["output"].as_str().unwrap();
+    assert!(out.contains("hk.example.com"), "{r}");
+    let bad = call(y, "sing-box", r#"{"proxy_providers":{"sub":1}}"#);
+    assert_eq!(bad["code"], "internal");
+}
+
+#[test]
 fn error_codes() {
     assert_eq!(call("   ", "mihomo", "")["code"], "empty");
     assert_eq!(call("x", "nope", "")["code"], "unknown-target");

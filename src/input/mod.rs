@@ -5,11 +5,17 @@
 //! share-link lists, Clash/Mihomo YAML, then Base64-wrapped content (nested
 //! up to three levels).
 
+#[doc(hidden)]
 pub mod clash;
+#[doc(hidden)]
 pub mod links;
+#[doc(hidden)]
 pub mod loon;
+#[doc(hidden)]
 pub mod quanx;
+#[doc(hidden)]
 pub mod singbox;
+#[doc(hidden)]
 pub mod surge;
 
 use std::collections::HashMap;
@@ -21,9 +27,12 @@ use crate::yaml;
 
 /// Parser options.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct ParseOptions {
     /// Maximum input size in bytes (default 64 MiB).
     pub max_bytes: usize,
+    /// Limits on YAML nesting and alias expansion, so hostile input cannot
+    /// exhaust memory.
     pub yaml_limits: yaml::Limits,
 }
 
@@ -38,7 +47,9 @@ impl Default for ParseOptions {
 
 /// A fatal parse error: nothing usable was found.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct ParseError {
+    /// What went wrong, as one sentence.
     pub message: String,
     /// Per-item problems found on the way (e.g. every link that failed).
     pub details: Vec<String>,
@@ -399,6 +410,7 @@ fn parse_link_lines(lines: &[&str], d: &mut Diagnostics) -> Config {
 }
 
 /// Policies every client knows without a definition.
+#[doc(hidden)]
 pub const BUILTIN_POLICIES: &[&str] = &[
     "DIRECT",
     "REJECT",
@@ -413,12 +425,14 @@ pub const BUILTIN_POLICIES: &[&str] = &[
 /// Nodes taken out of a config on purpose, by name, each with what became
 /// of it as a phrase that follows the name ("was dropped because …"), so the
 /// references [`fix_references`] removes can say why.
+#[doc(hidden)]
 pub type DroppedNodes = HashMap<String, String>;
 
 /// Removes references to proxies or groups that do not exist (for example a
 /// node that was skipped as invalid), so the output still loads. Every
 /// removal is reported, with the reason from `dropped` when the name is a
 /// node that was taken out on purpose.
+#[doc(hidden)]
 pub fn fix_references(cfg: &mut Config, dropped: &DroppedNodes, d: &mut Diagnostics) {
     use crate::diag::{group_loc, proxy_loc, rule_loc};
     use std::collections::HashSet;
@@ -516,6 +530,7 @@ pub(crate) fn header_lines(s: &str) -> Vec<(String, String)> {
 }
 
 /// True for a canonical UUID (`8-4-4-4-12` hex digits, braces and case ignored).
+#[doc(hidden)]
 pub fn is_uuid(s: &str) -> bool {
     let s = s.trim_start_matches('{').trim_end_matches('}');
     let b = s.as_bytes();
@@ -530,6 +545,7 @@ pub fn is_uuid(s: &str) -> bool {
 /// take a UUID or, as in Xray, mihomo and sing-box, any 1 to 30 byte string
 /// that is mapped to a UUIDv5; TUIC v5 needs a real UUID. Returns the nodes
 /// it dropped, for [`fix_references`].
+#[doc(hidden)]
 pub fn validate_proxies(cfg: &mut Config, d: &mut Diagnostics) -> DroppedNodes {
     use crate::model::Protocol;
     let mut dropped = DroppedNodes::new();

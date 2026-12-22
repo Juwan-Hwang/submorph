@@ -1,4 +1,4 @@
-//! Egern `Profile.yaml` output, following https://egernapp.com/docs
+//! Egern `Profile.yaml` output, following <https://egernapp.com/docs>
 //! (Configuration: Example, Proxies, Policy Groups, Rules, DNS).
 //!
 //! Proxies, policy groups and rules are lists of single-key maps whose key is

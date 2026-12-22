@@ -6,8 +6,28 @@ rust-version = "1.85"
 description = "Local, lossless subscription converter: Clash/Mihomo, sing-box, share links and Base64 subscriptions in; mihomo and sing-box configs out, with per-item diagnostics."
 license = "MIT"
 readme = "README.md"
+repository = "https://github.com/Juwan-Hwang/submorph"
+homepage = "https://submorph.juwanh.com"
+documentation = "https://docs.rs/submorph"
 keywords = ["clash", "mihomo", "sing-box", "subscription", "converter"]
-categories = ["command-line-utilities", "parser-implementations"]
+categories = ["command-line-utilities", "parser-implementations", "network-programming"]
+# Only what the library and the CLI build from; the web UI, benchmarks,
+# deployment files, test data and images stay in the repository.
+include = [
+    "/Cargo.toml",
+    "/Cargo.lock",
+    "/LICENSE",
+    "/README.md",
+    "/README.zh-CN.md",
+    "/CHANGELOG.md",
+    "/src/**/*.rs",
+    "/examples/*.rs",
+]
+
+[package.metadata.docs.rs]
+# The library with downloads; `cli` and `server` only add the binary.
+features = ["fetch"]
+rustdoc-args = ["--cfg", "docsrs"]
 
 [workspace]
 members = [".", "crates/submorph-wasm"]

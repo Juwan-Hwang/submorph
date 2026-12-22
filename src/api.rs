@@ -76,6 +76,19 @@ pub fn parse_options(json: &str) -> Result<UiOptions, String> {
                         .push((name.clone(), text.to_string()));
                 }
             }
+            "proxy_providers" => {
+                let p = v
+                    .as_object()
+                    .ok_or("options.proxy_providers must be an object")?;
+                for (name, text) in p {
+                    let text = text.as_str().ok_or_else(|| {
+                        format!("options.proxy_providers.{name} must be a string")
+                    })?;
+                    o.convert
+                        .proxy_provider_contents
+                        .push((name.clone(), text.as_bytes().to_vec()));
+                }
+            }
             _ => {}
         }
     }

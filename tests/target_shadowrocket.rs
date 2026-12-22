@@ -533,10 +533,8 @@ fn match_to_dropped_target_falls_back_to_direct() {
 
 #[test]
 fn no_defaults_keeps_bare_list_bare() {
-    let opts = ConvertOptions {
-        add_defaults: false,
-        ..Default::default()
-    };
+    let mut opts = ConvertOptions::default();
+    opts.add_defaults = false;
     let c = conv_opts(&with_proxies(&[SS]), &opts);
     assert!(section(&c.output, "[Rule]").is_empty());
     assert!(proxy(&c.output, "A").is_some());
@@ -613,10 +611,8 @@ rules:
 fn provider_content_supplied_by_caller() {
     let y = with_proxies(&[SS])
         + "rule-providers:\n  ads: {type: http, behavior: domain, format: mrs, url: 'https://r.example.com/ads.mrs', path: ./ads.mrs}\nrules:\n  - RULE-SET,ads,REJECT\n  - MATCH,A\n";
-    let opts = ConvertOptions {
-        provider_contents: vec![("ads".into(), "payload:\n  - '+.ads.example'\n".into())],
-        ..Default::default()
-    };
+    let mut opts = ConvertOptions::default();
+    opts.provider_contents = vec![("ads".into(), "payload:\n  - '+.ads.example'\n".into())];
     let c = conv_opts(&y, &opts);
     assert!(section(&c.output, "[Rule]").contains(&"DOMAIN-SUFFIX,ads.example,REJECT"));
     assert_diag(&c, Kind::Approximated, "expanded into rules");

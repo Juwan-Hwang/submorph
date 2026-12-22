@@ -13,7 +13,7 @@
 //!   `token=`. Proxy providers the target cannot read are downloaded
 //!   (through the same guard) unless `fetch_providers=0`. Several `ua=` /
 //!   `client=` fetch each URL once per User-Agent and merge the answers
-//!   (see [`crate::variants`]).
+//!   (see [`crate::model::Variants`]).
 //! - `GET /s/TOKEN` — a short link made by `POST /api/short`.
 //! - `POST /convert?target=ID` — raw subscription body in, config out
 //!   (same options as `/sub`, providers downloaded likewise).

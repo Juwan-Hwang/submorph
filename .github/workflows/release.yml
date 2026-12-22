@@ -1,0 +1,255 @@
+name: Release
+
+# Pushing a tag vX.Y.Z publishes submorph X.Y.Z: the crate to crates.io, the
+# WebAssembly build to npm, and a GitHub Release with CLI binaries. The tag,
+# the crate version (Cargo.toml) and the npm version (taken from the crate
+# when the package is built) must all be X.Y.Z, and CHANGELOG.md must have a
+# section for it.
+#
+# Each publish step skips a version the registry already has, so a run that
+# failed half way can be re-run.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Versions and checks
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Tag, crate version and changelog agree
+        id: version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          crate=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "submorph") | .version')
+          echo "tag $tag, crate $crate"
+          if [ "$tag" != "$crate" ]; then
+            echo "::error::tag v$tag does not match the crate version $crate in Cargo.toml"
+            exit 1
+          fi
+          if ! grep -q "^## \[$crate\]" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no section for $crate"
+            exit 1
+          fi
+          echo "version=$crate" >> "$GITHUB_OUTPUT"
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - run: cargo test --workspace
+      - run: cargo test --workspace --all-features
+      - run: cargo doc --workspace --no-deps --all-features
+        env:
+          RUSTDOCFLAGS: -D warnings
+      - run: cargo publish -p submorph --locked --dry-run
+
+  npm-package:
+    name: npm package
+    runs-on: ubuntu-latest
+    needs: check
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust (wasm32 target)
+        run: |
+          rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install wasm-bindgen-cli matching Cargo.lock, and binaryen
+        run: |
+          v=$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/version = |"/, ""); print; exit}' Cargo.lock)
+          curl -fsSL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$v/wasm-bindgen-$v-x86_64-unknown-linux-musl.tar.gz" | tar xz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/wasm-bindgen-$v-x86_64-unknown-linux-musl" >> "$GITHUB_PATH"
+          curl -fsSL https://github.com/WebAssembly/binaryen/releases/download/version_132/binaryen-version_132-x86_64-linux.tar.gz | tar xz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/binaryen-version_132/bin" >> "$GITHUB_PATH"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Build the package
+        run: sh scripts/build-npm.sh
+      - name: npm version agrees with the tag
+        run: |
+          npm_version=$(node -p 'require("./target/npm/package.json").version')
+          if [ "$npm_version" != "${{ needs.check.outputs.version }}" ]; then
+            echo "::error::npm package version $npm_version does not match ${{ needs.check.outputs.version }}"
+            exit 1
+          fi
+      - name: Import the packed tarball in Node
+        run: sh scripts/npm-smoke.sh
+      - name: Pack
+        run: |
+          mkdir -p dist
+          (cd target/npm && npm pack --pack-destination ../../dist)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: npm-package
+          path: dist/*.tgz
+          if-no-files-found: error
+
+  binaries:
+    name: CLI (${{ matrix.target }})
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm }
+          - { target: x86_64-apple-darwin, os: macos-latest }
+          - { target: aarch64-apple-darwin, os: macos-latest }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - name: Build
+        shell: bash
+        run: cargo build --release --locked --features server --target ${{ matrix.target }}
+      - name: Archive
+        shell: bash
+        run: |
+          name="submorph-v${{ needs.check.outputs.version }}-${{ matrix.target }}"
+          mkdir -p "dist/$name"
+          cp LICENSE README.md CHANGELOG.md "dist/$name/"
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            cp "target/${{ matrix.target }}/release/submorph.exe" "dist/$name/"
+            (cd dist && 7z a -tzip "$name.zip" "$name" >/dev/null)
+          else
+            cp "target/${{ matrix.target }}/release/submorph" "dist/$name/"
+            tar -C dist -czf "dist/$name.tar.gz" "$name"
+          fi
+          rm -rf "dist/$name"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cli-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish-crate:
+    name: Publish to crates.io
+    needs: [check, npm-package, binaries]
+    runs-on: ubuntu-latest
+    environment: release
+    # Trusted Publishing: add `id-token: write` here (see the step below).
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Already published?
+        id: exists
+        run: |
+          v="${{ needs.check.outputs.version }}"
+          code=$(curl -s -o /dev/null -w '%{http_code}' -A 'submorph release workflow (github.com/Juwan-Hwang/submorph)' \
+            "https://crates.io/api/v1/crates/submorph/$v")
+          echo "crates.io answered $code for submorph $v"
+          echo "published=$([ "$code" = 200 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      # Trusted Publishing: replace the env below with a token from
+      #   - uses: rust-lang/crates-io-auth-action@v1
+      #     id: auth
+      # and set CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}.
+      - name: cargo publish
+        if: steps.exists.outputs.published != 'true'
+        run: cargo publish -p submorph --locked
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+
+  publish-npm:
+    name: Publish to npm
+    needs: [check, npm-package, binaries]
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      # npm provenance (and later Trusted Publishing) signs with the
+      # workflow's OIDC token.
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v8
+        with:
+          name: npm-package
+          path: dist
+      - name: Already published?
+        id: exists
+        run: |
+          v="${{ needs.check.outputs.version }}"
+          if npm view "submorph@$v" version >/dev/null 2>&1; then
+            echo "submorph@$v is already on npm"
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          fi
+      # Trusted Publishing: npm 11.5.1 or later is needed (`npm install -g
+      # npm@latest` in a step before this one); then drop NODE_AUTH_TOKEN.
+      # Provenance is then added without --provenance.
+      - name: npm publish
+        if: steps.exists.outputs.published != 'true'
+        run: npm publish dist/*.tgz --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  github-release:
+    name: GitHub Release
+    needs: [check, publish-crate, publish-npm]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Release notes from CHANGELOG.md
+        run: |
+          v="${{ needs.check.outputs.version }}"
+          awk -v v="$v" '
+            $0 ~ "^## \\[" v "\\]" { on = 1; next }
+            on && /^## \[/ { exit }
+            on && /^\[.*\]: / { next }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          {
+            echo
+            echo "**crates.io:** https://crates.io/crates/submorph/$v · **npm:** https://www.npmjs.com/package/submorph/v/$v · **docs:** https://docs.rs/submorph/$v"
+          } >> notes.md
+          cat notes.md
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --title "submorph $GITHUB_REF_NAME" --notes-file notes.md --verify-tag
+          fi

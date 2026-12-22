@@ -15,6 +15,7 @@ use std::str::FromStr;
 /// misses the node types that need it, each reported, while a config with
 /// them makes an older core reject the whole file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[non_exhaustive]
 pub enum SingBoxVersion {
     /// 1.12: typed DNS servers, rule actions, `domain_resolver`.
     #[default]

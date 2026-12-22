@@ -641,10 +641,8 @@ rules:
   - RULE-SET,ads,REJECT
   - DOMAIN,a.example,A
 "#;
-    let opts = ConvertOptions {
-        provider_contents: vec![("ads".into(), "+.ads.example\nbad..line,\n".into())],
-        ..Default::default()
-    };
+    let mut opts = ConvertOptions::default();
+    opts.provider_contents = vec![("ads".into(), "+.ads.example\nbad..line,\n".into())];
     let r = convert(input, "loon", &opts).unwrap();
     let rules = section(&r.output, "Rule");
     assert_eq!(rules[0], "DOMAIN-SUFFIX,ads.example,REJECT");

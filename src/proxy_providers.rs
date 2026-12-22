@@ -47,6 +47,7 @@ pub fn kind(v: &Value) -> String {
 
 /// The `http` providers a target that reads the given kinds needs
 /// downloaded, as `(name, url)`.
+#[cfg_attr(not(feature = "fetch"), allow(dead_code))]
 pub fn to_fetch(cfg: &Config, reads: &dyn Fn(&str) -> bool) -> Vec<(String, String)> {
     cfg.proxy_providers
         .iter()

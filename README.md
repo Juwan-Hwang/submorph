@@ -12,6 +12,9 @@
 <p>
   <a href="https://github.com/Juwan-Hwang/submorph/actions/workflows/ci.yml"><img src="https://github.com/Juwan-Hwang/submorph/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/Juwan-Hwang/submorph/actions/workflows/kernels.yml"><img src="https://github.com/Juwan-Hwang/submorph/actions/workflows/kernels.yml/badge.svg" alt="Kernels"></a>
+  <a href="https://crates.io/crates/submorph"><img src="https://img.shields.io/crates/v/submorph" alt="crates.io"></a>
+  <a href="https://docs.rs/submorph"><img src="https://img.shields.io/docsrs/submorph" alt="docs.rs"></a>
+  <a href="https://www.npmjs.com/package/submorph"><img src="https://img.shields.io/npm/v/submorph" alt="npm"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2f6feb" alt="MIT license"></a>
   <a href="https://submorph.juwanh.com"><img src="https://img.shields.io/badge/web_app-submorph.juwanh.com-bf3f0b" alt="Web app"></a>
 </p>
@@ -268,10 +271,12 @@ byte-for-byte the CLI's.
 ### Command line
 
 ```sh
-cargo install --git https://github.com/Juwan-Hwang/submorph --locked
+cargo install submorph --locked
 ```
 
-Requires Rust 1.85 or later. There are no prebuilt binaries yet.
+Requires Rust 1.85 or later. Prebuilt binaries for Linux, macOS and Windows
+(with `submorph serve`) are attached to each
+[GitHub release](https://github.com/Juwan-Hwang/submorph/releases).
 
 ```sh
 # A file in, a file out
@@ -355,7 +360,7 @@ options:
 app, in one process. It's behind the `server` feature:
 
 ```sh
-cargo install --git https://github.com/Juwan-Hwang/submorph --locked --features server
+cargo install submorph --locked --features server
 submorph serve                       # http://127.0.0.1:8787, this computer only
 ```
 
@@ -436,11 +441,14 @@ unless `--allow-private`. The access log never records query strings.
 
 </details>
 
-### As a library
+### Use as a library
+
+[![crates.io](https://img.shields.io/crates/v/submorph)](https://crates.io/crates/submorph)
+[![docs.rs](https://img.shields.io/docsrs/submorph)](https://docs.rs/submorph)
 
 ```toml
 [dependencies]
-submorph = { git = "https://github.com/Juwan-Hwang/submorph", default-features = false }
+submorph = { version = "0.1", default-features = false }
 ```
 
 ```rust
@@ -451,7 +459,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let out = convert(&input, "sing-box", &ConvertOptions::default())?;
 
     std::fs::write("config.json", &out.output)?;
-    for d in &out.diagnostics.items {
+    for d in &out.diagnostics {
         if d.severity >= Severity::Warning {
             eprintln!("{d}");
         }
@@ -460,11 +468,45 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`default-features = false` leaves out the CLI and its HTTP client. For several
-inputs use `convert_sources`; for raw bytes (UTF-16, invalid UTF-8),
-`convert_bytes`. With the `fetch` feature, `fetch::convert_sources` also
+`default-features = false` leaves out the CLI and its HTTP client; the
+library then needs no network code at all. For several inputs use
+`convert_sources`; for raw bytes (UTF-16, invalid UTF-8), `convert_bytes`;
+to inspect or edit the parsed config before rendering, `parse` and
+`convert_config`. With the `fetch` feature, `fetch::convert_sources` also
 downloads the proxy providers the target cannot read; without it, pass their
-contents in `ConvertOptions::proxy_provider_contents`.
+contents in `ConvertOptions::proxy_provider_contents`. The
+[API documentation](https://docs.rs/submorph) has examples, and
+[`examples/`](examples) has runnable ones
+(`cargo run --example clash_to_singbox -- config.yaml`).
+
+### Use from JavaScript
+
+[![npm](https://img.shields.io/npm/v/submorph)](https://www.npmjs.com/package/submorph)
+
+The same engine compiled to WebAssembly, with TypeScript types and no
+dependencies. It runs in Node.js 18+, Bun, Deno, browsers, bundlers and
+Cloudflare Workers, and never touches the network.
+
+```sh
+npm install submorph
+```
+
+```js
+import { init, convert } from 'submorph';
+
+await init(); // loads the WebAssembly module; instant outside the browser
+
+const result = convert(clashYaml, 'sing-box', { singBoxVersion: '1.14' });
+console.log(result.output);
+for (const d of result.diagnostics) {
+  if (d.level !== 'info') console.warn(`${d.level} ${d.location}: ${d.message}`);
+}
+```
+
+`convert` throws a `SubmorphError` with a `code` when nothing could be
+produced. Options are `addDefaults`, `strict`, `singBoxVersion`,
+`ruleProviders` and `proxyProviders`; see the
+[package README](crates/submorph-wasm/npm/README.md).
 
 ## Privacy
 
@@ -536,6 +578,7 @@ Scripts, overrides and subscription management are out of scope.
 
 The design documents are written in Chinese.
 
+- [Rust API (docs.rs)](https://docs.rs/submorph) · [JavaScript package](crates/submorph-wasm/npm/README.md) · [Changelog](CHANGELOG.md)
 - [Requirements](docs/requirements.md) · [Design](docs/design.md)
 - [Benchmark](docs/benchmark.md)
 - [Web app](docs/web.md) · [Deploying the server](deploy/README.md)

@@ -31,6 +31,18 @@ jobs:
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - run: cargo test --workspace
       - run: cargo test --workspace --all-features
+      - name: Library without the CLI, and with only downloads
+        run: |
+          cargo clippy -p submorph --lib --no-default-features -- -D warnings
+          cargo clippy -p submorph --lib --no-default-features --features fetch -- -D warnings
+      - name: Docs
+        run: |
+          cargo doc --workspace --no-deps --all-features
+          cargo doc -p submorph --no-deps --no-default-features
+        env:
+          RUSTDOCFLAGS: -D warnings
+      - name: Crate package (what crates.io gets, built on its own)
+        run: cargo package -p submorph --locked
 
   wasm-web:
     name: WebAssembly and web UI
@@ -70,6 +82,11 @@ jobs:
         working-directory: web
         env:
           SUBMORPH_BIN: ${{ github.workspace }}/target/release/submorph
+      - name: Build the npm package and import the packed tarball in Node
+        run: |
+          sh scripts/build-npm.sh
+          (cd target/npm && npm pack --dry-run)
+          sh scripts/npm-smoke.sh
 
   docker:
     name: Docker image (build only)

@@ -12,6 +12,9 @@
 <p>
   <a href="https://github.com/Juwan-Hwang/submorph/actions/workflows/ci.yml"><img src="https://github.com/Juwan-Hwang/submorph/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/Juwan-Hwang/submorph/actions/workflows/kernels.yml"><img src="https://github.com/Juwan-Hwang/submorph/actions/workflows/kernels.yml/badge.svg" alt="Kernels"></a>
+  <a href="https://crates.io/crates/submorph"><img src="https://img.shields.io/crates/v/submorph" alt="crates.io"></a>
+  <a href="https://docs.rs/submorph"><img src="https://img.shields.io/docsrs/submorph" alt="docs.rs"></a>
+  <a href="https://www.npmjs.com/package/submorph"><img src="https://img.shields.io/npm/v/submorph" alt="npm"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2f6feb" alt="MIT 许可证"></a>
   <a href="https://submorph.juwanh.com"><img src="https://img.shields.io/badge/%E7%BD%91%E9%A1%B5%E7%89%88-submorph.juwanh.com-bf3f0b" alt="网页版"></a>
 </p>
@@ -187,10 +190,10 @@ Snell 节点写入 1.14 及以上的 `sing-box`，用它的 v4 或 v6 出站，�
 ### 命令行
 
 ```sh
-cargo install --git https://github.com/Juwan-Hwang/submorph --locked
+cargo install submorph --locked
 ```
 
-需要 Rust 1.85 或更高版本。目前还没有预编译的二进制文件。
+需要 Rust 1.85 或更高版本。每个 [GitHub Release](https://github.com/Juwan-Hwang/submorph/releases) 都附有 Linux、macOS 和 Windows 的预编译二进制文件（包含 `submorph serve`）。
 
 ```sh
 # 读文件，写文件
@@ -272,7 +275,7 @@ options:
 `submorph serve` 把客户端可以自动更新的订阅链接（`/sub?target=…&url=…`）、可选的短链接、转换 API 和网页版放在同一个进程里。它需要 `server` 特性：
 
 ```sh
-cargo install --git https://github.com/Juwan-Hwang/submorph --locked --features server
+cargo install submorph --locked --features server
 submorph serve                       # http://127.0.0.1:8787，只有本机能访问
 ```
 
@@ -345,11 +348,14 @@ options:
 
 </details>
 
-### 作为库使用
+### 作为 Rust 库使用
+
+[![crates.io](https://img.shields.io/crates/v/submorph)](https://crates.io/crates/submorph)
+[![docs.rs](https://img.shields.io/docsrs/submorph)](https://docs.rs/submorph)
 
 ```toml
 [dependencies]
-submorph = { git = "https://github.com/Juwan-Hwang/submorph", default-features = false }
+submorph = { version = "0.1", default-features = false }
 ```
 
 ```rust
@@ -360,7 +366,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let out = convert(&input, "sing-box", &ConvertOptions::default())?;
 
     std::fs::write("config.json", &out.output)?;
-    for d in &out.diagnostics.items {
+    for d in &out.diagnostics {
         if d.severity >= Severity::Warning {
             eprintln!("{d}");
         }
@@ -369,7 +375,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`default-features = false` 不包含命令行和它的 HTTP 客户端。多个输入用 `convert_sources`；原始字节（UTF-16、无效 UTF-8）用 `convert_bytes`。开启 `fetch` 特性时，`fetch::convert_sources` 会顺带下载目标读不了的代理集合；不开启时，可以把集合内容放进 `ConvertOptions::proxy_provider_contents`。
+`default-features = false` 不包含命令行和它的 HTTP 客户端，库本身也就完全不含网络代码。多个输入用 `convert_sources`；原始字节（UTF-16、无效 UTF-8）用 `convert_bytes`；想在输出前查看或修改解析结果，用 `parse` 和 `convert_config`。开启 `fetch` 特性时，`fetch::convert_sources` 会顺带下载目标读不了的代理集合；不开启时，可以把集合内容放进 `ConvertOptions::proxy_provider_contents`。[API 文档](https://docs.rs/submorph)里有示例，[`examples/`](examples) 里有可直接运行的例子（`cargo run --example clash_to_singbox -- config.yaml`）。
+
+### 在 JavaScript 中使用
+
+[![npm](https://img.shields.io/npm/v/submorph)](https://www.npmjs.com/package/submorph)
+
+同一套引擎编译成 WebAssembly，自带 TypeScript 类型，没有任何依赖。可在 Node.js 18+、Bun、Deno、浏览器、各类打包工具和 Cloudflare Workers 中运行，不会访问网络。
+
+```sh
+npm install submorph
+```
+
+```js
+import { init, convert } from 'submorph';
+
+await init(); // 加载 WebAssembly 模块；浏览器以外的环境会立即完成
+
+const result = convert(clashYaml, 'sing-box', { singBoxVersion: '1.14' });
+console.log(result.output);
+for (const d of result.diagnostics) {
+  if (d.level !== 'info') console.warn(`${d.level} ${d.location}: ${d.message}`);
+}
+```
+
+什么都转换不出来时，`convert` 会抛出带 `code` 的 `SubmorphError`。可用选项有 `addDefaults`、`strict`、`singBoxVersion`、`ruleProviders` 和 `proxyProviders`，详见 [npm 包的 README](crates/submorph-wasm/npm/README.md)（英文）。
 
 ## 隐私
 
@@ -418,6 +448,7 @@ SUBMORPH_KERNEL_XRAY=/path/to/xray \
 
 ## 文档
 
+- [Rust API（docs.rs）](https://docs.rs/submorph) · [JavaScript 包](crates/submorph-wasm/npm/README.md) · [更新日志](CHANGELOG.md)
 - [需求](docs/requirements.md) · [设计](docs/design.md)
 - [对比基准](docs/benchmark.md)
 - [网页版](docs/web.md) · [部署服务器](deploy/README.md)

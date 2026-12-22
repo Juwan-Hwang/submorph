@@ -13,7 +13,12 @@ pub enum Value {
     /// `null`, `~` or an empty plain scalar.
     Null,
     /// A scalar. `quoted` is true for quoted YAML scalars and JSON strings.
-    Scalar { text: String, quoted: bool },
+    Scalar {
+        /// The source text (unescaped for quoted scalars).
+        text: String,
+        /// Whether it was quoted (always a string).
+        quoted: bool,
+    },
     /// A sequence.
     Seq(Vec<Value>),
     /// A mapping, in source order.
@@ -38,22 +43,27 @@ impl Value {
             quoted: false,
         }
     }
+    /// An integer scalar.
     pub fn int(n: i64) -> Self {
         Value::plain(n.to_string())
     }
+    /// A boolean scalar.
     pub fn bool(b: bool) -> Self {
         Value::plain(if b { "true" } else { "false" })
     }
+    /// A sequence of string scalars.
     pub fn seq_str<I: IntoIterator<Item = S>, S: Into<String>>(it: I) -> Self {
         Value::Seq(it.into_iter().map(Value::str).collect())
     }
 
+    /// The entries of a mapping.
     pub fn as_map(&self) -> Option<&Map> {
         match self {
             Value::Map(m) => Some(m),
             _ => None,
         }
     }
+    /// The items of a sequence.
     pub fn as_seq(&self) -> Option<&Vec<Value>> {
         match self {
             Value::Seq(s) => Some(s),
@@ -77,6 +87,7 @@ impl Value {
     pub fn same_data(&self, other: &Value) -> bool {
         self == other || self.to_json() == other.to_json()
     }
+    /// Whether it is null.
     pub fn is_null(&self) -> bool {
         matches!(self, Value::Null)
     }
@@ -93,9 +104,11 @@ impl Value {
     pub fn as_i64(&self) -> Option<i64> {
         parse_int(self.as_text()?)
     }
+    /// A non-negative integer field (see [`Value::as_i64`]).
     pub fn as_u64(&self) -> Option<u64> {
         self.as_i64().and_then(|n| u64::try_from(n).ok())
     }
+    /// A number field: an integer as [`Value::as_i64`] reads it, or a decimal.
     pub fn as_f64(&self) -> Option<f64> {
         let t = self.as_text()?.trim();
         parse_int(t).map(|n| n as f64).or_else(|| t.parse().ok())
@@ -112,6 +125,7 @@ impl Value {
             _ => Vec::new(),
         }
     }
+    /// The value under `key` in a mapping (the first one, if repeated).
     pub fn get(&self, key: &str) -> Option<&Value> {
         self.as_map().and_then(|m| get(m, key))
     }

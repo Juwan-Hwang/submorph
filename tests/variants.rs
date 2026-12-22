@@ -218,10 +218,8 @@ const SNELL_SING_BOX: &str = r#"{"outbounds":[
 ]}"#;
 
 fn snell_merged(target: &str, v: submorph::SingBoxVersion) -> submorph::Converted {
-    let opts = ConvertOptions {
-        sing_box_version: v,
-        ..Default::default()
-    };
+    let mut opts = ConvertOptions::default();
+    opts.sing_box_version = v;
     convert_sources(
         &[SNELL_MIHOMO.as_bytes(), SNELL_SING_BOX.as_bytes()],
         target,
