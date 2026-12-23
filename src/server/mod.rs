@@ -13,7 +13,10 @@
 //!   `token=`. Proxy providers the target cannot read are downloaded
 //!   (through the same guard) unless `fetch_providers=0`. Several `ua=` /
 //!   `client=` fetch each URL once per User-Agent and merge the answers
-//!   (see [`crate::model::Variants`]).
+//!   (see [`crate::model::Variants`]): the URLs at the same time, each
+//!   URL's User-Agents one after another. The first User-Agent's failure
+//!   fails the request; a later one's only leaves its answer out, as a
+//!   warning in the diagnostics and in `X-Submorph-Fetch-Warnings`.
 //! - `GET /s/TOKEN` — a short link made by `POST /api/short`.
 //! - `POST /convert?target=ID` — raw subscription body in, config out
 //!   (same options as `/sub`, providers downloaded likewise).
@@ -23,7 +26,8 @@
 //!   UI to convert locally when the provider blocks browsers (CORS) or a
 //!   client's User-Agent is wanted. Takes `ua=` and `client=` like `/sub`;
 //!   one answer comes back unchanged, several merged (mihomo YAML that
-//!   keeps each format's form of every node).
+//!   keeps each format's form of every node). Left-out answers are
+//!   reported as on `/sub`.
 //! - anything else: files of the built web UI (`--web-root`).
 //!
 //! Outbound fetches only reach public addresses unless `--allow-private`.
@@ -432,7 +436,7 @@ pub fn handle(st: &State, rq: &Req) -> Resp {
             // server) test a link and read why it was refused.
             r = r.header(
                 "Access-Control-Expose-Headers",
-                "subscription-userinfo, X-Submorph-Nodes, X-Submorph-Diagnostics, Retry-After",
+                "subscription-userinfo, X-Submorph-Nodes, X-Submorph-Diagnostics, X-Submorph-Fetch-Warnings, Retry-After",
             );
         }
         if r.get_header("Cache-Control").is_none() {
@@ -618,11 +622,63 @@ struct Fetches {
     urls: usize,
     /// The User-Agents, the first one also for proxy providers.
     agents: Vec<String>,
-    /// Each URL's distinct answers (see [`fetch::fetch_each`]).
+    /// Each URL's distinct answers (see [`fetch::fetch_each_lenient`]).
     answers: Vec<Vec<fetch::Fetched>>,
+    /// The fetches as a later User-Agent that failed, left out.
+    skipped: Vec<fetch::FailedFetch>,
+}
+
+/// Which fetch of a query: `subscription`, `subscription #2`, and
+/// ` (as "UA")` when the query fetches as several User-Agents. Never the
+/// URL, which carries the subscription token.
+fn which_fetch(urls: usize, agents: &[String], f: &fetch::FailedFetch) -> String {
+    let mut which = if urls > 1 {
+        format!("subscription #{}", f.url + 1)
+    } else {
+        "subscription".into()
+    };
+    if agents.len() > 1 {
+        which.push_str(&format!(" (as {:?})", agents[f.agent]));
+    }
+    which
 }
 
 impl Fetches {
+    /// A warning for each answer left out because its fetch failed.
+    fn diagnostics(&self) -> crate::Diagnostics {
+        let mut d = crate::Diagnostics::default();
+        for f in &self.skipped {
+            d.warn(
+                crate::Kind::Unsupported,
+                which_fetch(self.urls, &self.agents, f),
+                None,
+                format!(
+                    "could not be fetched ({}); this client's answer is left out",
+                    f.error
+                ),
+            );
+        }
+        d
+    }
+
+    /// `X-Submorph-Fetch-Warnings`: each left-out fetch as
+    /// `location: message`, percent-encoded (the error may quote anything)
+    /// and separated by `, `; `None` when nothing was left out.
+    fn warnings_header(&self) -> Option<String> {
+        const SET: &percent_encoding::AsciiSet =
+            &percent_encoding::CONTROLS.add(b'%').add(b',').add(b'"');
+        let d = self.diagnostics();
+        (!d.is_empty()).then(|| {
+            d.iter()
+                .map(|w| {
+                    let line = format!("{}: {}", w.location, w.message);
+                    percent_encoding::utf8_percent_encode(&line, SET).to_string()
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+    }
+
     /// Every answer's body, URL by URL.
     fn bodies(&self) -> Vec<&[u8]> {
         self.answers
@@ -684,11 +740,15 @@ fn fetch_query(st: &State, params: &[(String, String)]) -> Result<Fetches, Resp>
             format!("at most {max} subscription fetches per request (URLs × user agents)"),
         ));
     }
-    match fetch::fetch_each(&urls, &agents, &st.settings.fetch) {
-        Ok(answers) => Ok(Fetches {
+    // the first User-Agent's answer is the subscription; a later one's
+    // failure (a provider refusing a second request for one token, say)
+    // only leaves its answer out, with a warning
+    match fetch::fetch_each_lenient(&urls, &agents, &st.settings.fetch) {
+        Ok(got) => Ok(Fetches {
             urls: urls.len(),
             agents,
-            answers,
+            answers: got.answers,
+            skipped: got.skipped,
         }),
         Err(f) => {
             let status = match f.error {
@@ -696,14 +756,7 @@ fn fetch_query(st: &State, params: &[(String, String)]) -> Result<Fetches, Resp>
                 FetchError::BadUrl(_) => 400,
                 _ => 502,
             };
-            let mut which = if urls.len() > 1 {
-                format!("subscription #{}", f.url + 1)
-            } else {
-                "subscription".into()
-            };
-            if agents.len() > 1 {
-                which.push_str(&format!(" (as {:?})", agents[f.agent]));
-            }
+            let which = which_fetch(urls.len(), &agents, &f);
             Err(Resp::text(status, format!("{which}: {}", f.error)))
         }
     }
@@ -752,10 +805,14 @@ fn sub(st: &State, query: &str) -> Resp {
     } else {
         crate::convert_sources(&slices, t.id(), &opts)
     };
-    let res = match res {
+    let mut res = match res {
         Ok(r) => r,
         Err(e) => return Resp::text(422, format!("cannot convert: {e}")),
     };
+    // the fetches came first, so their warnings do too
+    let mut diags = fetched.diagnostics();
+    diags.extend(std::mem::take(&mut res.diagnostics));
+    res.diagnostics = diags;
     let dropped = res
         .diagnostics
         .items
@@ -796,6 +853,9 @@ fn sub(st: &State, query: &str) -> Resp {
         .header("X-Submorph-Nodes", res.nodes_in.to_string());
     if let Some(u) = fetched.userinfo() {
         r = r.header("subscription-userinfo", u.header_value());
+    }
+    if let Some(w) = fetched.warnings_header() {
+        r = r.header("X-Submorph-Fetch-Warnings", w);
     }
     if let Some(f) = first {
         if let Some(v) = f
@@ -865,8 +925,16 @@ fn raw_fetch(st: &State, rq: &Req) -> Resp {
         Ok(f) => f,
         Err(r) => return r,
     };
+    let fetch_diags = fetched.diagnostics();
     let mut r = match fetched.bodies()[..] {
-        [one] => Resp::new(200, "text/plain; charset=utf-8", one.to_vec()),
+        [one] => {
+            let r = Resp::new(200, "text/plain; charset=utf-8", one.to_vec());
+            if fetch_diags.is_empty() {
+                r
+            } else {
+                r.header("X-Submorph-Diagnostics", diag_counts(&fetch_diags))
+            }
+        }
         ref several => {
             // no default group, rule or port: the web app adds those (or
             // not) when it converts, as its options say
@@ -875,7 +943,9 @@ fn raw_fetch(st: &State, rq: &Req) -> Resp {
                 ..ConvertOptions::default()
             };
             match crate::parse_sources(several, &opts) {
-                Ok((cfg, mut d)) => {
+                Ok((cfg, parsed)) => {
+                    let mut d = fetch_diags;
+                    d.extend(parsed);
                     let out = crate::output::mihomo::render_lossless(&cfg, &opts, &mut d);
                     Resp::new(200, "text/yaml; charset=utf-8", out)
                         .header("X-Submorph-Diagnostics", diag_counts(&d))
@@ -886,6 +956,9 @@ fn raw_fetch(st: &State, rq: &Req) -> Resp {
     };
     if let Some(u) = fetched.userinfo() {
         r = r.header("subscription-userinfo", u.header_value());
+    }
+    if let Some(w) = fetched.warnings_header() {
+        r = r.header("X-Submorph-Fetch-Warnings", w);
     }
     r
 }

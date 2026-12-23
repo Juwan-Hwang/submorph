@@ -84,6 +84,7 @@ export const zh: Record<CoreKey, string> = {
   'server.note': '本地转换，订阅可经本站获取',
   'server.noteFull': '粘贴或打开的内容只在浏览器里转换，不会上传。订阅链接先由浏览器直接获取，失败时由本站服务器获取。自动更新链接由本站服务器提供。',
   'input.viaServer': '已通过{where}获取。',
+  'input.skippedClients': '所选客户端中有 {n} 个抓取失败（机场常限制同一订阅的抓取频率），已跳过它们的结果：',
   'input.serverFailed': '{where}也无法获取此订阅：{msg}',
   'error.parse': '无法读取：{msg}',
   'error.empty': '请先粘贴内容。',

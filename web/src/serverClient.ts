@@ -265,12 +265,38 @@ export async function shortLink(base: string, long: string, token = ''): Promise
   return new URL(j.path.replace(/^\//, ''), b).toString();
 }
 
+/** What `GET /api/fetch` gave. */
+export interface ServerFetch {
+  /** The subscription, or the clients' answers merged. */
+  text: string;
+  /**
+   * The chosen clients whose fetch failed (a provider refusing a second
+   * request for one subscription, say), as `subscription (as "UA"): why`;
+   * their answers are left out.
+   */
+  skipped: string[];
+}
+
+/** `X-Submorph-Fetch-Warnings`: percent-encoded lines separated by `, `. */
+export function fetchWarnings(header: string | null): string[] {
+  return (header ?? '')
+    .split(', ')
+    .filter(Boolean)
+    .map((w) => {
+      try {
+        return decodeURIComponent(w);
+      } catch {
+        return w;
+      }
+    });
+}
+
 /**
  * Fetches a subscription through the server (`GET /api/fetch`), as the given
  * clients (`client=`; none: the server's default). One answer comes back
  * unchanged; answers that differ by client come back merged.
  */
-export async function fetchViaServer(base: string, source: string, token = '', clients: string[] = []): Promise<string> {
+export async function fetchViaServer(base: string, source: string, token = '', clients: string[] = []): Promise<ServerFetch> {
   const u = new URL('api/fetch', normaliseBase(base));
   u.searchParams.set('url', source.trim());
   for (const c of clients) u.searchParams.append('client', c);
@@ -281,5 +307,5 @@ export async function fetchViaServer(base: string, source: string, token = '', c
     throw new ServerLinkError('failed', e instanceof Error ? e.message : String(e));
   }
   if (!res.ok) throw await failure(res);
-  return res.text();
+  return { text: await res.text(), skipped: fetchWarnings(res.headers.get('X-Submorph-Fetch-Warnings')) };
 }

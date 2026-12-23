@@ -362,7 +362,7 @@ pub fn fetch(url: &str, o: &FetchOptions) -> Result<Fetched, FetchError> {
 }
 
 /// A subscription fetch that failed: which URL, as which User-Agent, and why.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct FailedFetch {
     /// Index into the URLs.
@@ -373,49 +373,131 @@ pub struct FailedFetch {
     pub error: FetchError,
 }
 
-/// Fetches every URL once per User-Agent in `agents`, all at once, and
-/// gives each URL's answers in the order of `agents`. An answer identical to
-/// an earlier answer for the same URL is left out: the provider does not
-/// tell those clients apart, so it adds nothing. With one agent this is
-/// [`fetch`] for each URL. Stops at the first failure, in URL then agent
-/// order.
+/// What [`fetch_each_lenient`] got: each URL's answers, and the fetches as
+/// a later User-Agent that failed and were left out.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct Answers {
+    /// Each URL's distinct answers, in the order of the User-Agents. The
+    /// first is always the first User-Agent's answer.
+    pub answers: Vec<Vec<Fetched>>,
+    /// The fetches as a User-Agent other than the first that failed, in URL
+    /// then User-Agent order. Their answers are not in
+    /// [`answers`](Self::answers); report them as warnings.
+    pub skipped: Vec<FailedFetch>,
+}
+
+/// Fetches every URL once per User-Agent in `agents` and gives each URL's
+/// answers in the order of `agents`. An answer identical to an earlier
+/// answer for the same URL is left out: the provider does not tell those
+/// clients apart, so it adds nothing. With one agent this is [`fetch`] for
+/// each URL.
+///
+/// The URLs are fetched at the same time, but each URL's User-Agents one
+/// after another, the first first: the requests carry the same subscription
+/// token, and a provider that limits how often one token is fetched would
+/// refuse requests sent together.
+///
+/// The first User-Agent's answer is the subscription: when it fails, so
+/// does the call (the first such URL is reported). A later User-Agent only
+/// adds its client's form of the nodes, so when its fetch fails (a provider
+/// answering `429 Too Many Requests` to a second request, say) its answer is
+/// left out and the failure is listed in [`Answers::skipped`]. Nothing is
+/// retried.
+pub fn fetch_each_lenient(
+    urls: &[&str],
+    agents: &[String],
+    o: &FetchOptions,
+) -> Result<Answers, FailedFetch> {
+    let mut out = Answers::default();
+    for (u, row) in fetch_rows(urls, agents, o, true).into_iter().enumerate() {
+        let mut answers: Vec<Fetched> = Vec::new();
+        for (a, r) in row.into_iter().enumerate() {
+            match r {
+                Ok(f) => {
+                    if answers.iter().all(|g| g.body != f.body) {
+                        answers.push(f);
+                    }
+                }
+                Err(error) if a == 0 => {
+                    return Err(FailedFetch {
+                        url: u,
+                        agent: a,
+                        error,
+                    });
+                }
+                Err(error) => out.skipped.push(FailedFetch {
+                    url: u,
+                    agent: a,
+                    error,
+                }),
+            }
+        }
+        out.answers.push(answers);
+    }
+    Ok(out)
+}
+
+/// [`fetch_each_lenient`], failing on any failed fetch instead of leaving
+/// a later User-Agent's answer out: the first failure in URL then agent
+/// order is returned, and a URL's later User-Agents are not fetched once
+/// one of its fetches fails.
 pub fn fetch_each(
     urls: &[&str],
     agents: &[String],
     o: &FetchOptions,
 ) -> Result<Vec<Vec<Fetched>>, FailedFetch> {
-    let jobs: Vec<(usize, usize)> = (0..urls.len())
-        .flat_map(|u| (0..agents.len()).map(move |a| (u, a)))
-        .collect();
-    let results: Vec<Result<Fetched, FetchError>> = std::thread::scope(|s| {
-        let hs: Vec<_> = jobs
-            .iter()
-            .map(|&(u, a)| {
-                let mut o = o.clone();
-                o.user_agent.clone_from(&agents[a]);
-                let url = urls[u];
-                s.spawn(move || fetch(url, &o))
-            })
-            .collect();
-        hs.into_iter()
-            .map(|h| {
-                h.join()
-                    .unwrap_or_else(|_| Err(FetchError::Network("fetch thread panicked".into())))
-            })
-            .collect()
-    });
-    let mut out: Vec<Vec<Fetched>> = vec![Vec::new(); urls.len()];
-    for ((u, a), r) in jobs.into_iter().zip(results) {
-        let f = r.map_err(|error| FailedFetch {
-            url: u,
-            agent: a,
-            error,
-        })?;
-        if out[u].iter().all(|g| g.body != f.body) {
-            out[u].push(f);
+    let mut out = Vec::with_capacity(urls.len());
+    for (u, row) in fetch_rows(urls, agents, o, false).into_iter().enumerate() {
+        let mut answers: Vec<Fetched> = Vec::new();
+        for (a, r) in row.into_iter().enumerate() {
+            let f = r.map_err(|error| FailedFetch {
+                url: u,
+                agent: a,
+                error,
+            })?;
+            if answers.iter().all(|g| g.body != f.body) {
+                answers.push(f);
+            }
         }
+        out.push(answers);
     }
     Ok(out)
+}
+
+/// Each URL's fetches, one per User-Agent in order, the URLs at the same
+/// time and each URL's User-Agents one after another. A URL stops at its
+/// first User-Agent's failure, and at any failure unless `past_later`.
+fn fetch_rows(
+    urls: &[&str],
+    agents: &[String],
+    o: &FetchOptions,
+    past_later: bool,
+) -> Vec<Vec<Result<Fetched, FetchError>>> {
+    let row = |url: &str| {
+        let mut row = Vec::with_capacity(agents.len());
+        for agent in agents {
+            let mut o = o.clone();
+            o.user_agent.clone_from(agent);
+            let r = fetch(url, &o);
+            let stop = r.is_err() && (row.is_empty() || !past_later);
+            row.push(r);
+            if stop {
+                break;
+            }
+        }
+        row
+    };
+    std::thread::scope(|s| {
+        let hs: Vec<_> = urls.iter().map(|&url| s.spawn(move || row(url))).collect();
+        hs.into_iter()
+            .map(|h| {
+                h.join().unwrap_or_else(|_| {
+                    vec![Err(FetchError::Network("fetch thread panicked".into()))]
+                })
+            })
+            .collect()
+    })
 }
 
 /// Most proxy providers downloaded for one conversion; the rest are
@@ -866,6 +948,123 @@ mod tests {
         );
         assert!(same_site("example.com", "sub.example.com"));
         assert!(!same_site("example.com", "badexample.com"));
+    }
+
+    /// What [`limiting_server`] saw: each request's path and User-Agent in
+    /// the order they arrived, whether two requests for one path were ever
+    /// in flight together, and the most requests in flight at once.
+    #[derive(Default)]
+    struct Seen {
+        order: Vec<(String, String)>,
+        in_flight: Vec<String>,
+        same_path_overlap: bool,
+        most_at_once: usize,
+    }
+
+    /// Answers every path after a short wait, `429` to a User-Agent that
+    /// contains `limited` and the same body to everyone else, one thread
+    /// per connection so overlapping requests show.
+    fn limiting_server() -> (String, std::sync::Arc<std::sync::Mutex<Seen>>) {
+        use std::io::Write;
+        use std::sync::{Arc, Mutex};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        let seen = Arc::new(Mutex::new(Seen::default()));
+        let shared = Arc::clone(&seen);
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                let Ok(mut s) = s else { continue };
+                let seen = Arc::clone(&shared);
+                std::thread::spawn(move || {
+                    let mut buf = [0u8; 4096];
+                    let n = s.read(&mut buf).unwrap_or(0);
+                    let head = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+                    let path = head.split_whitespace().nth(1).unwrap_or("/").to_string();
+                    let ua = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("user-agent: "))
+                        .unwrap_or("")
+                        .to_string();
+                    {
+                        let mut g = seen.lock().unwrap();
+                        g.same_path_overlap |= g.in_flight.contains(&path);
+                        g.in_flight.push(path.clone());
+                        g.most_at_once = g.most_at_once.max(g.in_flight.len());
+                        g.order.push((path.clone(), ua.clone()));
+                    }
+                    std::thread::sleep(Duration::from_millis(150));
+                    seen.lock().unwrap().in_flight.retain(|p| *p != path);
+                    let answer = if ua.contains("limited") {
+                        "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+                    } else {
+                        ok(&format!(
+                            "trojan://pw@{}.example.com:443#N\n",
+                            path.trim_matches('/')
+                        ))
+                    };
+                    let _ = s.write_all(answer.as_bytes());
+                });
+            }
+        });
+        (format!("http://{addr}"), seen)
+    }
+
+    #[test]
+    fn each_url_is_fetched_as_its_agents_one_after_another() {
+        let (base, seen) = limiting_server();
+        let (a, b) = (format!("{base}/a"), format!("{base}/b"));
+        let agents: Vec<String> = ["one", "two", "three"].map(String::from).to_vec();
+        let got = fetch_each_lenient(&[&a, &b], &agents, &FetchOptions::default()).unwrap();
+        // every client got the same answer: one each
+        assert_eq!(got.answers.len(), 2);
+        assert!(got.answers.iter().all(|x| x.len() == 1));
+        assert!(got.skipped.is_empty());
+        let g = seen.lock().unwrap();
+        assert!(!g.same_path_overlap, "{:?}", g.order);
+        // the two URLs went at the same time
+        assert_eq!(g.most_at_once, 2, "{:?}", g.order);
+        for path in ["/a", "/b"] {
+            let uas: Vec<&str> = g
+                .order
+                .iter()
+                .filter(|(p, _)| p == path)
+                .map(|(_, ua)| ua.as_str())
+                .collect();
+            assert_eq!(uas, ["one", "two", "three"], "{path}");
+        }
+    }
+
+    #[test]
+    fn a_later_agent_refused_is_left_out_and_the_first_one_refused_fails() {
+        let (base, seen) = limiting_server();
+        let url = format!("{base}/a");
+        let o = FetchOptions::default();
+        let agents: Vec<String> = ["one", "limited", "three"].map(String::from).to_vec();
+        let got = fetch_each_lenient(&[&url], &agents, &o).unwrap();
+        assert_eq!(got.answers.len(), 1);
+        assert_eq!(got.answers[0].len(), 1);
+        assert_eq!(got.answers[0][0].body, b"trojan://pw@a.example.com:443#N\n");
+        assert_eq!(
+            got.skipped,
+            [FailedFetch {
+                url: 0,
+                agent: 1,
+                error: FetchError::Status(429)
+            }]
+        );
+        // the third client was still asked
+        assert_eq!(seen.lock().unwrap().order.len(), 3);
+        // fetch_each fails on it, and asks no further
+        seen.lock().unwrap().order.clear();
+        let e = fetch_each(&[&url], &agents, &o).unwrap_err();
+        assert_eq!((e.url, e.agent, e.error), (0, 1, FetchError::Status(429)));
+        assert_eq!(seen.lock().unwrap().order.len(), 2);
+        // the first client's answer is the subscription
+        seen.lock().unwrap().order.clear();
+        let agents: Vec<String> = ["limited", "one"].map(String::from).to_vec();
+        let e = fetch_each_lenient(&[&url], &agents, &o).unwrap_err();
+        assert_eq!((e.url, e.agent, e.error), (0, 0, FetchError::Status(429)));
+        assert_eq!(seen.lock().unwrap().order.len(), 1);
     }
 
     #[test]

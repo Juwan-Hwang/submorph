@@ -129,7 +129,7 @@ mihomo、sing-box、Xray、Clash、Stash、Surge、Surfboard、Quantumult X、Lo
 
 可以同时给多个输入：以第一个的策略组、规则和 DNS 为准，其余的只添加节点和代理集合。已经有的节点（协议、服务器、端口、凭据相同，传输层路径或 gRPC 服务名也相同，名字不论）只保留一个：它缺的设置从另一个输入补上；不同格式的输入把某项设置写得不一样时，两种写法都保留，每个目标用自己格式的那一种（sing-box 用 sing-box JSON 的写法，mihomo、Clash、Stash 用 YAML 的写法，Xray 和 v2ray 用分享链接的写法）。mihomo 输出把其余写法放在 `x-variants`（以及 `x-origin`）里，mihomo 会忽略，submorph 能读回，所以 mihomo 文件再转换也不会丢。重名的加编号（`HK 2`），它所在订阅里的链式代理（`dialer-proxy`）跟着改名。新加的节点会加入第一个输入中列出全部节点的策略组。
 
-**以多个客户端的身份抓取。** 很多机场按 User-Agent 决定返回哪种格式。多次给出 `--user-agent` 或 `--client`（`/sub` 和 `/api/fetch` 上是 `ua=` 和 `client=`，连接服务器的网页版里是「以客户端身份获取」），每个链接按每个 User-Agent 各抓一次，再按上面的方式合并，每个目标都拿到机场为它写的那种写法。默认 User-Agent 是 mihomo 的。每个 `--client` 的字符串都逐字节取自该客户端截至 2026-12-22 最新发布版本的源码（`submorph --list-clients` 列出文件和行号）；运行时才确定的部分由 id 固定，sing-box 官方客户端的语言标签按英语（美国）填写。
+**以多个客户端的身份抓取。** 很多机场按 User-Agent 决定返回哪种格式。多次给出 `--user-agent` 或 `--client`（`/sub` 和 `/api/fetch` 上是 `ua=` 和 `client=`，连接服务器的网页版里是「以客户端身份获取」），每个链接按每个 User-Agent 各抓一次，再按上面的方式合并，每个目标都拿到机场为它写的那种写法。多个链接同时抓取，但同一链接的各个 User-Agent 依次抓取（第一个最先），因为机场常限制同一订阅令牌的抓取频率。第一个 User-Agent 的结果就是订阅本身，它失败则转换失败；之后的 User-Agent 失败（例如 `429 Too Many Requests`）只跳过该客户端的结果，并给出警告。默认 User-Agent 是 mihomo 的。每个 `--client` 的字符串都逐字节取自该客户端截至 2026-12-22 最新发布版本的源码（`submorph --list-clients` 列出文件和行号）；运行时才确定的部分由 id 固定，sing-box 官方客户端的语言标签按英语（美国）填写。
 
 | `--client` | User-Agent | 取自 |
 |---|---|---|
@@ -341,12 +341,12 @@ options:
 
 | 接口 | 作用 |
 |---|---|
-| `GET /sub?target=ID&url=URL[&url=URL…]` | 抓取、合并并转换。可选参数：`strict=1`（有内容被丢弃时返回 422）、`add_defaults=0`、`fetch_providers=0`（不下载目标读不了的代理集合）、`sing_box_version=`（`1.12`、`1.13` 或 `1.14`，默认 `1.12`，见上文）、`ua=`（User-Agent）和 `client=`（`--client` 的 id），二者都可重复，以多个客户端的身份抓取每个链接（最多 4 个，且链接数 × User-Agent 数不超过 `--max-urls`）、`filename=`。会传回 `subscription-userinfo`，并附加 `X-Submorph-Diagnostics: error=N; warning=N; info=N`。 |
+| `GET /sub?target=ID&url=URL[&url=URL…]` | 抓取、合并并转换。可选参数：`strict=1`（有内容被丢弃时返回 422）、`add_defaults=0`、`fetch_providers=0`（不下载目标读不了的代理集合）、`sing_box_version=`（`1.12`、`1.13` 或 `1.14`，默认 `1.12`，见上文）、`ua=`（User-Agent）和 `client=`（`--client` 的 id），二者都可重复，以多个客户端的身份抓取每个链接（最多 4 个，且链接数 × User-Agent 数不超过 `--max-urls`）、`filename=`。会传回 `subscription-userinfo`，并附加 `X-Submorph-Diagnostics: error=N; warning=N; info=N`。第一个之后的 User-Agent 抓取失败时只跳过它的结果：诊断里记一条警告，并在 `X-Submorph-Fetch-Warnings` 里列出（每条为百分号编码的 `位置: 说明`，以 `, ` 分隔；没有跳过时不返回该头）。 |
 | `GET /s/TOKEN` | 短链接，等同于生成它的那个 `/sub`。 |
 | `POST /convert?target=ID` | 请求体是订阅原文，返回转换结果，例如 `curl --data-binary @sub.yaml`。参数同 `/sub`，同样会下载代理集合。 |
 | `POST /api/convert`、`POST /api/matrix` | 网页版使用的 JSON 接口，结果与 WebAssembly 引擎相同（不下载代理集合）。 |
 | `POST /api/short` | `{"link": "<一个 /sub 链接或其查询串>"}` → `{"ok": true, "path": "/s/…"}` |
-| `GET /api/fetch?url=URL[&url=URL…]` | 返回未转换的订阅。服务商不允许浏览器跨域访问（CORS），或需要以某个客户端的 User-Agent 抓取时，网页版用它获取订阅。和 `/sub` 一样接受 `ua=`、`client=`，限制也相同。只有一份结果时原样返回；有多份（多个链接，或机场对不同客户端返回不同内容）时合并后以 mihomo YAML 返回，保留每个节点在各格式里的写法。会传回 `subscription-userinfo`。 |
+| `GET /api/fetch?url=URL[&url=URL…]` | 返回未转换的订阅。服务商不允许浏览器跨域访问（CORS），或需要以某个客户端的 User-Agent 抓取时，网页版用它获取订阅。和 `/sub` 一样接受 `ua=`、`client=`，限制也相同。只有一份结果时原样返回；有多份（多个链接，或机场对不同客户端返回不同内容）时合并后以 mihomo YAML 返回，保留每个节点在各格式里的写法。会传回 `subscription-userinfo`。第一个之后的 User-Agent 抓取失败时与 `/sub` 一样跳过，列在 `X-Submorph-Fetch-Warnings` 里，并计入 `X-Submorph-Diagnostics`。 |
 | `GET /api/health` | 供网页版读取的服务器信息，包括 `client=` 可用的客户端，始终不需要令牌。 |
 
 设置令牌后，`/sub`、`/convert` 和 `/api/*` 都需要令牌，可以用 `?token=`、`Authorization: Bearer` 或 `X-Submorph-Token` 传入。除非加上 `--allow-private`，服务器只会抓取公网地址（解析出的每个地址、每次重定向都会检查）。访问日志从不记录查询参数。

@@ -165,7 +165,12 @@ User-Agent. Give `--user-agent` or `--client` more than once (on `/sub` and
 `/api/fetch`, `ua=` and `client=`; in the web app with a server, "Fetch as")
 and each URL is fetched once per User-Agent and the
 answers merged as above, so every target gets the form its provider wrote
-for it. The default User-Agent is mihomo's. Each `--client` string is
+for it. The URLs are fetched at the same time, but each URL's User-Agents
+one after another, the first first, since providers often limit how often
+one subscription token is fetched. The first User-Agent's answer is the
+subscription, so its failure fails the conversion; a later one's failure
+(a `429 Too Many Requests`, say) only leaves that client's answer out, with
+a warning. The default User-Agent is mihomo's. Each `--client` string is
 copied byte for byte from the client's source at its latest release as of
 2026-12-22 (`submorph --list-clients` prints the file and line); parts the
 client fills in at run time are fixed by the id, and the sing-box apps send
@@ -440,12 +445,12 @@ Environment variables: `SUBMORPH_LISTEN`, `SUBMORPH_TOKEN` and
 
 | Endpoint | What it does |
 |---|---|
-| `GET /sub?target=ID&url=URL[&url=URL…]` | Fetch, merge and convert. Optional `strict=1` (422 when anything was dropped), `add_defaults=0`, `fetch_providers=0` (do not download proxy providers the target cannot read), `sing_box_version=` (`1.12`, `1.13` or `1.14`, default `1.12`; see above), `ua=` (a User-Agent) and `client=` (a `--client` id), each repeatable to fetch every URL as several clients (at most 4, and URLs × User-Agents within `--max-urls`), `filename=`. Passes `subscription-userinfo` through and adds `X-Submorph-Diagnostics: error=N; warning=N; info=N`. |
+| `GET /sub?target=ID&url=URL[&url=URL…]` | Fetch, merge and convert. Optional `strict=1` (422 when anything was dropped), `add_defaults=0`, `fetch_providers=0` (do not download proxy providers the target cannot read), `sing_box_version=` (`1.12`, `1.13` or `1.14`, default `1.12`; see above), `ua=` (a User-Agent) and `client=` (a `--client` id), each repeatable to fetch every URL as several clients (at most 4, and URLs × User-Agents within `--max-urls`), `filename=`. Passes `subscription-userinfo` through and adds `X-Submorph-Diagnostics: error=N; warning=N; info=N`. A later User-Agent's failed fetch only leaves its answer out: it is a warning in the diagnostics and a line in `X-Submorph-Fetch-Warnings` (each `location: message` percent-encoded, joined by `, `; absent when nothing was left out). |
 | `GET /s/TOKEN` | A short link; same as the `/sub` it was made from. |
 | `POST /convert?target=ID` | Raw subscription in the body, config out: `curl --data-binary @sub.yaml`. Same options as `/sub`; proxy providers are downloaded likewise. |
 | `POST /api/convert`, `POST /api/matrix` | The web app's JSON contract; same results as the WebAssembly engine (proxy providers are not downloaded). |
 | `POST /api/short` | `{"link": "<a /sub link or its query>"}` → `{"ok": true, "path": "/s/…"}` |
-| `GET /api/fetch?url=URL[&url=URL…]` | The subscription, unconverted, for the web app when a provider blocks browsers (CORS) or a client's User-Agent is wanted. Takes `ua=` and `client=` like `/sub`, with the same limits. One answer comes back as the provider sent it; several (more URLs, or clients the provider answers differently) come back merged, as mihomo YAML that keeps every format's form of each node. Passes `subscription-userinfo` through. |
+| `GET /api/fetch?url=URL[&url=URL…]` | The subscription, unconverted, for the web app when a provider blocks browsers (CORS) or a client's User-Agent is wanted. Takes `ua=` and `client=` like `/sub`, with the same limits. One answer comes back as the provider sent it; several (more URLs, or clients the provider answers differently) come back merged, as mihomo YAML that keeps every format's form of each node. Passes `subscription-userinfo` through. A later User-Agent's failed fetch is left out as on `/sub`, listed in `X-Submorph-Fetch-Warnings` and counted in `X-Submorph-Diagnostics`. |
 | `GET /api/health` | Server info for the web app, including the clients `client=` takes. Never needs the token. |
 
 With a token set, `/sub`, `/convert` and `/api/*` require it as `?token=`,

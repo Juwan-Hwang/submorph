@@ -198,6 +198,8 @@ fn run() -> Result<ExitCode, String> {
         agents.push(fetch.user_agent.clone());
     }
     let mut bodies = Vec::with_capacity(inputs.len());
+    // a later User-Agent's fetch that failed: its answer is left out
+    let mut fetch_diags = submorph::Diagnostics::default();
     for input in &inputs {
         let bytes = if input == "-" {
             let mut b = Vec::new();
@@ -206,15 +208,24 @@ fn run() -> Result<ExitCode, String> {
                 .map_err(|e| e.to_string())?;
             b
         } else if is_url(input) {
-            let answers =
-                submorph::fetch::fetch_each(&[input.as_str()], &agents, &fetch).map_err(|f| {
-                    let who = match agents.len() {
-                        1 => String::new(),
-                        _ => format!(" (as {:?})", agents[f.agent]),
-                    };
-                    format!("{}{who}: {}", redact(input), f.error)
-                })?;
-            bodies.extend(answers.into_iter().flatten().map(|f| f.body));
+            let who = |agent: usize| match agents.len() {
+                1 => String::new(),
+                _ => format!(" (as {:?})", agents[agent]),
+            };
+            let got = submorph::fetch::fetch_each_lenient(&[input.as_str()], &agents, &fetch)
+                .map_err(|f| format!("{}{}: {}", redact(input), who(f.agent), f.error))?;
+            for f in &got.skipped {
+                fetch_diags.warn(
+                    submorph::Kind::Unsupported,
+                    format!("{}{}", redact(input), who(f.agent)),
+                    None,
+                    format!(
+                        "could not be fetched ({}); this client's answer is left out",
+                        f.error
+                    ),
+                );
+            }
+            bodies.extend(got.answers.into_iter().flatten().map(|f| f.body));
             continue;
         } else {
             std::fs::read(input).map_err(|e| format!("{input}: {e}"))?
@@ -222,12 +233,15 @@ fn run() -> Result<ExitCode, String> {
         bodies.push(bytes);
     }
     let slices: Vec<&[u8]> = bodies.iter().map(Vec::as_slice).collect();
-    let res = if fetch_providers {
+    let mut res = if fetch_providers {
         submorph::fetch::convert_sources(&slices, &target, &opts, &fetch)
     } else {
         submorph::convert_sources(&slices, &target, &opts)
     }
     .map_err(|e| e.to_string())?;
+    // the fetches came first, so their warnings do too
+    fetch_diags.extend(std::mem::take(&mut res.diagnostics));
+    res.diagnostics = fetch_diags;
     match output {
         Some(path) => std::fs::write(&path, &res.output).map_err(|e| format!("{path}: {e}"))?,
         None => std::io::stdout()

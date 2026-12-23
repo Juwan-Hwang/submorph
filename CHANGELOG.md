@@ -7,6 +7,22 @@ change bumps the minor version).
 
 ## [Unreleased]
 
+### Added
+
+- `/sub` and `/api/fetch` list each left-out fetch in a new
+  `X-Submorph-Fetch-Warnings` header (exposed to browsers) and count it in
+  `X-Submorph-Diagnostics`; the CLI prints them as warnings, and the web app
+  says which of the chosen clients were left out.
+
+### Fixed
+
+- Fetching as several clients no longer sends one subscription's requests
+  all at once, which providers that limit how often a token is fetched
+  refused: each URL's User-Agents are fetched one after another (the URLs
+  still at the same time). The first User-Agent's answer is the
+  subscription and its failure still fails; a later User-Agent's failure
+  now only leaves that client's answer out, with a warning.
+
 ## [0.1.1] - 2026-12-22
 
 ### Added

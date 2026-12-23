@@ -460,6 +460,139 @@ fn api_fetch_takes_clients_like_sub_and_merges_several_answers() {
     assert!(body(&r).contains("URLs × user agents"), "{}", body(&r));
 }
 
+/// What [`upstream_limiting`] saw: each request's User-Agent in order, how
+/// many are in flight, and whether two ever were together.
+#[derive(Default)]
+struct Seen {
+    agents: Vec<String>,
+    in_flight: usize,
+    overlapped: bool,
+}
+
+/// An upstream that rate-limits one token: `/s` answers mihomo YAML, but
+/// `429 Too Many Requests` to the sing-box apps. Records each request's
+/// User-Agent in order, and whether two were ever in flight together.
+fn upstream_limiting() -> (String, Arc<Mutex<Seen>>) {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    let shared = Arc::clone(&seen);
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let Ok(mut s) = s else { continue };
+            let seen = Arc::clone(&shared);
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 4096];
+                let n = s.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).to_string();
+                let ua = head
+                    .lines()
+                    .find_map(|l| {
+                        let (k, v) = l.split_once(": ")?;
+                        k.eq_ignore_ascii_case("user-agent").then_some(v)
+                    })
+                    .unwrap_or("")
+                    .to_string();
+                {
+                    let mut g = seen.lock().unwrap();
+                    g.agents.push(ua.clone());
+                    g.in_flight += 1;
+                    g.overlapped |= g.in_flight > 1;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                seen.lock().unwrap().in_flight -= 1;
+                let out = if ua.contains("(sing-box ") {
+                    "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 4\r\nConnection: close\r\nRetry-After: 60\r\n\r\nslow".to_string()
+                } else {
+                    let body = "proxies:\n  - {name: SG, type: trojan, server: sg.example.com, port: 443, password: pw, sni: sg.example.com}\n";
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\nsubscription-userinfo: upload=1; download=2; total=100\r\n\r\n{body}",
+                        body.len()
+                    )
+                };
+                let _ = s.write_all(out.as_bytes());
+            });
+        }
+    });
+    (format!("http://{addr}"), seen)
+}
+
+#[test]
+fn a_later_client_refused_leaves_its_answer_out_with_a_warning() {
+    let (up, seen) = upstream_limiting();
+    let st = state(|s| s.fetch.block_private = false);
+    let url = enc(&format!("{up}/s"));
+    let mihomo = crate::user_agents::client("mihomo").unwrap().user_agent;
+    let sfa = crate::user_agents::client("sfa").unwrap().user_agent;
+    let alone = get(
+        &st,
+        &format!("/sub?target=sing-box&url={url}&client=mihomo"),
+    );
+    assert_eq!(alone.status, 200, "{}", body(&alone));
+    assert_eq!(alone.get_header("X-Submorph-Fetch-Warnings"), None);
+    seen.lock().unwrap().agents.clear();
+    // the second client is refused: the first one's answer, with a warning
+    let r = get(
+        &st,
+        &format!("/sub?target=sing-box&url={url}&client=mihomo&client=sfa"),
+    );
+    assert_eq!(r.status, 200, "{}", body(&r));
+    assert_eq!(body(&r), body(&alone));
+    assert_eq!(
+        r.get_header("subscription-userinfo"),
+        Some("upload=1; download=2; total=100")
+    );
+    let count = |r: &Resp, s: &str| {
+        let h = r.get_header("X-Submorph-Diagnostics").unwrap_or_default();
+        h.split("; ")
+            .find_map(|kv| kv.strip_prefix(s)?.strip_prefix('='))
+            .and_then(|n| n.parse::<usize>().ok())
+            .unwrap()
+    };
+    assert_eq!(count(&r, "warning"), count(&alone, "warning") + 1);
+    assert_eq!(count(&r, "error"), count(&alone, "error"));
+    let w = r.get_header("X-Submorph-Fetch-Warnings").unwrap();
+    assert!(
+        w.contains("subscription (as %22SFA ")
+            && w.contains("the server answered HTTP 429")
+            && !w.contains(&up),
+        "{w}"
+    );
+    // one after another, the first client first
+    let g = seen.lock().unwrap();
+    assert_eq!(g.agents, [mihomo, sfa]);
+    assert!(!g.overlapped, "requests for one subscription overlapped");
+    drop(g);
+    // a warning is not a dropped item
+    let strict = get(
+        &st,
+        &format!("/sub?target=sing-box&url={url}&client=mihomo&client=sfa&strict=1"),
+    );
+    assert_eq!(strict.status, alone.status, "{}", body(&strict));
+    // /api/fetch: the first client's answer, unchanged, with the warning
+    let r = get(
+        &st,
+        &format!("/api/fetch?url={url}&client=mihomo&client=sfa"),
+    );
+    assert_eq!(r.status, 200, "{}", body(&r));
+    assert!(body(&r).starts_with("proxies:"), "{}", body(&r));
+    assert_eq!(
+        r.get_header("X-Submorph-Diagnostics"),
+        Some("error=0; warning=1; info=0")
+    );
+    assert!(r.get_header("X-Submorph-Fetch-Warnings").is_some());
+    // the first client refused: the subscription cannot be had
+    for path in ["/sub?target=sing-box&", "/api/fetch?"] {
+        let r = get(&st, &format!("{path}url={url}&client=sfa&client=mihomo"));
+        assert_eq!(r.status, 502, "{}", body(&r));
+        assert!(
+            body(&r).starts_with("subscription (as \"SFA ") && body(&r).contains("HTTP 429"),
+            "{}",
+            body(&r)
+        );
+    }
+}
+
 #[test]
 fn proxy_provider_headers_are_sent() {
     // answers /p only to the provider's own token and User-Agent

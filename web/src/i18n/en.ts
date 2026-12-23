@@ -83,6 +83,7 @@ export const en = {
   'server.noteFull':
     'What you paste or open is converted in your browser and never uploaded. Subscription URLs are fetched by your browser first, and by this site\'s server if that fails. Auto-update links are served by this site\'s server.',
   'input.viaServer': 'Fetched via {where}.',
+  'input.skippedClients': '{n} of the chosen clients could not be fetched (providers often limit how often one subscription is fetched), so their answers are left out:',
   'input.serverFailed': '{where} couldn\'t fetch it either: {msg}',
   'error.parse': 'Couldn\'t read it: {msg}',
   'error.empty': 'Paste something first.',

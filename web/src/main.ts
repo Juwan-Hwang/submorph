@@ -819,9 +819,14 @@ async function fetchUrl(url: string) {
     let refused = false;
     if (server && (!server.auth || state.token.trim())) {
       try {
-        setInput(await fetchViaServer(state.server, url, state.token, clients));
+        const got = await fetchViaServer(state.server, url, state.token, clients);
+        setInput(got.text);
         msg.append(h('p', { text: t('input.viaServer', { where }) }));
-        msg.dataset.tone = 'ok';
+        if (got.skipped.length) {
+          // a client the provider refused (often a rate limit): the others' answers are used
+          msg.append(h('p', { text: t('input.skippedClients', { n: got.skipped.length }) }));
+          for (const w of got.skipped) msg.append(h('p', { class: 'muted', text: w }));
+        } else msg.dataset.tone = 'ok';
         offerLink();
         return;
       } catch (e) {

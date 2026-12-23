@@ -118,10 +118,17 @@ describe('server API calls', () => {
   it('fetches through the server', async () => {
     const f = vi.fn(async () => new Response('trojan://x@a.example.com:443#A', { status: 200 }));
     vi.stubGlobal('fetch', f);
-    expect(await fetchViaServer('https://s.example.com', 'https://p.example.com/sub?t=1')).toContain('trojan://');
+    expect(await fetchViaServer('https://s.example.com', 'https://p.example.com/sub?t=1')).toEqual({ text: 'trojan://x@a.example.com:443#A', skipped: [] });
     expect(String((f.mock.calls[0] as unknown as [URL])[0])).toBe('https://s.example.com/api/fetch?url=https%3A%2F%2Fp.example.com%2Fsub%3Ft%3D1');
     await fetchViaServer('https://s.example.com', 'https://p.example.com/s', '', ['mihomo', 'sfa']);
     expect(String((f.mock.calls[1] as unknown as [URL])[0])).toBe('https://s.example.com/api/fetch?url=https%3A%2F%2Fp.example.com%2Fs&client=mihomo&client=sfa');
+    // a later client refused: its answer left out, the warning passed on
+    const warned = 'subscription (as %22SFA (sing-box 1.14.10%3B language en_US)%22): could not be fetched (the server answered HTTP 429)%2C left out';
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('proxies: []', { status: 200, headers: { 'X-Submorph-Fetch-Warnings': `${warned}, subscription (as %22x%22): network error` } })));
+    expect((await fetchViaServer('https://s.example.com', 'https://p.example.com/s', '', ['mihomo', 'sfa'])).skipped).toEqual([
+      'subscription (as "SFA (sing-box 1.14.10; language en_US)"): could not be fetched (the server answered HTTP 429), left out',
+      'subscription (as "x"): network error',
+    ]);
     vi.stubGlobal('fetch', vi.fn(async () => new Response('subscription: blocked: private', { status: 403 })));
     await expect(fetchViaServer('https://s.example.com', 'http://10.0.0.1/')).rejects.toMatchObject({ code: 'failed', message: 'subscription: blocked: private' });
   });

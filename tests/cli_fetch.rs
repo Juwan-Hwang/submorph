@@ -14,7 +14,8 @@ const YAML: &str = "proxies:\n  - {name: JP, type: trojan, server: jp.example.co
 const AS_MIHOMO: &str = "proxies:\n  - {name: SG, type: trojan, server: sg.example.com, port: 443, password: pw, sni: sg.example.com, udp: true}\nproxy-groups:\n  - {name: Sel, type: select, proxies: [SG]}\nrules:\n  - MATCH,Sel\n";
 const AS_SING_BOX: &str = r#"{"outbounds":[{"type":"trojan","tag":"SG","server":"sg.example.com","server_port":443,"password":"pw","tls":{"enabled":true,"server_name":"cdn.example.com","alpn":["h2"]}}]}"#;
 
-/// Serves: /links, /yaml, /ua and /format (body depends on User-Agent), /slow, /big,
+/// Serves: /links, /yaml, /ua and /format (body depends on User-Agent),
+/// /limited (429 to the sing-box apps, else as /format), /slow, /big,
 /// /redirect → /links, /gone (404), /auth (/links to `X-Token: t` only).
 /// Records every User-Agent seen.
 fn server() -> (String, Arc<Mutex<Vec<String>>>) {
@@ -48,6 +49,10 @@ fn server() -> (String, Arc<Mutex<Vec<String>>>) {
                     "/ua" => (200, "", LINKS.into()),
                     "/format" if ua.starts_with("SFA ") => (200, "", AS_SING_BOX.into()),
                     "/format" => (200, "", AS_MIHOMO.into()),
+                    "/limited" if ua.starts_with("SFA ") => {
+                        (429, "Retry-After: 60\r\n", Vec::new())
+                    }
+                    "/limited" => (200, "", AS_MIHOMO.into()),
                     "/slow" => {
                         std::thread::sleep(Duration::from_secs(3));
                         (200, "", LINKS.into())
@@ -208,6 +213,67 @@ fn one_url_fetched_as_several_clients_gives_each_target_its_own_form() {
     assert!(!ok && err.contains("unknown client"), "{err}");
     let (ok, out, _) = run(&["--list-clients"]);
     assert!(ok && out.contains("sing-box-for-android"), "{out}");
+}
+
+#[test]
+fn a_later_client_refused_is_a_warning_and_the_first_one_an_error() {
+    let (base, seen) = server();
+    let url = format!("{base}/limited?token=SECRET");
+    let alone = run(&["-t", "sing-box", "--client", "mihomo", &url]);
+    assert!(alone.0, "{}", alone.2);
+    seen.lock().unwrap().clear();
+    let (ok, out, err) = run(&[
+        "-t", "sing-box", "--client", "mihomo", "--client", "sfa", &url,
+    ]);
+    assert!(ok, "{err}");
+    assert_eq!(out, alone.1);
+    let warning = err
+        .lines()
+        .find(|l| l.contains("HTTP 429"))
+        .unwrap_or_else(|| panic!("{err}"));
+    assert!(
+        warning.starts_with(&format!("warning[unsupported] {base}/limited?… (as \"SFA "))
+            && warning.ends_with("this client's answer is left out"),
+        "{warning}"
+    );
+    assert!(
+        !err.contains("SECRET"),
+        "the query must not be printed: {err}"
+    );
+    // asked one after another, the first client first
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [
+            "clash.meta/v1.19.35",
+            "SFA (sing-box 1.14.10; language en_US)"
+        ]
+    );
+    // in the JSON diagnostics too, and not an error for --strict
+    let (ok, _, err) = run(&[
+        "-t",
+        "sing-box",
+        "--client",
+        "mihomo",
+        "--client",
+        "sfa",
+        "--diagnostics",
+        "json",
+        "--strict",
+        &url,
+    ]);
+    assert!(ok, "{err}");
+    let list: serde_json::Value = serde_json::from_str(err.trim()).unwrap();
+    assert_eq!(list[0]["severity"], "warning");
+    assert!(
+        list[0]["message"].as_str().unwrap().contains("HTTP 429"),
+        "{list}"
+    );
+    // the first client refused: no subscription
+    let (ok, out, err) = run(&[
+        "-t", "sing-box", "--client", "sfa", "--client", "mihomo", &url,
+    ]);
+    assert!(!ok && out.is_empty());
+    assert!(err.contains("HTTP 429") && !err.contains("SECRET"), "{err}");
 }
 
 #[test]
