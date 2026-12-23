@@ -1,6 +1,6 @@
 [package]
 name = "submorph"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 rust-version = "1.85"
 description = "Local, lossless subscription converter: Clash/Mihomo, sing-box, share links and Base64 subscriptions in; mihomo and sing-box configs out, with per-item diagnostics."
