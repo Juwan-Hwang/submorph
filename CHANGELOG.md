@@ -7,6 +7,8 @@ change bumps the minor version).
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-31
+
 ### Added
 
 - `--mihomo-version` (`1.19.34`, the default and also for 1.19.35, or
@@ -147,7 +149,8 @@ The first release, published as the `submorph` crate on crates.io and the
 - `submorph serve` (feature `server`): refreshable subscription links,
   optional short links, a conversion API and the web app.
 
-[Unreleased]: https://github.com/Juwan-Hwang/submorph/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/Juwan-Hwang/submorph/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/Juwan-Hwang/submorph/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/Juwan-Hwang/submorph/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/Juwan-Hwang/submorph/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Juwan-Hwang/submorph/releases/tag/v0.1.0
