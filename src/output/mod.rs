@@ -33,6 +33,25 @@ use crate::ConvertOptions;
 use crate::diag::{Diagnostics, Kind};
 use crate::model::*;
 
+/// The numbers of a release version written `1.19.36`, `v26.12.22` or
+/// `1.19.37-rc1` (a pre-release suffix after `-` is ignored), when it has
+/// exactly `N` of them.
+fn release_numbers<const N: usize>(s: &str) -> Option<[u32; N]> {
+    let t = s.trim();
+    let t = t.strip_prefix(['v', 'V']).unwrap_or(t);
+    let t = t.split_once('-').map_or(t, |(v, _)| v);
+    let mut out = [0; N];
+    let mut parts = t.split('.');
+    for n in &mut out {
+        let p = parts.next()?;
+        if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        *n = p.parse().ok()?;
+    }
+    parts.next().is_none().then_some(out)
+}
+
 /// A configuration format that can be produced from the IR.
 pub trait Target {
     /// Short identifier used on the command line (`mihomo`, `sing-box`).

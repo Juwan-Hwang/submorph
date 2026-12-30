@@ -318,7 +318,7 @@ fn sub_fetches_a_url_as_several_clients_and_merges_the_answers() {
         &st,
         &format!(
             "/sub?target=mihomo&url={url}&ua={}&client=sfa",
-            enc("clash.meta/v1.19.35")
+            enc("clash.meta/v1.19.36")
         ),
     );
     assert_eq!(r.status, 200, "{}", body(&r));
@@ -813,6 +813,142 @@ fn sing_box_version_reaches_sub_and_convert() {
 }
 
 #[test]
+fn mihomo_version_reaches_sub_and_convert() {
+    const NAIVE: &[u8] = b"naive+https://u:p@n.example.com:443#N\n";
+    let up = upstream(vec![("/a", 200, vec![], NAIVE.to_vec())]);
+    let st = state(|s| s.fetch.block_private = false);
+    let sub = |q: &str| {
+        get(
+            &st,
+            &format!("/sub?target=mihomo&url={}{q}", enc(&format!("{up}/a"))),
+        )
+    };
+    // 1.19.34 by default: no NaiveProxy proxy
+    let r = sub("");
+    assert_eq!(r.status, 200, "{}", body(&r));
+    assert!(!body(&r).contains("type: naive"), "{}", body(&r));
+    assert!(
+        r.get_header("X-Submorph-Diagnostics")
+            .unwrap()
+            .starts_with("error=1")
+    );
+    let r = sub("&mihomo_version=1.19.36");
+    assert_eq!(r.status, 200, "{}", body(&r));
+    assert!(body(&r).contains("type: naive"), "{}", body(&r));
+    // 1.19.35 is the 1.19.34 line
+    let r = sub("&mihomo_version=v1.19.35");
+    assert_eq!(r.status, 200, "{}", body(&r));
+    assert!(!body(&r).contains("type: naive"), "{}", body(&r));
+    let r = sub("&mihomo_version=1.19.30");
+    assert_eq!(r.status, 400);
+    assert!(
+        body(&r).starts_with("mihomo_version: mihomo 1.19.30 is not supported"),
+        "{}",
+        body(&r)
+    );
+    assert_eq!(sub("&mihomo_version=latest").status, 400);
+
+    let convert = |q: &str| {
+        req(
+            &st,
+            "POST",
+            &format!("/convert?target=mihomo{q}"),
+            vec![],
+            NAIVE.into(),
+        )
+    };
+    let r = convert("&mihomo_version=1.19.36");
+    assert_eq!(r.status, 200);
+    let opts = ConvertOptions {
+        mihomo_version: crate::MihomoVersion::V1_19_36,
+        ..Default::default()
+    };
+    let lib = crate::convert_bytes(NAIVE, "mihomo", &opts).unwrap();
+    assert_eq!(body(&r), lib.output);
+    assert!(lib.output.contains("type: naive"));
+    let r = convert("&mihomo_version=2");
+    assert_eq!(r.status, 400);
+    assert!(body(&r).starts_with("mihomo_version: "), "{}", body(&r));
+
+    let j = serde_json::json!({"input": "naive+https://u:p@n.example.com:443#N", "target": "mihomo", "options": {"mihomo_version": "1.19.36"}});
+    let r = req(&st, "POST", "/api/convert", vec![], j.to_string().into());
+    let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+    assert_eq!(v["result"]["nodes"][0]["keptByTarget"], true, "{v}");
+    let j = serde_json::json!({"input": "naive+https://u:p@n.example.com:443#N", "target": "mihomo", "options": {"mihomo_version": 1.19}});
+    let r = req(&st, "POST", "/api/convert", vec![], j.to_string().into());
+    let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+    assert_eq!(v["ok"], false);
+    assert_eq!(v["message"], "options.mihomo_version must be a string");
+}
+
+/// A Clash config with a `REJECT` rule, so the xray target writes its
+/// reject outbound.
+const REJECTING: &[u8] = b"proxies:\n  - {name: T, type: trojan, server: t.example.com, port: 443, password: pw}\nrules:\n  - DOMAIN,ads.example.com,REJECT\n  - MATCH,T\n";
+
+#[test]
+fn xray_version_reaches_sub_and_convert() {
+    let up = upstream(vec![("/a", 200, vec![], REJECTING.to_vec())]);
+    let st = state(|s| s.fetch.block_private = false);
+    let sub = |q: &str| {
+        get(
+            &st,
+            &format!("/sub?target=xray&url={}{q}", enc(&format!("{up}/a"))),
+        )
+    };
+    // 26.11.9 by default: blackhole
+    let r = sub("");
+    assert_eq!(r.status, 200, "{}", body(&r));
+    assert!(body(&r).contains("\"blackhole\""), "{}", body(&r));
+    assert!(!body(&r).contains("\"firewall\""), "{}", body(&r));
+    let r = sub("&xray_version=26.12.22");
+    assert_eq!(r.status, 200, "{}", body(&r));
+    assert!(!body(&r).contains("\"blackhole\""), "{}", body(&r));
+    assert!(body(&r).contains("\"firewall\""), "{}", body(&r));
+    let r = sub("&xray_version=26.1.1");
+    assert_eq!(r.status, 400);
+    assert!(
+        body(&r).starts_with("xray_version: Xray 26.1.1 is not supported"),
+        "{}",
+        body(&r)
+    );
+    assert_eq!(sub("&xray_version=latest").status, 400);
+
+    let convert = |q: &str| {
+        req(
+            &st,
+            "POST",
+            &format!("/convert?target=xray{q}"),
+            vec![],
+            REJECTING.into(),
+        )
+    };
+    let r = convert("&xray_version=v26.12.22");
+    assert_eq!(r.status, 200);
+    let opts = ConvertOptions {
+        xray_version: crate::XrayVersion::V26_12_22,
+        ..Default::default()
+    };
+    let lib = crate::convert_bytes(REJECTING, "xray", &opts).unwrap();
+    assert_eq!(body(&r), lib.output);
+    assert!(lib.output.contains("\"firewall\""));
+    let r = convert("&xray_version=x");
+    assert_eq!(r.status, 400);
+    assert!(body(&r).starts_with("xray_version: "), "{}", body(&r));
+
+    let input = String::from_utf8(REJECTING.to_vec()).unwrap();
+    let j = serde_json::json!({"input": input, "target": "xray", "options": {"xray_version": "26.12.22"}});
+    let r = req(&st, "POST", "/api/convert", vec![], j.to_string().into());
+    let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+    assert_eq!(v["ok"], true, "{v}");
+    assert!(v.to_string().contains("firewall"), "{v}");
+    let j = serde_json::json!({"input": input, "target": "xray", "options": {"xray_version": 26}});
+    let r = req(&st, "POST", "/api/convert", vec![], j.to_string().into());
+    let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+    assert_eq!(v["ok"], false);
+    assert_eq!(v["message"], "options.xray_version must be a string");
+}
+
+#[test]
 fn convert_endpoints_match_the_library() {
     let st = state(|_| {});
     let r = req(
@@ -1000,6 +1136,53 @@ fn short_links_keep_the_sing_box_version() {
     let r = get(&st, v["path"].as_str().unwrap());
     assert_eq!(r.status, 200, "{}", body(&r));
     assert!(body(&r).contains("\"naive\""), "{}", body(&r));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn short_links_keep_the_mihomo_and_xray_versions() {
+    let up = upstream(vec![
+        (
+            "/n",
+            200,
+            vec![],
+            b"naive+https://u:p@n.example.com:443#N\n".to_vec(),
+        ),
+        ("/r", 200, vec![], REJECTING.to_vec()),
+    ]);
+    let dir = std::env::temp_dir().join(format!("submorph-srv-kv-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("short.jsonl");
+    let _ = std::fs::remove_file(&file);
+    let st = state(|s| {
+        s.fetch.block_private = false;
+        s.short_links = Some(file.clone());
+    });
+    let short = |link: String| {
+        let r = req(
+            &st,
+            "POST",
+            "/api/short",
+            vec![],
+            serde_json::json!({"link": link}).to_string().into(),
+        );
+        assert_eq!(r.status, 200, "{}", body(&r));
+        let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+        let r = get(&st, v["path"].as_str().unwrap());
+        assert_eq!(r.status, 200, "{}", body(&r));
+        body(&r)
+    };
+    let out = short(format!(
+        "/sub?target=mihomo&mihomo_version=1.19.36&url={}",
+        enc(&format!("{up}/n"))
+    ));
+    assert!(out.contains("type: naive"), "{out}");
+    let out = short(format!(
+        "/sub?target=xray&xray_version=26.12.22&url={}",
+        enc(&format!("{up}/r"))
+    ));
+    assert!(out.contains("\"firewall\""), "{out}");
+    assert!(!out.contains("\"blackhole\""), "{out}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

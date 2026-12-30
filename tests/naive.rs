@@ -1,12 +1,15 @@
 //! NaiveProxy: read from sing-box JSON, `naive+https://` / `naive+quic://`
-//! links and mihomo (Alpha) / Stash (TestFlight) YAML; written for sing-box
-//! and share links; dropped with a diagnostic by every other target and by
-//! sing-box output for a release before 1.13.
+//! links and mihomo / Stash (TestFlight) YAML; written for sing-box (1.13
+//! and later), mihomo (1.19.36 and later) and share links; dropped with a
+//! diagnostic by every other target and by sing-box and mihomo output for an
+//! older release.
 
 use serde_json::{Value as J, json};
 use submorph::model::{Protocol, Proxy};
 use submorph::value::Value;
-use submorph::{ConvertOptions, Diagnostics, Kind, Severity, SingBoxVersion, convert, parse};
+use submorph::{
+    ConvertOptions, Diagnostics, Kind, MihomoVersion, Severity, SingBoxVersion, convert, parse,
+};
 
 /// sing-box output for 1.13, the first release with the NaiveProxy outbound.
 fn sb(input: &str) -> (J, Diagnostics) {
@@ -240,7 +243,8 @@ rules:
   - DOMAIN,naive.example.com,N
   - MATCH,All
 "#;
-    // `sing-box` writes for 1.12 by default, which has no NaiveProxy
+    // `sing-box` writes for 1.12 and `mihomo` for 1.19.34 by default, which
+    // have no NaiveProxy
     for t in [
         "sing-box",
         "mihomo",
@@ -267,7 +271,7 @@ rules:
         assert!(out.output.contains("t.example.com"), "{t}");
         assert!(!out.output.contains("n.example.com"), "{t}: {}", out.output);
     }
-    // mihomo: the config must still load in a release kernel, so nothing may
+    // mihomo: the config must still load in a 1.19.34 kernel, so nothing may
     // point at the dropped node
     let out = convert(y, "mihomo", &ConvertOptions::default()).unwrap();
     let doc = submorph::yaml::parse(&out.output, Default::default())
@@ -281,7 +285,7 @@ rules:
     assert_eq!(rules, ["MATCH,All"]);
     assert!(!out.output.contains("dialer-proxy"));
     // the repairs say the node was dropped, not that it never existed
-    let why = "was dropped above because released mihomo has no NaiveProxy";
+    let why = "was dropped above because NaiveProxy needs mihomo 1.19.36 or later";
     let d = &out.diagnostics;
     assert!(has(
         d,
@@ -324,9 +328,8 @@ rules:
 }
 
 #[test]
-fn mihomo_alpha_naive_mapping() {
-    // The mihomo target drops NaiveProxy until a release has it; the node
-    // mapping already follows mihomo Alpha's `naive` proxy.
+fn mihomo_naive_mapping() {
+    // mihomo v1.19.36 adapter/outbound/naive.go:32-50
     let y = r#"proxies:
   - {name: N, type: naive, server: n.example.com, port: 443, username: u, password: p, protocol: quic, sni: s.example.com, extra-headers: "X-A: 1\r\nX-B: 2", udp-over-tcp: true, udp-over-tcp-version: 2, ca: "-----BEGIN CERTIFICATE-----"}
 "#;
@@ -392,4 +395,80 @@ fn sing_box_writes_naive_from_1_13_on() {
             );
         }
     }
+}
+
+#[test]
+fn mihomo_writes_naive_from_1_19_36_on() {
+    let y = "proxies:\n  - {name: N, type: naive, server: n.example.com, port: 443, username: u, password: p}\n";
+    for v in MihomoVersion::ALL {
+        let mut opts = ConvertOptions::default();
+        opts.mihomo_version = v;
+        let out = convert(y, "mihomo", &opts).unwrap();
+        let written = out.output.contains("type: naive");
+        let dropped = out
+            .diagnostics
+            .items
+            .iter()
+            .find(|x| x.location == "proxy \"N\"" && x.severity == Severity::Error);
+        if v >= MihomoVersion::V1_19_36 {
+            assert!(written && dropped.is_none(), "{v}: {:#?}", out.diagnostics);
+        } else {
+            assert!(!written, "{v}");
+            let x = dropped.unwrap_or_else(|| panic!("{v}: not reported"));
+            assert_eq!(x.kind, Kind::Unsupported);
+            assert_eq!(
+                x.message,
+                format!(
+                    "node dropped: NaiveProxy needs mihomo 1.19.36 or later and the output is for {v}; choose mihomo 1.19.36 or later to keep it"
+                )
+            );
+        }
+    }
+}
+
+#[test]
+fn mihomo_naive_keeps_only_what_mihomo_reads() {
+    // sing-box N1 has QUIC congestion control, which mihomo's `naive` has no
+    // key for; a mihomo node with skip-cert-verify and a fingerprint loses
+    // those too (naive.go reads sni, ech-opts and ca only)
+    let mut opts = ConvertOptions::default();
+    opts.mihomo_version = MihomoVersion::V1_19_36;
+    let out = convert(SINGBOX, "mihomo", &opts).unwrap();
+    let doc = submorph::yaml::parse(&out.output, Default::default())
+        .unwrap()
+        .0;
+    let n1 = doc.get("proxies").unwrap().as_seq().unwrap()[0].clone();
+    let get = |k: &str| n1.get(k).and_then(Value::as_string);
+    assert_eq!(get("type").as_deref(), Some("naive"));
+    assert_eq!(get("protocol").as_deref(), Some("quic"));
+    assert_eq!(get("sni").as_deref(), Some("cdn.example.com"));
+    assert_eq!(get("udp-over-tcp-version").as_deref(), Some("2"));
+    assert!(get("ca").is_some_and(|c| c.contains("BEGIN CERTIFICATE")));
+    assert!(n1.get("ech-opts").is_some());
+    assert!(n1.get("quic-congestion-control").is_none());
+    assert!(has(
+        &out.diagnostics,
+        "proxy \"N1\"",
+        None,
+        "mihomo's NaiveProxy has no quic-congestion-control; dropped"
+    ));
+
+    let y = "proxies:\n  - {name: M, type: naive, server: n.example.com, port: 443, username: u, password: p, skip-cert-verify: true, client-fingerprint: chrome, alpn: [h2], idle-timeout: 300}\n";
+    let out = convert(y, "mihomo", &opts).unwrap();
+    assert!(!out.output.contains("skip-cert-verify"), "{}", out.output);
+    assert!(!out.output.contains("client-fingerprint"));
+    assert!(!out.output.contains("alpn"));
+    // keys submorph does not model are kept as written
+    assert!(out.output.contains("idle-timeout: 300"));
+    let x = out
+        .diagnostics
+        .items
+        .iter()
+        .find(|x| x.location == "proxy \"M\"" && x.kind == Kind::FieldDropped)
+        .expect("not reported");
+    assert_eq!(x.severity, Severity::Warning);
+    assert_eq!(
+        x.message,
+        "mihomo's NaiveProxy has no skip-cert-verify, alpn, client-fingerprint; dropped (it takes sni, ech-opts and ca)"
+    );
 }

@@ -66,6 +66,8 @@ convert(input, target, {
   addDefaults: true,         // complete a bare node list with a group, a rule and a port
   strict: false,             // throw (code "strict") if anything would be dropped
   singBoxVersion: '1.12',    // the sing-box release to write for: 1.12, 1.13 or 1.14
+  mihomoVersion: '1.19.34',  // the mihomo release to write for: 1.19.34 (also 1.19.35) or 1.19.36
+  xrayVersion: '26.11.9',    // the Xray-core release to write for: 26.11.9 or 26.12.22
   ruleProviders: { ads: '…' },  // rule-provider contents to inline, by name
   proxyProviders: { sub: '…' }, // proxy-provider bodies, by name, for clients that can't fetch them
 });

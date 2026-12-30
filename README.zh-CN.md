@@ -133,7 +133,7 @@ mihomo、sing-box、Xray、Clash、Stash、Surge、Surfboard、Quantumult X、Lo
 
 | `--client` | User-Agent | 取自 |
 |---|---|---|
-| `mihomo` | `clash.meta/v1.19.35` | mihomo v1.19.35 |
+| `mihomo` | `clash.meta/v1.19.36` | mihomo v1.19.36 |
 | `clash-verge` | `clash-verge/v2.6.0` | Clash Verge Rev v2.6.0 |
 | `flclash-android` `flclash-windows` `flclash-macos` `flclash-linux` | `FlClash/v0.9.7 clash-verge Platform/android` (`windows`, `macos`, `linux`) | FlClash v0.9.7 |
 | `sfa` `sfi` `sfm` `sft` | `SFA (sing-box 1.14.10; language en_US)` (`SFI`, `SFM`, `SFT`) | sing-box v1.14.10 （Android 和 Apple 客户端） |
@@ -161,7 +161,7 @@ Stash、Surge、Shadowrocket、Quantumult X、Loon、Egern 是闭源软件，文
 | V2Ray / v2rayN（Base64） | `v2ray` | `v2rayn` `base64` | 由 submorph 读回检查 |
 | 纯分享链接 | `uri` | `links` | 由 submorph 读回检查 |
 
-sing-box 输出采用 1.12 格式（之后的版本都能加载）：规则使用 `rule_set`，不再使用已移除的 `geoip` / `geosite` 字段，DNS 使用新的服务器格式。mihomo 的 `listeners` 和 `tunnels` 转成入站；指定了 `proxy` 或 `rule` 的 TUN 监听器，仍像 mihomo 一样先自己应答 DNS。`xray` 输出完整的 Xray-core 配置（v26.11.9 格式），包括路由、DNS 和负载均衡；v2rayN、v2rayNG 订阅请用 `v2ray`（分享链接）。`clash` 面向原版 Clash 和 Premium 内核；`clash-meta` 仍然指 mihomo。
+sing-box 输出采用 1.12 格式（之后的版本都能加载）：规则使用 `rule_set`，不再使用已移除的 `geoip` / `geosite` 字段，DNS 使用新的服务器格式。mihomo 的 `listeners` 和 `tunnels` 转成入站；指定了 `proxy` 或 `rule` 的 TUN 监听器，仍像 mihomo 一样先自己应答 DNS。`xray` 输出完整的 Xray-core 配置（v26.11.9 格式，与 26.12.22 不同之处按所选版本写，见下文），包括路由、DNS 和负载均衡；v2rayN、v2rayNG 订阅请用 `v2ray`（分享链接）。`clash` 面向原版 Clash 和 Premium 内核；`clash-meta` 仍然指 mihomo。
 
 **sing-box 版本。** sing-box 只要遇到一个不认识类型的出站，就会拒绝整份配置，所以 1.12 之后才加入的节点类型，只在客户端的版本支持时才写入。用 `--sing-box-version` 指定版本（`/sub` 和 `/convert` 用 `sing_box_version=`，网页里是「sing-box 版本」选项）：
 
@@ -173,9 +173,26 @@ sing-box 输出采用 1.12 格式（之后的版本都能加载）：规则使�
 | Snell v1–v3 | 丢弃 | 丢弃 | 丢弃 |
 | 其他类型 | ✓ | ✓ | ✓ |
 
-默认取最旧的版本，是因为少一个节点只损失这一个节点、而且会报告，而一个不认识的类型会让旧内核整份配置都无法启动。现在的官方客户端（SFA、SFI / sing-box MT、SFM、SFW、SFL）都是 1.14（截至 2026-12-21 最新稳定版是 1.14.10），Karing 的内核跟随 1.14，Hiddify 基于 1.13 及之后的版本；已归档的 NekoBox for Android 停在 1.12，路由器和发行版的软件包也可能落后。用当前官方客户端就选 `1.14`。`1.14` 的输出在 1.15 预发布版里也能加载（用 1.15.0-beta.4 验证过）。
+默认取最旧的版本，是因为少一个节点只损失这一个节点、而且会报告，而一个不认识的类型会让旧内核整份配置都无法启动。现在的官方客户端（SFA、SFI / sing-box MT、SFM、SFW、SFL）都是 1.14（截至 2026-12-21 最新稳定版是 1.14.10），Karing 的内核跟随 1.14，Hiddify 基于 1.13 及之后的版本；已归档的 NekoBox for Android 停在 1.12，路由器和发行版的软件包也可能落后。用当前官方客户端就选 `1.14`。`1.14` 的输出在 1.15 预发布版里也能加载（用 1.15.0-beta.7 验证过）。
 
-NaiveProxy 节点（`naive+https://` / `naive+quic://` 链接、sing-box 的 `naive` 出站，以及 mihomo Alpha 或 Stash TestFlight 配置里的 `type: naive`）写入 1.13 及以上的 `sing-box` 和分享链接目标。sing-box 只有包含 NaiveProxy 的构建才能用它，所以含这类节点的配置会提示需要这样的构建。其他目标的正式版客户端都没有这个协议（mihomo 目前只有 Alpha 构建支持），这些节点会被丢弃并给出说明。
+**mihomo 和 Xray 版本。** mihomo 遇到一个不认识的代理或监听类型也会拒绝整份配置，Xray-core 同理。用 `--mihomo-version` / `--xray-version` 指定版本（`/sub` 和 `/convert` 用 `mihomo_version=` / `xray_version=`，网页里是「mihomo 版本」「Xray 版本」选项）。和 sing-box 一样，默认取各自最旧的版本；给出更新的版本号时，取不高于它的最新一档（`1.19.35` 属于 `1.19.34` 这一档）：
+
+| mihomo | `1.19.34`（默认，也适用于 1.19.35） | `1.19.36` |
+|---|:---:|:---:|
+| NaiveProxy 代理 | 丢弃 | ✓ |
+| Sudoku v2 代理（`server-key`） | 丢弃 | ✓ |
+| NaiveProxy 监听器、Sudoku v2 监听器（`users`） | 丢弃 | ✓ |
+| 其他类型 | ✓ | ✓ |
+
+| Xray-core | `26.11.9`（默认） | `26.12.22` |
+|---|---|---|
+| `REJECT` | `blackhole` 出站 | 带一条拦截 `firewall` 规则的 `freedom`（26.12.22 弃用 `blackhole`，内部就这样构建它） |
+
+没有 `server-key` 的 sudoku 节点是 v1，两档 mihomo 都会写入。
+
+NaiveProxy 节点（`naive+https://` / `naive+quic://` 链接、sing-box 的 `naive` 出站，以及 mihomo 1.19.36 及以上或 Stash TestFlight 配置里的 `type: naive`）写入 1.13 及以上的 `sing-box`、1.19.36 及以上的 `mihomo` 和分享链接目标。sing-box 只有包含 NaiveProxy 的构建才能用它，所以含这类节点的配置会提示需要这样的构建。mihomo 的 `naive` 代理只取 TLS 设置里的 `sni`、`ech-opts` 和 `ca`，其余丢弃并报告。mihomo 的 `naive` 监听器转成 sing-box 的 `naive` 入站。其他目标的正式版客户端都没有这个协议，这些节点会被丢弃并给出说明。
+
+sing-box 解析不了 mihomo 1.19.36 支持的 ML-DSA SSH 密钥（`ssh-mldsa44-ed25519`）：写 `sing-box` 目标时略去这类主机密钥和主机密钥算法（其余保留）；节点同时有密码时略去 ML-DSA 私钥；除此之外什么都不剩的节点（主机密钥或算法全是 ML-DSA，或只有 ML-DSA 私钥）会被丢弃，因为 sing-box 遇到解析不了的密钥会拒绝整份配置。每一项都会报告。
 
 Snell 节点写入 1.14 及以上的 `sing-box`，用它的 v4 或 v6 出站，带上 `psk`、`obfs-opts`（`http`、`tls`，仅 v4），以及 mihomo 的 `reuse`、`userkey` 和 `mode`（仅 v6）。v5 节点按 v4 写入：sing-box 没有 v5 客户端，而 Surge 说明 v5 服务端向后兼容 v4 客户端。损失的是 v5 的 QUIC Proxy Mode（QUIC 改为和其他 UDP 一样走 UDP over TCP），会在该节点上报告；Dynamic Record Sizing 只在服务端，照常生效。v1 到 v3 在 sing-box 里没有客户端，会被丢弃。Surge 和 Loon 的 `reuse`、Surge 的 v6 `mode` 也会读入，并写回 Surge 和 mihomo（Surfboard 没有 `reuse`，会报告）。
 
@@ -246,6 +263,15 @@ options:
                            as 1.14.10 also works). Node types added after it
                            are dropped and reported: NaiveProxy needs 1.13,
                            Snell 1.14
+      --mihomo-version V   mihomo release the mihomo target writes for:
+                           1.19.34 (default, and releases up to 1.19.35) or
+                           1.19.36 (and later 1.19.x). Proxy and listener
+                           types added after it are dropped and reported:
+                           NaiveProxy and Sudoku v2 need 1.19.36
+      --xray-version V     Xray-core release the xray target writes for:
+                           26.11.9 (default) or 26.12.22 (and later); 26.12.22
+                           gets freedom with a firewall rule for REJECT
+                           instead of the deprecated blackhole
       --no-defaults        do not add a group, final rule or port to bare node lists
       --no-fetch-providers do not load proxy providers; by default those the
                            target cannot read are downloaded (with their
@@ -314,7 +340,7 @@ options:
   --short-links FILE   enable short links, stored encrypted in FILE
   --short-max N        most short links kept (default 100000)
   --user-agent UA      User-Agent for fetching subscriptions (default: mihomo's,
-                       clash.meta/v1.19.35); a /sub link can ask for others
+                       clash.meta/v1.19.36); a /sub link can ask for others
                        with ua= and client= (see `submorph --list-clients`)
   --timeout SECS       timeout per upstream request (default 20)
   --max-size SIZE      largest upstream response (default 16M)
@@ -341,7 +367,7 @@ options:
 
 | 接口 | 作用 |
 |---|---|
-| `GET /sub?target=ID&url=URL[&url=URL…]` | 抓取、合并并转换。可选参数：`strict=1`（有内容被丢弃时返回 422）、`add_defaults=0`、`fetch_providers=0`（不下载目标读不了的代理集合）、`sing_box_version=`（`1.12`、`1.13` 或 `1.14`，默认 `1.12`，见上文）、`ua=`（User-Agent）和 `client=`（`--client` 的 id），二者都可重复，以多个客户端的身份抓取每个链接（最多 4 个，且链接数 × User-Agent 数不超过 `--max-urls`）、`filename=`。会传回 `subscription-userinfo`，并附加 `X-Submorph-Diagnostics: error=N; warning=N; info=N`。第一个之后的 User-Agent 抓取失败时只跳过它的结果：诊断里记一条警告，并在 `X-Submorph-Fetch-Warnings` 里列出（每条为百分号编码的 `位置: 说明`，以 `, ` 分隔；没有跳过时不返回该头）。 |
+| `GET /sub?target=ID&url=URL[&url=URL…]` | 抓取、合并并转换。可选参数：`strict=1`（有内容被丢弃时返回 422）、`add_defaults=0`、`fetch_providers=0`（不下载目标读不了的代理集合）、`sing_box_version=`（`1.12`、`1.13` 或 `1.14`，默认 `1.12`）、`mihomo_version=`（`1.19.34` 或 `1.19.36`，默认 `1.19.34`）、`xray_version=`（`26.11.9` 或 `26.12.22`，默认 `26.11.9`；三者见上文，`/convert` 也接受）、`ua=`（User-Agent）和 `client=`（`--client` 的 id），二者都可重复，以多个客户端的身份抓取每个链接（最多 4 个，且链接数 × User-Agent 数不超过 `--max-urls`）、`filename=`。会传回 `subscription-userinfo`，并附加 `X-Submorph-Diagnostics: error=N; warning=N; info=N`。第一个之后的 User-Agent 抓取失败时只跳过它的结果：诊断里记一条警告，并在 `X-Submorph-Fetch-Warnings` 里列出（每条为百分号编码的 `位置: 说明`，以 `, ` 分隔；没有跳过时不返回该头）。 |
 | `GET /s/TOKEN` | 短链接，等同于生成它的那个 `/sub`。 |
 | `POST /convert?target=ID` | 请求体是订阅原文，返回转换结果，例如 `curl --data-binary @sub.yaml`。参数同 `/sub`，同样会下载代理集合。 |
 | `POST /api/convert`、`POST /api/matrix` | 网页版使用的 JSON 接口，结果与 WebAssembly 引擎相同（不下载代理集合）。 |
@@ -404,7 +430,7 @@ for (const d of result.diagnostics) {
 }
 ```
 
-什么都转换不出来时，`convert` 会抛出带 `code` 的 `SubmorphError`。可用选项有 `addDefaults`、`strict`、`singBoxVersion`、`ruleProviders` 和 `proxyProviders`，详见 [npm 包的 README](crates/submorph-wasm/npm/README.md)（英文）。
+什么都转换不出来时，`convert` 会抛出带 `code` 的 `SubmorphError`。可用选项有 `addDefaults`、`strict`、`singBoxVersion`、`mihomoVersion`、`xrayVersion`、`ruleProviders` 和 `proxyProviders`，详见 [npm 包的 README](crates/submorph-wasm/npm/README.md)（英文）。
 
 ## 隐私
 
@@ -420,11 +446,12 @@ for (const d of result.diagnostics) {
 - **CI**，每次 push 和 pull request 都运行：`cargo fmt --check`、对全部目标和特性运行 clippy（`-D warnings`）、在默认特性和全部特性下运行 `cargo test`、构建 `wasm32-unknown-unknown` 版引擎、网页版的类型检查、ESLint 和 Vitest（其中一项测试要求 WebAssembly 输出与命令行逐字节一致），以及构建 Docker 镜像。
 - **内核**：把 [`bench/samples`](bench/samples) 里的每个样例，以及 [`tests/data/kernel`](tests/data/kernel) 里只有较新内核才支持的节点类型，转成每个目标，再放进真实内核加载：
   - sing-box **v1.12.0**（支持的最低版本）、最新稳定版和最新预发布版（`sing-box check`），每个版本都用为它写出的输出（`--sing-box-version`；比 1.14 新的预发布版用 1.14 的输出）
-  - Xray-core **v26.11.9**（固定版本）、最新稳定版和最新预发布版（`xray run -test`）
-  - mihomo **v1.19.34**（固定版本）、最新稳定版和 Prerelease-Alpha（`mihomo -t`）
+  - Xray-core **v26.11.9**（支持的最低版本）、最新稳定版和最新预发布版（`xray run -test`），每个版本都用为它写出的输出（`--xray-version`）
+  - mihomo **v1.19.34**（支持的最低版本）、最新稳定版和 Prerelease-Alpha（`mihomo -t`），每个版本都用为它写出的输出（`--mihomo-version`；Prerelease-Alpha 用最新一档）
   - Clash Premium **2023.08.17**，即最后一个版本（`-t`）
 
   没有 Linux 内核的目标（Stash、Surge、Surfboard、Quantumult X、Loon、V2Ray、URI）由 submorph 读回，要求节点都在、没有错误；Shadowrocket 和 Egern 做结构检查。这个工作流每周运行一次；有内核发布新版本时，当天也会运行。预发布版失败只发出警告；稳定版在定时运行中失败时，会自动开一个 issue。
+- **内核新类型**：同一个工作流读取 mihomo、sing-box 和 Xray-core 最新稳定版的源码，列出其中定义的代理和监听类型（`scripts/kernel-types.py`），与 [`.github/kernel-types`](.github/kernel-types) 里已审阅的列表比较。出现新类型时运行失败；定时运行时每个内核开一个 issue。
 
 在本地运行内核检查：
 

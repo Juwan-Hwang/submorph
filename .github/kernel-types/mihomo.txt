@@ -1,0 +1,55 @@
+# mihomo proxy and listener types submorph has been reviewed against, read by
+# scripts/kernel-types.py from mihomo v1.19.36 (the Kernels workflow compares the latest
+# stable release with this list and opens an issue for any type not here).
+# A type here is known, whether or not submorph converts it: see the
+# README's protocol table for what each target writes.
+inbound anytls
+inbound http
+inbound hysteria2
+inbound hysteria2-realm
+inbound mieru
+inbound mixed
+inbound naive
+inbound redir
+inbound shadowquic
+inbound shadowsocks
+inbound snell
+inbound socks
+inbound sudoku
+inbound tproxy
+inbound trojan
+inbound trusttunnel
+inbound tuic
+inbound tun
+inbound tunnel
+inbound vless
+inbound vmess
+outbound anytls
+outbound direct
+outbound dns
+outbound easytier
+outbound gost-relay
+outbound http
+outbound hysteria
+outbound hysteria2
+outbound masque
+outbound mieru
+outbound naive
+outbound openvpn
+outbound reject
+outbound rematch
+outbound shadowquic
+outbound snell
+outbound socks5
+outbound ss
+outbound ssh
+outbound ssr
+outbound sudoku
+outbound tailscale
+outbound trojan
+outbound trusttunnel
+outbound tuic
+outbound vless
+outbound vmess
+outbound wireguard
+outbound zerotier

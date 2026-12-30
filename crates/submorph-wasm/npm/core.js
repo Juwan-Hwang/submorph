@@ -50,6 +50,8 @@ function optionsJson(options) {
   if (options.addDefaults !== undefined) o.add_defaults = options.addDefaults;
   if (options.strict !== undefined) o.strict = options.strict;
   if (options.singBoxVersion !== undefined) o.sing_box_version = String(options.singBoxVersion);
+  if (options.mihomoVersion !== undefined) o.mihomo_version = String(options.mihomoVersion);
+  if (options.xrayVersion !== undefined) o.xray_version = String(options.xrayVersion);
   if (options.ruleProviders !== undefined) o.providers = options.ruleProviders;
   if (options.proxyProviders !== undefined) o.proxy_providers = options.proxyProviders;
   return JSON.stringify(o);

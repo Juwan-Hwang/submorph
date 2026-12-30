@@ -66,6 +66,15 @@ describe('server links', () => {
     expect(sb.searchParams.get('sing_box_version')).toBe('1.12');
     expect(subLink('https://s.example.com', 'mihomo', 'https://a.example.com/', { sing_box_version: '1.14' })).not.toContain('sing_box_version');
   });
+  it('carries each kernel release option for its own target only', () => {
+    const opts = { sing_box_version: '1.14', mihomo_version: '1.19.36', xray_version: '26.12.22' };
+    const mh = new URL(subLink('https://s.example.com', 'mihomo', 'https://a.example.com/', opts));
+    expect(mh.searchParams.get('mihomo_version')).toBe('1.19.36');
+    expect(mh.searchParams.has('sing_box_version') || mh.searchParams.has('xray_version')).toBe(false);
+    const xr = new URL(subLink('https://s.example.com', 'xray', 'https://a.example.com/', opts));
+    expect(xr.searchParams.get('xray_version')).toBe('26.12.22');
+    expect(xr.searchParams.has('mihomo_version')).toBe(false);
+  });
   it('rejects bad input', () => {
     expect(() => subLink('s.example.com', 'surge', 'https://a.example.com/')).toThrow(ServerLinkError);
     expect(() => subLink('ftp://s.example.com', 'surge', 'https://a.example.com/')).toThrow(ServerLinkError);

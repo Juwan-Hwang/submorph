@@ -132,7 +132,9 @@ pub mod yaml;
 pub use diag::{Diagnostic, Diagnostics, Kind, Severity};
 pub use input::{ParseError, ParseOptions, parse, parse_bytes};
 pub use model::Config;
+pub use output::mihomo::MihomoVersion;
 pub use output::singbox::SingBoxVersion;
+pub use output::xray::XrayVersion;
 pub use output::{Target, target_by_id, targets};
 
 /// Options for a conversion.
@@ -143,6 +145,7 @@ pub use output::{Target, target_by_id, targets};
 /// let mut opts = submorph::ConvertOptions::default();
 /// opts.add_defaults = false;
 /// opts.sing_box_version = submorph::SingBoxVersion::V1_13;
+/// opts.mihomo_version = submorph::MihomoVersion::V1_19_36;
 /// ```
 #[derive(Debug, Clone)]
 #[non_exhaustive]
@@ -172,6 +175,14 @@ pub struct ConvertOptions {
     /// The sing-box release the `sing-box` target writes for; node types
     /// added after it are dropped with a diagnostic (see [`SingBoxVersion`]).
     pub sing_box_version: SingBoxVersion,
+    /// The mihomo release the `mihomo` target writes for; proxy and listener
+    /// types added after it are dropped with a diagnostic (see
+    /// [`MihomoVersion`]).
+    pub mihomo_version: MihomoVersion,
+    /// The Xray-core release the `xray` target writes for; settings it
+    /// deprecated are written the old way for older releases (see
+    /// [`XrayVersion`]).
+    pub xray_version: XrayVersion,
     /// How the input is parsed.
     pub parse: ParseOptions,
 }
@@ -183,6 +194,8 @@ impl Default for ConvertOptions {
             provider_contents: Vec::new(),
             proxy_provider_contents: Vec::new(),
             sing_box_version: SingBoxVersion::default(),
+            mihomo_version: MihomoVersion::default(),
+            xray_version: XrayVersion::default(),
             parse: ParseOptions::default(),
         }
     }

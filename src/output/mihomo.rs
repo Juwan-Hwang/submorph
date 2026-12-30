@@ -6,6 +6,9 @@ use crate::model::*;
 use crate::value::{Map, Value, set};
 use crate::yaml;
 
+mod version;
+pub use version::MihomoVersion;
+
 /// How a Clash-family client differs from mihomo. The shared renderer below
 /// writes mihomo YAML; a profile first adapts the IR to what its client can
 /// express (reporting what it drops) and then renames or reshapes keys in the
@@ -50,7 +53,7 @@ pub fn render_with(
     fix_binary_rule_sets(&mut cfg, d);
     if profile.prepare.is_none() {
         // mihomo itself: Surge-only rule types and group types
-        drop_foreign_items(&mut cfg, d);
+        drop_foreign_items(&mut cfg, opts.mihomo_version, d);
     }
     if let Some(prepare) = profile.prepare {
         prepare(&mut cfg, opts, d);
@@ -181,32 +184,148 @@ const FOREIGN_RULE_TYPES: &[&str] = &[
     "SCRIPT",
 ];
 
+/// The first mihomo release that loads this proxy, when that is later than
+/// the oldest release submorph writes for.
+fn needs_version(p: &Proxy) -> Option<(MihomoVersion, &'static str)> {
+    match &p.protocol {
+        // adapter/parser.go:198 (`case "naive"`), new in v1.19.36
+        Protocol::Naive { .. } => Some((MihomoVersion::V1_19_36, "NaiveProxy")),
+        // adapter/outbound/sudoku.go:66 and :185-186 (v1.19.36): `server-key`
+        // selects Sudoku v2; an older release ignores the key and speaks v1
+        // with the user's private key, which no v2 server answers
+        Protocol::Other { kind }
+            if kind == "sudoku" && p.extra.iter().any(|(k, _)| k == "server-key") =>
+        {
+            Some((MihomoVersion::V1_19_36, "Sudoku v2 (`server-key`)"))
+        }
+        _ => None,
+    }
+}
+
+/// The first mihomo release with this listener, when that is later than the
+/// oldest release submorph writes for.
+fn listener_needs_version(l: &Map) -> Option<(MihomoVersion, &'static str)> {
+    let ty = l
+        .iter()
+        .find(|(k, _)| k == "type")
+        .and_then(|(_, v)| v.as_string())?;
+    match ty.to_ascii_lowercase().as_str() {
+        // listener/parse.go:178 (`case "naive"`), new in v1.19.36
+        "naive" => Some((MihomoVersion::V1_19_36, "the NaiveProxy listener")),
+        // listener/inbound/sudoku.go (v1.19.36): `users` makes it a v2 server
+        "sudoku" if l.iter().any(|(k, _)| k == "users") => {
+            Some((MihomoVersion::V1_19_36, "the Sudoku v2 listener (`users`)"))
+        }
+        _ => None,
+    }
+}
+
+/// A NaiveProxy node as mihomo's `naive` proxy reads it
+/// (adapter/outbound/naive.go:32-50, v1.19.36): of the TLS settings only
+/// `sni`, `ech-opts` and the trusted `ca`, and no QUIC congestion control.
+fn fit_naive(p: &mut Proxy, d: &mut Diagnostics) {
+    use crate::diag::{Kind, proxy_loc};
+    let mut dropped = Vec::new();
+    if let Protocol::Naive {
+        quic_congestion_control,
+        ..
+    } = &mut p.protocol
+        && quic_congestion_control.take().is_some()
+    {
+        dropped.push("quic-congestion-control");
+    }
+    if let Some(t) = &mut p.tls {
+        if t.insecure.take() == Some(true) {
+            dropped.push("skip-cert-verify");
+        }
+        if !std::mem::take(&mut t.alpn).is_empty() {
+            dropped.push("alpn");
+        }
+        for (key, v) in [
+            ("client-fingerprint", &mut t.utls),
+            ("fingerprint", &mut t.cert_fingerprint),
+            ("certificate", &mut t.client_cert),
+            ("private-key", &mut t.client_key),
+        ] {
+            if v.take().is_some() {
+                dropped.push(key);
+            }
+        }
+        if t.reality.take().is_some() {
+            dropped.push("reality-opts");
+        }
+    }
+    if !dropped.is_empty() {
+        d.warn(
+            Kind::FieldDropped,
+            proxy_loc(&p.name),
+            None,
+            format!(
+                "mihomo's NaiveProxy has no {}; dropped (it takes sni, ech-opts and ca)",
+                dropped.join(", ")
+            ),
+        );
+    }
+}
+
 /// Drops rules mihomo cannot load (types read from other clients' profiles)
 /// and turns group types mihomo lacks into the closest one, so the config
-/// still loads. Everything is reported.
-fn drop_foreign_items(cfg: &mut Config, d: &mut Diagnostics) {
+/// still loads. Proxies and listeners of types added after `version` are
+/// dropped, since mihomo rejects a whole config over one type it does not
+/// know. Everything is reported.
+fn drop_foreign_items(cfg: &mut Config, version: MihomoVersion, d: &mut Diagnostics) {
     use crate::diag::{Kind, group_loc, proxy_loc, rule_loc};
-    // NaiveProxy is only in mihomo Alpha builds so far, and a release kernel
-    // rejects the whole config over one proxy of a type it does not know.
     let mut dropped = crate::input::DroppedNodes::new();
-    cfg.proxies.retain(|p| {
-        let naive = matches!(p.protocol, Protocol::Naive { .. });
-        if naive {
+    cfg.proxies.retain_mut(|p| {
+        if let Some((since, what)) = needs_version(p)
+            && version < since
+        {
             d.error(
                 Kind::Unsupported,
                 proxy_loc(&p.name),
                 None,
-                "node dropped: released mihomo has no NaiveProxy (only Alpha builds do) and would reject the whole config; use the sing-box target",
+                format!(
+                    "node dropped: {what} needs mihomo {since} or later and the output is for {version}; choose mihomo {since} or later to keep it"
+                ),
             );
             dropped.insert(
                 p.name.clone(),
-                "was dropped above because released mihomo has no NaiveProxy".into(),
+                format!("was dropped above because {what} needs mihomo {since} or later"),
             );
+            return false;
         }
-        !naive
+        if matches!(p.protocol, Protocol::Naive { .. }) {
+            fit_naive(p, d);
+        }
+        true
     });
     if !dropped.is_empty() {
         crate::input::fix_references(cfg, &dropped, d);
+    }
+    if let Some((_, Value::Seq(listeners))) = cfg.extra.iter_mut().find(|(k, _)| k == "listeners") {
+        let mut i = 0;
+        listeners.retain(|l| {
+            i += 1;
+            let Some((since, what)) = l.as_map().and_then(listener_needs_version) else {
+                return true;
+            };
+            if version >= since {
+                return true;
+            }
+            let name = l
+                .get("name")
+                .and_then(Value::as_string)
+                .unwrap_or_else(|| format!("listener-{i}"));
+            d.error(
+                Kind::Unsupported,
+                format!("listener {name:?}"),
+                None,
+                format!(
+                    "dropped: {what} needs mihomo {since} or later and the output is for {version}; choose mihomo {since} or later to keep it"
+                ),
+            );
+            false
+        });
     }
     fn foreign(m: &Matcher) -> Option<String> {
         match m {
@@ -732,8 +851,8 @@ pub fn proxy_map(p: &Proxy) -> Map {
             put_s(&mut m, "port-range", port_range);
             put_s(&mut m, "multiplexing", multiplexing);
         }
-        // mihomo Alpha's `naive` proxy; the mihomo target drops these nodes
-        // until a release has it (see `drop_foreign_items`)
+        // adapter/outbound/naive.go:32-50 (v1.19.36); the mihomo target drops
+        // these nodes for older releases (see `drop_foreign_items`)
         Protocol::Naive {
             username,
             password,

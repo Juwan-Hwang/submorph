@@ -60,7 +60,7 @@ describe.skipIf(!built)('wasm engine', () => {
 
   it('exposes the options the UI renders', async () => {
     const e = await engine();
-    expect(e.options().map((o) => o.key)).toEqual(['add_defaults', 'strict', 'sing_box_version', 'providers']);
+    expect(e.options().map((o) => o.key)).toEqual(['add_defaults', 'strict', 'sing_box_version', 'mihomo_version', 'xray_version', 'providers']);
     // the fallback specs the UI starts with are the engine's own
     expect(e.options()).toEqual(DEFAULT_OPTION_SPECS);
     expect(e.version).toMatch(/^\d+\.\d+\.\d+/);
@@ -77,6 +77,18 @@ describe.skipIf(!built)('wasm engine', () => {
     expect(await kept('1.13')).toEqual(['N']);
     expect(await kept('1.14')).toEqual(['N', 'S']);
     await expect(e.convert({ input, target: 'sing-box', options: { sing_box_version: '1.11' } })).rejects.toBeInstanceOf(EngineError);
+  });
+
+  it('writes NaiveProxy for mihomo only from 1.19.36', async () => {
+    const e = await engine();
+    const input = 'proxies:\n  - {name: N, type: naive, server: n.example.com, port: 443, username: u, password: p}\n';
+    const kept = async (v?: string) => {
+      const r = await e.convert({ input, target: 'mihomo', options: v ? { mihomo_version: v } : {} });
+      return r.nodes.filter((n) => n.keptByTarget).map((n) => n.name);
+    };
+    expect(await kept()).toEqual([]);
+    expect(await kept('1.19.36')).toEqual(['N']);
+    await expect(e.convert({ input, target: 'mihomo', options: { mihomo_version: '1.19.20' } })).rejects.toBeInstanceOf(EngineError);
   });
 
   it.skipIf(!process.env.SUBMORPH_BIN)('matches the CLI byte for byte on every sample and target', async () => {

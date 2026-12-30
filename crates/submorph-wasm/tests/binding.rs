@@ -164,6 +164,28 @@ fn options_are_applied() {
             .unwrap()
             .starts_with("options.sing_box_version: sing-box 1.9 is not supported")
     );
+    // and the mihomo release which proxy types mihomo output keeps
+    let naive = "proxies:\n  - {name: N, type: naive, server: n.example.com, port: 443, username: u, password: p}\n";
+    let kept =
+        |opts: &str| call(naive, "mihomo", opts)["result"]["nodes"][0]["keptByTarget"].clone();
+    assert_eq!(kept("{}"), false);
+    assert_eq!(kept(r#"{"mihomo_version":"1.19.35"}"#), false);
+    assert_eq!(kept(r#"{"mihomo_version":"1.19.36"}"#), true);
+    let bad = call(naive, "mihomo", r#"{"mihomo_version":"1.19.20"}"#);
+    assert_eq!(bad["code"], "internal");
+    assert!(
+        bad["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("options.mihomo_version: mihomo 1.19.20 is not supported")
+    );
+    let bad = call(naive, "xray", r#"{"xray_version":"26.10.31"}"#);
+    assert!(
+        bad["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("options.xray_version: Xray 26.10.31 is not supported")
+    );
 }
 
 #[test]
@@ -250,11 +272,26 @@ fn targets_and_options_lists() {
         .collect();
     assert_eq!(
         keys,
-        ["add_defaults", "strict", "sing_box_version", "providers"]
+        [
+            "add_defaults",
+            "strict",
+            "sing_box_version",
+            "mihomo_version",
+            "xray_version",
+            "providers"
+        ]
     );
     let v = &o[2];
     assert_eq!(v["type"], "enum");
     assert_eq!(v["default"], "1.12");
     assert_eq!(v["choices"], serde_json::json!(["1.12", "1.13", "1.14"]));
     assert_eq!(v["targets"], serde_json::json!(["sing-box"]));
+    let v = &o[3];
+    assert_eq!(v["default"], "1.19.34");
+    assert_eq!(v["choices"], serde_json::json!(["1.19.34", "1.19.36"]));
+    assert_eq!(v["targets"], serde_json::json!(["mihomo"]));
+    let v = &o[4];
+    assert_eq!(v["default"], "26.11.9");
+    assert_eq!(v["choices"], serde_json::json!(["26.11.9", "26.12.22"]));
+    assert_eq!(v["targets"], serde_json::json!(["xray"]));
 }

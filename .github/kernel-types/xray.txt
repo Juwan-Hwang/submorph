@@ -1,0 +1,33 @@
+# xray proxy and listener types submorph has been reviewed against, read by
+# scripts/kernel-types.py from Xray-core v26.12.22 (the Kernels workflow compares the latest
+# stable release with this list and opens an issue for any type not here).
+# A type here is known, whether or not submorph converts it: see the
+# README's protocol table for what each target writes.
+inbound dokodemo-door
+inbound http
+inbound hysteria
+inbound masque
+inbound mixed
+inbound shadowsocks
+inbound socks
+inbound trojan
+inbound tun
+inbound tunnel
+inbound vless
+inbound vmess
+inbound wireguard
+outbound blackhole
+outbound block
+outbound direct
+outbound dns
+outbound freedom
+outbound http
+outbound hysteria
+outbound loopback
+outbound masque
+outbound shadowsocks
+outbound socks
+outbound trojan
+outbound vless
+outbound vmess
+outbound wireguard

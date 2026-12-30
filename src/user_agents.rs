@@ -33,7 +33,7 @@ pub struct Client {
     pub source: &'static str,
 }
 
-const MIHOMO_SRC: &str = "MetaCubeX/mihomo v1.19.35 (af0c8cd): config/config.go:506 \
+const MIHOMO_SRC: &str = "MetaCubeX/mihomo v1.19.36 (d3dadab): config/config.go:506 \
 `\"clash.meta/\" + C.Version`; release builds set C.Version to the tag \
 (.github/workflows/build.yml:190-198, Makefile:15)";
 const FLCLASH_SRC: &str = "chen08209/FlClash v0.9.7 (d488ab6): lib/common/package.dart:8-12 \
@@ -55,7 +55,7 @@ pub const CLIENTS: &[Client] = &[
     Client {
         id: "mihomo",
         name: "mihomo (Clash.Meta)",
-        user_agent: "clash.meta/v1.19.35",
+        user_agent: "clash.meta/v1.19.36",
         source: MIHOMO_SRC,
     },
     Client {

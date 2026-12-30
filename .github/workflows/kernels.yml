@@ -2,9 +2,16 @@ name: Kernels
 
 # Converts every bench sample to every target and loads the outputs in real
 # proxy kernels (scripts/kernel-check.py), so a kernel release that changes
-# its config format is caught here. Pinned and latest stable kernels must
-# pass; prereleases only warn. A scheduled failure of a stable kernel opens
-# (or comments on) an issue.
+# its config format is caught here. For sing-box, mihomo and Xray alike the
+# oldest release submorph writes for and the latest stable must pass, and
+# the latest prerelease only warns; each output is written for its kernel's
+# own release (--sing-box-version, --mihomo-version, --xray-version).
+# A scheduled failure of a blocking kernel opens (or comments on) an issue.
+#
+# The same three kernels' latest stable sources are also read for their
+# proxy and listener types (scripts/kernel-types.py); a type missing from
+# .github/kernel-types/<kernel>.txt fails the run and, when scheduled,
+# opens (or updates) one issue per kernel listing the new types.
 
 on:
   push:
@@ -16,6 +23,8 @@ on:
       - 'bench/samples/**'
       - 'scripts/kernel-check.py'
       - 'scripts/fetch-kernel.sh'
+      - 'scripts/kernel-types.py'
+      - '.github/kernel-types/**'
       - '.github/workflows/kernels.yml'
   pull_request:
     paths:
@@ -25,6 +34,8 @@ on:
       - 'bench/samples/**'
       - 'scripts/kernel-check.py'
       - 'scripts/fetch-kernel.sh'
+      - 'scripts/kernel-types.py'
+      - '.github/kernel-types/**'
       - '.github/workflows/kernels.yml'
   schedule:
     - cron: '23 3 * * 1' # weekly: always runs
@@ -40,11 +51,12 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # Oldest sing-box whose config format submorph writes (1.12+).
+  # The oldest release of each kernel submorph writes for: the oldest line of
+  # its version option (SingBoxVersion, MihomoVersion, XrayVersion), which
+  # is also that option's default.
   SINGBOX_MIN: v1.12.0
-  # Xray-core release whose config loader the xray target follows.
-  XRAY_PINNED: v26.11.9
-  MIHOMO_PINNED: v1.19.34
+  MIHOMO_MIN: v1.19.34
+  XRAY_MIN: v26.11.9
   # The last Clash Premium release; scripts/fetch-kernel.sh pins its image.
   CLASH_PREMIUM: '2023.08.17'
   DAILY_CRON: '41 2 * * *'
@@ -55,6 +67,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.r.outputs.matrix }}
+      stable: ${{ steps.r.outputs.stable }}
       key: ${{ steps.r.outputs.key }}
       run: ${{ steps.gate.outputs.run }}
     steps:
@@ -83,17 +96,23 @@ jobs:
             entry sing-box minimum "$SINGBOX_MIN" "$SINGBOX_MIN" false
             [ "$sb_latest" = "$SINGBOX_MIN" ] || entry sing-box stable "$sb_latest" "$sb_latest" false
             [ -z "$sb_pre" ] || entry sing-box prerelease "$sb_pre" "$sb_pre" true
-            entry xray pinned "$XRAY_PINNED" "$XRAY_PINNED" false
-            [ "$xr_latest" = "$XRAY_PINNED" ] || entry xray stable "$xr_latest" "$xr_latest" false
+            entry xray minimum "$XRAY_MIN" "$XRAY_MIN" false
+            [ "$xr_latest" = "$XRAY_MIN" ] || entry xray stable "$xr_latest" "$xr_latest" false
             [ -z "$xr_pre" ] || entry xray prerelease "$xr_pre" "$xr_pre" true
-            entry mihomo pinned "$MIHOMO_PINNED" "$MIHOMO_PINNED" false
-            [ "$mh_latest" = "$MIHOMO_PINNED" ] || entry mihomo stable "$mh_latest" "$mh_latest" false
+            entry mihomo minimum "$MIHOMO_MIN" "$MIHOMO_MIN" false
+            [ "$mh_latest" = "$MIHOMO_MIN" ] || entry mihomo stable "$mh_latest" "$mh_latest" false
             [ -z "$mh_alpha" ] || entry mihomo prerelease Prerelease-Alpha "$mh_alpha" true
             entry clash-premium final "$CLASH_PREMIUM" "$CLASH_PREMIUM" false
           } > matrix.jsonl
           cat matrix.jsonl
+          # every kernel's every channel goes into the key, so the daily run
+          # checks again when any one of them has a new release
           {
             echo "matrix=$(jq -sc . matrix.jsonl)"
+            echo "stable=$(jq -nc --arg m "$mh_latest" --arg s "$sb_latest" --arg x "$xr_latest" \
+              '[{kernel: "mihomo", repo: "MetaCubeX/mihomo", tag: $m},
+                {kernel: "sing-box", repo: "SagerNet/sing-box", tag: $s},
+                {kernel: "xray", repo: "XTLS/Xray-core", tag: $x}]')"
             echo "key=$(jq -r '"\(.kernel)-\(.version)"' matrix.jsonl | sha256sum | cut -c1-16)"
           } >> "$GITHUB_OUTPUT"
           {
@@ -205,6 +224,59 @@ jobs:
             gh issue create --title "$title" --body-file "$body"
           fi
 
+  types:
+    name: New ${{ matrix.kernel }} types (${{ matrix.tag }})
+    needs: resolve
+    if: needs.resolve.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.resolve.outputs.stable) }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      KERNEL: ${{ matrix.kernel }}
+      SRC_REPO: ${{ matrix.repo }}
+      TAG: ${{ matrix.tag }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download ${{ matrix.repo }} source at ${{ matrix.tag }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/src"
+          # the tarball of the release tag, never a branch
+          gh api "repos/$SRC_REPO/tarball/refs/tags/$TAG" > "$RUNNER_TEMP/src.tgz"
+          tar xzf "$RUNNER_TEMP/src.tgz" -C "$RUNNER_TEMP/src" --strip-components=1
+      - name: Compare its proxy and listener types with .github/kernel-types/${{ matrix.kernel }}.txt
+        run: python3 scripts/kernel-types.py check "$KERNEL" "$RUNNER_TEMP/src" --release "$TAG" --report "$RUNNER_TEMP/types.md"
+      - name: Open or update the new-types issue
+        if: failure() && github.event_name == 'schedule'
+        run: |
+          title="New $KERNEL proxy or listener types"
+          body="$RUNNER_TEMP/issue.md"
+          {
+            echo "The scheduled type check of $KERNEL $TAG found types submorph has not been reviewed against ($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)."
+            echo
+            cat "$RUNNER_TEMP/types.md" 2>/dev/null || echo '(no report was written)'
+          } > "$body"
+          n=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+                --jq "map(select(.title == \"$title\")) | .[0].number // empty")
+          if [ -z "$n" ]; then
+            gh issue create --title "$title" --body-file "$body"
+          else
+            # the list of new types, without the run link, decides whether
+            # anything changed since the issue was last updated
+            old=$(gh issue view "$n" --json body --jq .body | sed -n '/^- /p')
+            new=$(sed -n '/^- /p' "$body")
+            if [ "$old" != "$new" ]; then
+              gh issue edit "$n" --body-file "$body"
+              gh issue comment "$n" --body "The list changed with $KERNEL $TAG; the description now has the current list."
+            fi
+          fi
+
   roundtrip:
     name: Targets without a kernel (read back)
     needs: [resolve, build]
@@ -232,7 +304,7 @@ jobs:
 
   remember:
     name: Remember the checked versions
-    needs: [resolve, check, roundtrip]
+    needs: [resolve, check, types, roundtrip]
     if: always() && github.event_name == 'schedule' && needs.resolve.outputs.run == 'true' && needs.check.result != 'cancelled'
     runs-on: ubuntu-latest
     steps:

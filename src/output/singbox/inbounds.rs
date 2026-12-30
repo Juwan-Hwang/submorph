@@ -7,10 +7,10 @@
 //! such traffic before its rule list.
 
 use super::{DIRECT, obj, opt_b, opt_n, opt_s, strs};
-use crate::ConvertOptions;
 use crate::diag::{Diagnostics, Kind};
 use crate::model::*;
 use crate::value::{Map, Value, get, take};
+use crate::{ConvertOptions, SingBoxVersion};
 use serde_json::{Value as J, json};
 use std::collections::{HashMap, HashSet};
 
@@ -51,6 +51,8 @@ const LISTENER_TYPES: &[(&str, &str, &str)] = &[
     ("tunnel", "direct", "TUNNEL"),
     ("shadowsocks", "shadowsocks", "SHADOWSOCKS"),
     ("vmess", "vmess", "VMESS"),
+    // listener/inbound/naive.go (mihomo v1.19.36); constant/metadata.go:178
+    ("naive", "naive", "NAIVE"),
 ];
 
 /// Methods the sing-box Shadowsocks inbound accepts.
@@ -72,6 +74,8 @@ struct Builder<'d> {
     tags: HashSet<String>,
     /// Users from `authentication`, for the HTTP/SOCKS/mixed inbounds.
     users: Option<Vec<J>>,
+    /// The sing-box release written for.
+    version: SingBoxVersion,
 }
 
 pub(super) fn build(
@@ -85,6 +89,7 @@ pub(super) fn build(
         out: Inbounds::default(),
         tags: HashSet::new(),
         users: None,
+        version: opts.sing_box_version,
     };
     if let Some(v) = src.authentication {
         b.users = Some(b.authentication(v));
@@ -536,9 +541,10 @@ impl Builder<'_> {
                     );
                 }
             }
+            "naive" => self.naive_listener(o, m, loc)?,
             _ => {}
         }
-        if udp.is_some() && matches!(ty, "redir" | "tunnel" | "vmess") {
+        if udp.is_some() && matches!(ty, "redir" | "tunnel" | "vmess" | "naive") {
             self.d.info(
                 Kind::FieldDropped,
                 loc,
@@ -546,8 +552,22 @@ impl Builder<'_> {
                 format!("sing-box's {sb_type} inbound has no `udp` switch"),
             );
         }
-        if let Some(tls) = self.listener_tls(m, loc)? {
-            if matches!(ty, "mixed" | "http" | "socks" | "vmess") {
+        let tls = self.listener_tls(m, loc)?;
+        if ty == "naive"
+            && tls.is_none()
+            && ib["network"]
+                .as_array()
+                .is_some_and(|n| n.iter().any(|x| x == "udp"))
+        {
+            // protocol/naive/inbound.go:73-76 (sing-box), listener/naive/
+            // server.go:146-148 (mihomo): QUIC needs TLS in both
+            return Err(
+                "NaiveProxy over QUIC (`network: udp`) needs `certificate` and `private-key`"
+                    .into(),
+            );
+        }
+        if let Some(tls) = tls {
+            if matches!(ty, "mixed" | "http" | "socks" | "vmess" | "naive") {
                 ib["tls"] = tls;
             } else {
                 self.d.warn(
@@ -588,6 +608,74 @@ impl Builder<'_> {
         tls[ck] = json!(cert);
         tls[if pem(&key) { "key" } else { kk }] = json!(key);
         Ok(Some(tls))
+    }
+
+    /// A mihomo NaiveProxy listener (listener/inbound/naive.go:13-25,
+    /// v1.19.36) as a sing-box `naive` inbound (option/naive.go): the
+    /// users, the networks (mihomo listens on TCP alone by default,
+    /// listener/naive/server.go:132-134, sing-box on both) and, from 1.13,
+    /// the QUIC congestion control. TLS is added by the caller.
+    fn naive_listener(
+        &mut self,
+        o: &mut serde_json::Map<String, J>,
+        m: &mut Map,
+        loc: &str,
+    ) -> Result<(), String> {
+        let users = take(m, "users").ok_or("`users` is missing (sing-box needs at least one)")?;
+        let users = self.listener_users(&users, loc)?;
+        if users.is_empty() {
+            return Err("no user has both a username and a password".into());
+        }
+        o.insert("users".into(), J::Array(users));
+        let nets: Vec<String> = match take(m, "network") {
+            None => vec!["tcp".into()],
+            Some(v) => v
+                .as_seq()
+                .map(|s| s.iter().filter_map(Value::as_string).collect())
+                .or_else(|| v.as_string().map(|s| vec![s]))
+                .unwrap_or_default(),
+        };
+        for n in &nets {
+            if n != "tcp" && n != "udp" {
+                return Err(format!("unknown `network` {n:?} (tcp or udp)"));
+            }
+        }
+        let nets = if nets.is_empty() {
+            vec!["tcp".to_string()]
+        } else {
+            nets
+        };
+        o.insert("network".into(), json!(nets));
+        if let Some(cc) = str_of(m, "congestion-controller") {
+            // transport/tuic/common/congestion.go:20-49 (mihomo) against
+            // protocol/naive/quic/inbound_init.go:46-68 (sing-box 1.13+)
+            let (sb, exact) = match cc.as_str() {
+                "cubic" => ("cubic", true),
+                "new_reno" => ("reno", true),
+                "bbr" | "bbr_meta_v2" => ("bbr", true),
+                "bbr_meta_v1" => ("bbr", false),
+                other => return Err(format!("unknown `congestion-controller` {other:?}")),
+            };
+            if self.version < SingBoxVersion::V1_13 {
+                self.d.warn(
+                    Kind::FieldDropped,
+                    loc,
+                    Some("congestion-controller"),
+                    format!("sing-box {} has no NaiveProxy QUIC congestion control (it came in 1.13); its default is used", self.version),
+                );
+            } else {
+                if !exact {
+                    self.d.info(
+                        Kind::Approximated,
+                        loc,
+                        Some("congestion-controller"),
+                        "sing-box has one BBR (mihomo's bbr_meta_v2); bbr_meta_v1 became it",
+                    );
+                }
+                o.insert("quic_congestion_control".into(), json!(sb));
+            }
+        }
+        Ok(())
     }
 
     /// `users: [{username, password}]` (HTTP/SOCKS/mixed listeners).

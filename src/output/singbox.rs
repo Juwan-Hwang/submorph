@@ -1415,6 +1415,57 @@ fn transport_json(t: &Transport, p: &Proxy, d: &mut Diagnostics) -> Result<J, St
     })
 }
 
+/// The number of host keys of an SSH node.
+fn p_host_keys(p: &Protocol) -> usize {
+    match p {
+        Protocol::Ssh { host_key, .. } => host_key.len(),
+        _ => 0,
+    }
+}
+
+/// An SSH key or host key algorithm named `ssh-mldsa44-ed25519` (or its
+/// certificate form), or an authorized-keys line of that type.
+fn is_mldsa_ssh_algo(s: &str) -> bool {
+    s.trim_start().starts_with("ssh-mldsa44-ed25519")
+}
+
+/// The key type of an OpenSSH private key (`-----BEGIN OPENSSH PRIVATE
+/// KEY-----`): the first string of its public key, which is stored in the
+/// clear even when the private part is encrypted (OpenSSH PROTOCOL.key:
+/// magic, cipher name, KDF name, KDF options, key count, public keys).
+fn openssh_key_type(pem: &str) -> Option<String> {
+    use base64::Engine;
+    fn take<'a>(b: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
+        let (v, rest) = (b.get(..n)?, b.get(n..)?);
+        *b = rest;
+        Some(v)
+    }
+    fn u32_of(b: &mut &[u8]) -> Option<usize> {
+        Some(u32::from_be_bytes(take(b, 4)?.try_into().ok()?) as usize)
+    }
+    fn string<'a>(b: &mut &'a [u8]) -> Option<&'a [u8]> {
+        let n = u32_of(b)?;
+        take(b, n)
+    }
+    let body = pem
+        .split_once("-----BEGIN OPENSSH PRIVATE KEY-----")?
+        .1
+        .split_once("-----END OPENSSH PRIVATE KEY-----")?
+        .0;
+    let b64: String = body.chars().filter(|c| !c.is_whitespace()).collect();
+    let raw = base64::engine::general_purpose::STANDARD.decode(b64).ok()?;
+    let mut b = raw.strip_prefix(b"openssh-key-v1\0")?;
+    for _ in 0..3 {
+        string(&mut b)?;
+    }
+    if u32_of(&mut b)? == 0 {
+        return None;
+    }
+    let mut public = string(&mut b)?;
+    let ty = string(&mut public)?;
+    String::from_utf8(ty.to_vec()).ok()
+}
+
 /// The first sing-box release with an outbound for this protocol, when that
 /// is later than the oldest release submorph writes for.
 fn needs_version(p: &Protocol) -> Option<(SingBoxVersion, &'static str)> {
@@ -1990,6 +2041,69 @@ fn proxy_json(
             host_key,
             host_key_algorithms,
         } => {
+            // sing-box (golang.org/x/crypto v0.55.0 ssh, protocol/ssh/outbound.go
+            // :104-119, v1.14.12) has no ML-DSA keys, which mihomo v1.19.36 took
+            // in (metacubex/ssh v0.1.1 keys.go:61, certs.go:48), and rejects the
+            // whole config over a key it cannot parse
+            let host_key: Vec<String> = host_key
+                .iter()
+                .filter(|k| !is_mldsa_ssh_algo(k))
+                .cloned()
+                .collect();
+            if host_key.len() < p_host_keys(&p.protocol) {
+                if host_key.is_empty() {
+                    unsupported(
+                        d,
+                        "its host keys are all ML-DSA (`ssh-mldsa44-ed25519`), which sing-box cannot parse, and leaving them out would accept any server",
+                    );
+                    return None;
+                }
+                d.warn(
+                    Kind::FieldDropped,
+                    &loc,
+                    Some("host-key"),
+                    "ML-DSA (`ssh-mldsa44-ed25519`) host keys dropped: sing-box cannot parse them; the other host keys are kept",
+                );
+            }
+            let algorithms: Vec<String> = host_key_algorithms
+                .iter()
+                .filter(|a| !is_mldsa_ssh_algo(a))
+                .cloned()
+                .collect();
+            if algorithms.len() < host_key_algorithms.len() {
+                if algorithms.is_empty() {
+                    unsupported(
+                        d,
+                        "it accepts only ML-DSA (`ssh-mldsa44-ed25519`) host keys, which sing-box does not support",
+                    );
+                    return None;
+                }
+                d.warn(
+                    Kind::FieldDropped,
+                    &loc,
+                    Some("host-key-algorithms"),
+                    "ML-DSA (`ssh-mldsa44-ed25519`) host key algorithms dropped: sing-box does not support them",
+                );
+            }
+            let mut private_key = private_key.as_ref();
+            if private_key
+                .is_some_and(|k| openssh_key_type(k).is_some_and(|t| is_mldsa_ssh_algo(&t)))
+            {
+                if password.is_none() {
+                    unsupported(
+                        d,
+                        "its private key is ML-DSA (`ssh-mldsa44-ed25519`), which sing-box cannot parse",
+                    );
+                    return None;
+                }
+                d.warn(
+                    Kind::FieldDropped,
+                    &loc,
+                    Some("private-key"),
+                    "ML-DSA (`ssh-mldsa44-ed25519`) private key dropped: sing-box cannot parse it; the password is used",
+                );
+                private_key = None;
+            }
             put!("user", json!(user));
             put!("password", opt_s(password));
             if let Some(k) = private_key {
@@ -2000,8 +2114,8 @@ fn proxy_json(
                 }
             }
             put!("private_key_passphrase", opt_s(private_key_passphrase));
-            put!("host_key", strs(host_key));
-            put!("host_key_algorithms", strs(host_key_algorithms));
+            put!("host_key", strs(&host_key));
+            put!("host_key_algorithms", strs(&algorithms));
         }
         Protocol::Socks5 { user, password } => {
             put!("version", json!("5"));

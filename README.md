@@ -178,7 +178,7 @@ an English (United States) language tag.
 
 | `--client` | User-Agent | Read from |
 |---|---|---|
-| `mihomo` | `clash.meta/v1.19.35` | mihomo v1.19.35 |
+| `mihomo` | `clash.meta/v1.19.36` | mihomo v1.19.36 |
 | `clash-verge` | `clash-verge/v2.6.0` | Clash Verge Rev v2.6.0 |
 | `flclash-android` `flclash-windows` `flclash-macos` `flclash-linux` | `FlClash/v0.9.7 clash-verge Platform/android` (`windows`, `macos`, `linux`) | FlClash v0.9.7 |
 | `sfa` `sfi` `sfm` `sft` | `SFA (sing-box 1.14.10; language en_US)` (`SFI`, `SFM`, `SFT`) | sing-box v1.14.10 (Android and Apple apps) |
@@ -214,7 +214,7 @@ sing-box output uses the 1.12 format, which every later release loads:
 server format. mihomo
 `listeners` and `tunnels` become inbounds; a TUN listener bound to a `proxy`
 or `rule` still answers its own DNS first, as mihomo does. `xray` writes a full Xray-core
-config (v26.11.9 format) with routing, DNS and balancers; for a v2rayN or
+config (v26.11.9 format, or 26.12.22's where it differs; see below) with routing, DNS and balancers; for a v2rayN or
 v2rayNG subscription use `v2ray`, the share links. `clash` targets the
 original Clash and Premium cores; `clash-meta` still means mihomo.
 
@@ -239,15 +239,46 @@ Current official clients (SFA, SFI / sing-box MT, SFM, SFW, SFL) are on 1.14
 Hiddify's builds on 1.13 and later; NekoBox for Android (archived) stays on
 1.12, and router and distribution packages can lag. Pick `1.14` for a
 current official client. The `1.14` output also loads in the 1.15
-pre-releases (checked with 1.15.0-beta.4).
+pre-releases (checked with 1.15.0-beta.7).
+
+**mihomo and Xray versions.** The same goes for mihomo, which rejects a whole
+config over one proxy or listener type it does not know, and for Xray-core.
+Say which release with `--mihomo-version` / `--xray-version`
+(`mihomo_version=` / `xray_version=` on `/sub` and `/convert`, the *mihomo
+version* and *Xray version* choices in the web app). Each defaults to its
+oldest release, as for sing-box, and a later version names the newest line at
+or below it (`1.19.35` is the `1.19.34` line):
+
+| mihomo | `1.19.34` (default; also 1.19.35) | `1.19.36` |
+|---|:---:|:---:|
+| NaiveProxy proxy | dropped | ✓ |
+| Sudoku v2 proxy (`server-key`) | dropped | ✓ |
+| NaiveProxy listener, Sudoku v2 listener (`users`) | dropped | ✓ |
+| everything else | ✓ | ✓ |
+
+| Xray-core | `26.11.9` (default) | `26.12.22` |
+|---|---|---|
+| `REJECT` | `blackhole` outbound | `freedom` with one blocking `firewall` rule (26.12.22 deprecates `blackhole` and builds it this way) |
+
+A sudoku node without `server-key` is v1 and is written for both mihomo lines.
 
 NaiveProxy nodes (`naive+https://` / `naive+quic://` links, sing-box
-`naive` outbounds, and `type: naive` from mihomo Alpha or Stash TestFlight
-profiles) are written for `sing-box` 1.13 and later and the share-link
-targets. sing-box has the NaiveProxy outbound only in builds that include it,
-so a config with one is reported as needing such a build. No other target has
-it in a released client (mihomo has it only in Alpha builds so far), so they
-drop these nodes and say so.
+`naive` outbounds, and `type: naive` from mihomo 1.19.36+ or Stash TestFlight
+profiles) are written for `sing-box` 1.13 and later, `mihomo` 1.19.36 and
+later, and the share-link targets. sing-box has the NaiveProxy outbound only
+in builds that include it, so a config with one is reported as needing such a
+build. mihomo's `naive` proxy takes `sni`, `ech-opts` and `ca` of the TLS
+settings; the rest is dropped and reported. A mihomo `naive` listener becomes
+a sing-box `naive` inbound. No other target has it in a released client, so
+they drop these nodes and say so.
+
+sing-box cannot parse ML-DSA SSH keys (`ssh-mldsa44-ed25519`), which mihomo
+1.19.36 reads: for the `sing-box` target such host keys and host key
+algorithms are left out (the other ones kept), an ML-DSA private key is left
+out when the node also has a password, and a node left with nothing else (all
+host keys or algorithms ML-DSA, or only an ML-DSA private key) is dropped,
+since sing-box rejects the whole config over a key it cannot parse. Each is
+reported.
 
 Snell nodes are written for `sing-box` 1.14 and later as its v4 or v6
 outbound, with `psk`, `obfs-opts` (`http`, `tls`; v4 only), and mihomo's
@@ -343,6 +374,15 @@ options:
                            as 1.14.10 also works). Node types added after it
                            are dropped and reported: NaiveProxy needs 1.13,
                            Snell 1.14
+      --mihomo-version V   mihomo release the mihomo target writes for:
+                           1.19.34 (default, and releases up to 1.19.35) or
+                           1.19.36 (and later 1.19.x). Proxy and listener
+                           types added after it are dropped and reported:
+                           NaiveProxy and Sudoku v2 need 1.19.36
+      --xray-version V     Xray-core release the xray target writes for:
+                           26.11.9 (default) or 26.12.22 (and later); 26.12.22
+                           gets freedom with a firewall rule for REJECT
+                           instead of the deprecated blackhole
       --no-defaults        do not add a group, final rule or port to bare node lists
       --no-fetch-providers do not load proxy providers; by default those the
                            target cannot read are downloaded (with their
@@ -416,7 +456,7 @@ options:
   --short-links FILE   enable short links, stored encrypted in FILE
   --short-max N        most short links kept (default 100000)
   --user-agent UA      User-Agent for fetching subscriptions (default: mihomo's,
-                       clash.meta/v1.19.35); a /sub link can ask for others
+                       clash.meta/v1.19.36); a /sub link can ask for others
                        with ua= and client= (see `submorph --list-clients`)
   --timeout SECS       timeout per upstream request (default 20)
   --max-size SIZE      largest upstream response (default 16M)
@@ -445,7 +485,7 @@ Environment variables: `SUBMORPH_LISTEN`, `SUBMORPH_TOKEN` and
 
 | Endpoint | What it does |
 |---|---|
-| `GET /sub?target=ID&url=URL[&url=URL…]` | Fetch, merge and convert. Optional `strict=1` (422 when anything was dropped), `add_defaults=0`, `fetch_providers=0` (do not download proxy providers the target cannot read), `sing_box_version=` (`1.12`, `1.13` or `1.14`, default `1.12`; see above), `ua=` (a User-Agent) and `client=` (a `--client` id), each repeatable to fetch every URL as several clients (at most 4, and URLs × User-Agents within `--max-urls`), `filename=`. Passes `subscription-userinfo` through and adds `X-Submorph-Diagnostics: error=N; warning=N; info=N`. A later User-Agent's failed fetch only leaves its answer out: it is a warning in the diagnostics and a line in `X-Submorph-Fetch-Warnings` (each `location: message` percent-encoded, joined by `, `; absent when nothing was left out). |
+| `GET /sub?target=ID&url=URL[&url=URL…]` | Fetch, merge and convert. Optional `strict=1` (422 when anything was dropped), `add_defaults=0`, `fetch_providers=0` (do not download proxy providers the target cannot read), `sing_box_version=` (`1.12`, `1.13` or `1.14`, default `1.12`), `mihomo_version=` (`1.19.34` or `1.19.36`, default `1.19.34`), `xray_version=` (`26.11.9` or `26.12.22`, default `26.11.9`; all three see above, and `/convert` takes them too), `ua=` (a User-Agent) and `client=` (a `--client` id), each repeatable to fetch every URL as several clients (at most 4, and URLs × User-Agents within `--max-urls`), `filename=`. Passes `subscription-userinfo` through and adds `X-Submorph-Diagnostics: error=N; warning=N; info=N`. A later User-Agent's failed fetch only leaves its answer out: it is a warning in the diagnostics and a line in `X-Submorph-Fetch-Warnings` (each `location: message` percent-encoded, joined by `, `; absent when nothing was left out). |
 | `GET /s/TOKEN` | A short link; same as the `/sub` it was made from. |
 | `POST /convert?target=ID` | Raw subscription in the body, config out: `curl --data-binary @sub.yaml`. Same options as `/sub`; proxy providers are downloaded likewise. |
 | `POST /api/convert`, `POST /api/matrix` | The web app's JSON contract; same results as the WebAssembly engine (proxy providers are not downloaded). |
@@ -523,7 +563,7 @@ for (const d of result.diagnostics) {
 ```
 
 `convert` throws a `SubmorphError` with a `code` when nothing could be
-produced. Options are `addDefaults`, `strict`, `singBoxVersion`,
+produced. Options are `addDefaults`, `strict`, `singBoxVersion`, `mihomoVersion`, `xrayVersion`,
 `ruleProviders` and `proxyProviders`; see the
 [package README](crates/submorph-wasm/npm/README.md).
 
@@ -547,8 +587,8 @@ produced. Options are `addDefaults`, `strict`, `singBoxVersion`,
   node types only newer cores have in [`tests/data/kernel`](tests/data/kernel),
   is converted to every target and loaded in real cores:
   - sing-box **v1.12.0** (oldest supported), the latest stable and the latest prerelease (`sing-box check`), each with the output written for its own release (`--sing-box-version`; a prerelease newer than 1.14 gets the 1.14 output)
-  - Xray-core **v26.11.9** (pinned), the latest stable and the latest prerelease (`xray run -test`)
-  - mihomo **v1.19.34** (pinned), the latest stable and Prerelease-Alpha (`mihomo -t`)
+  - Xray-core **v26.11.9** (oldest supported), the latest stable and the latest prerelease (`xray run -test`), each with the output written for its own release (`--xray-version`)
+  - mihomo **v1.19.34** (oldest supported), the latest stable and Prerelease-Alpha (`mihomo -t`), each with the output written for its own release (`--mihomo-version`; Prerelease-Alpha gets the newest line)
   - Clash Premium **2023.08.17**, its last release (`-t`)
 
   Targets without a Linux core (Stash, Surge, Surfboard, Quantumult X, Loon,
@@ -556,6 +596,11 @@ produced. Options are `addDefaults`, `strict`, `singBoxVersion`,
   no errors; Shadowrocket and Egern get a shape check. The workflow also runs
   weekly, and daily when a new core is released. Prereleases only warn; a
   scheduled failure on a stable core opens an issue.
+- **New kernel types**: the same workflow reads the latest stable source of
+  mihomo, sing-box and Xray-core for the proxy and listener types it defines
+  (`scripts/kernel-types.py`) and compares them with the reviewed lists in
+  [`.github/kernel-types`](.github/kernel-types). A new type fails the run
+  and, when scheduled, opens one issue per kernel.
 
 Run the kernel check locally:
 

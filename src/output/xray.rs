@@ -1,5 +1,8 @@
 //! Xray-core JSON output, written against the Xray-core v26.11.9 config
-//! loader (`infra/conf`): flat outbound settings, `streamSettings` with
+//! loader (`infra/conf`) and, where a later release changed it, for the
+//! release in [`ConvertOptions::xray_version`] (see [`XrayVersion`]): flat
+//! outbound settings (v26.12.22 removed the nested `vnext` / `servers`
+//! form), no outbound `mux` (v26.12.22 ignores it), `streamSettings` with
 //! `rawSettings` / `xhttpSettings` / `hysteriaSettings`, `finalmask` for
 //! Hysteria2 obfuscation, port hopping and bandwidth, routing rules with
 //! `geosite:` / `geoip:` from Xray's own databases, and balancers fed by an
@@ -22,6 +25,8 @@ use serde_json::{Value as J, json};
 use std::collections::{HashMap, HashSet};
 
 mod inbounds;
+mod version;
+pub use version::XrayVersion;
 
 type Map = serde_json::Map<String, J>;
 
@@ -89,6 +94,27 @@ const FINGERPRINTS: &[&str] = &[
     "randomized",
     "randomizednoalpn",
 ];
+
+/// The outbound that refuses a connection at once, as mihomo's `REJECT`.
+///
+/// v26.12.22 deprecates `blackhole` and builds it as `freedom` with one
+/// blocking `firewall` rule, no delay and no log line
+/// (infra/conf/blackhole.go:22-28); that rule is written out for it, and
+/// `blackhole` for the releases before, which have no `firewall`
+/// (v26.11.9 infra/conf/freedom.go:30 calls it `finalRules`).
+fn reject_outbound(version: XrayVersion) -> J {
+    if version >= XrayVersion::V26_12_22 {
+        // infra/conf/freedom.go:48-57 (`FreedomFirewallConfig`), :343-347
+        // (`logLevel` "none"); an `Int32Range` takes a plain number (common.go:332)
+        json!({
+            "protocol": "freedom",
+            "tag": REJECT,
+            "settings": {"firewall": [{"action": "block", "delay": 0, "logLevel": "none"}]}
+        })
+    } else {
+        json!({"protocol": "blackhole", "tag": REJECT})
+    }
+}
 
 /// Renders a config as Xray-core JSON.
 pub fn render(cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> String {
@@ -276,10 +302,8 @@ impl<'a> Renderer<'a> {
             self.outbounds.insert(0, direct);
         }
         if self.reject_used {
-            self.outbounds.push((
-                REJECT.into(),
-                json!({"protocol": "blackhole", "tag": REJECT}),
-            ));
+            self.outbounds
+                .push((REJECT.into(), reject_outbound(opts.xray_version)));
         }
         if hijack {
             self.outbounds

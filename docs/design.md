@@ -86,7 +86,7 @@
 
 **按多个 User-Agent 抓取。** 命令行可以重复 `--user-agent` 或 `--client`，`/sub` 和 `/api/fetch` 可以重复 `ua=`、`client=`：每个订阅链接按每个 User-Agent 各抓一次（多个链接并行，同一链接的各 User-Agent 依次抓取、第一个最先，因为这些请求带着同一个订阅令牌，限制单个令牌抓取频率的机场会拒绝同时到达的请求；同样的私有地址防护和大小限制；`/sub` 最多 4 个 User-Agent，且链接数 × User-Agent 数不超过 `--max-urls`），按顺序作为后续来源合并。第一个 User-Agent 的回答就是订阅本身，它失败则整个请求失败；之后的 User-Agent 只是补充该客户端的写法，失败时（例如 429）跳过其回答，记一条警告，不重试（`fetch::fetch_each_lenient` 返回 `Answers { answers, skipped }`）。命令行把它们作为警告打印；`/sub` 和 `/api/fetch` 把它们计入 `X-Submorph-Diagnostics`，并逐条放进 `X-Submorph-Fetch-Warnings`（百分号编码，以 `, ` 分隔，跨域时放行）。与之前某次回答字节完全相同的回答不再加入；流量信息每个链接只算一次；代理集合用第一个 User-Agent 下载。只给一个 User-Agent 时行为与以前相同。`/api/fetch` 与 `/sub` 共用这段抓取代码（`server::fetch_query`）：只有一份回答时原样返回，有多份时合并后用 `output::mihomo::render_lossless` 输出（带 `x-variants`，不按 mihomo 能否加载删改，也不补默认策略组和规则），交给网页版再转换，结果与同参数的 `/sub` 相同（有测试）。
 
-`user_agents.rs` 里的 User-Agent 逐字节取自各客户端 2026-12-22 时最新发布版本的源码（版本和文件行号写在 `Client::source` 里），运行时才确定的部分（平台、语言）固定成 id 里写明的值。闭源客户端（Stash、Surge、Shadowrocket、Quantumult X、Loon、Egern）的官方文档没有给出确切的 User-Agent，Karing 公开的源码缺少拼 User-Agent 的文件，Xray-core 本身不拉订阅，所以都不列；需要时用 `--user-agent` 填实际抓到的值。默认 User-Agent 即 mihomo 发送的 `clash.meta/v1.19.35`。
+`user_agents.rs` 里的 User-Agent 逐字节取自各客户端 2026-12-22 时最新发布版本的源码（版本和文件行号写在 `Client::source` 里），运行时才确定的部分（平台、语言）固定成 id 里写明的值。闭源客户端（Stash、Surge、Shadowrocket、Quantumult X、Loon、Egern）的官方文档没有给出确切的 User-Agent，Karing 公开的源码缺少拼 User-Agent 的文件，Xray-core 本身不拉订阅，所以都不列；需要时用 `--user-agent` 填实际抓到的值。默认 User-Agent 即 mihomo v1.19.36 发送的 `clash.meta/v1.19.36`（2026-12-30 更新）。
 
 ## 输出（`output/`）
 
@@ -128,6 +128,9 @@ mihomo 能读全部三种代理集合，Stash 和 Clash 读 http / file，Loon�
 
 保留原来的节点、策略组、规则、规则集、DNS 和其余顶层设置。来自 sing-box 的输入会转成等价的 mihomo 写法。
 
+- `ConvertOptions::mihomo_version`（`MihomoVersion`：1.19.34 / 1.19.36，默认 1.19.34；`output/mihomo/version.rs`）决定写不写之后才加入的代理和监听类型。mihomo 遇到不认识的代理类型会拒绝整份配置（`adapter/parser.go` 的 `switch proxyType` 以 `unsupport proxy type` 结束），而且 mihomo 在补丁版本里加类型，所以版本档用完整版本号，给出的版本取不高于它的最新一档（1.19.35 属于 1.19.34）。需要 1.19.36 的：NaiveProxy 代理（`adapter/parser.go:198`）、带 `server-key` 的 Sudoku v2 代理（`adapter/outbound/sudoku.go:66`、`:185-186`；旧版忽略这个键、按 v1 用用户私钥握手，v2 服务端不会应答）、NaiveProxy 监听器（`listener/parse.go:178`）和带 `users` 的 Sudoku v2 监听器。低于所需版本时丢弃并报告该选哪个版本；默认取最旧版本，理由同 sing-box。
+- NaiveProxy 代理按 mihomo v1.19.36 的 `adapter/outbound/naive.go:32-50` 写：TLS 设置只有 `sni`、`ech-opts` 和受信任的 `ca`，没有 QUIC 拥塞控制，其余逐项丢弃并报告。
+
 ### sing-box（1.12+）
 
 - 规则用 `rule_set`。`GEOSITE`/`GEOIP` 映射成 SagerNet 的 sing-geosite / sing-geoip 远程规则集；MetaCubeX meta-rules-dat 的 mihomo 规则集映射到同仓库 `sing` 分支的 .srs。映射不了的规则集报错，不瞎猜。
@@ -135,8 +138,10 @@ mihomo 能读全部三种代理集合，Stash 和 Clash 读 http / file，Loon�
 - DNS 用 1.12 的新服务器格式（`type` + `server`），fake-ip、规则、策略都转。
 - 输出按 1.12 格式写，之后的版本都能加载。`ConvertOptions::sing_box_version`（`SingBoxVersion`：1.12 / 1.13 / 1.14，默认 1.12）只决定写不写之后才加入的出站类型：NaiveProxy 需要 1.13，Snell 需要 1.14。sing-box 遇到不认识的出站类型会拒绝整份配置，所以低于所需版本时丢弃节点并报告该写哪个版本。默认取最旧版本，因为少一个节点只影响这个节点，而多一个不认识的类型会让旧内核整份配置无法启动。
 - Snell：v4 / v6 原样写（`psk`、`obfs_mode` / `obfs_host` 仅 v4 且只有 `http`、`tls`，mihomo 的 `reuse`、`userkey`，`mode` 仅 v6）；v5 写成 v4（sing-box 没有 v5 客户端，v5 服务端兼容 v4 客户端），以 info 报告丢失 QUIC Proxy Mode；v1–v3 丢弃。Surge、Loon 的 `reuse` 和 Surge v6 的 `mode` 读入时按 mihomo 的键名存进节点的 `extra`，sing-box、mihomo、Surge 都写出；Surfboard 没有 `reuse`，以 info 报告。
+- mihomo v1.19.36 的 NaiveProxy 监听器（`listener/inbound/naive.go:13-25`）转成 sing-box 的 `naive` 入站（`option/naive.go`）：用户、网络（mihomo 默认只听 TCP，`listener/naive/server.go:132-134`；sing-box 默认两者都听，所以显式写出）和 1.13 起的 QUIC 拥塞控制；走 QUIC 时两边都要求 TLS。
+- SSH：sing-box（v1.14.12 `protocol/ssh/outbound.go:104-119`，golang.org/x/crypto v0.55.0）不认识 mihomo v1.19.36 新支持的 ML-DSA 密钥（`ssh-mldsa44-ed25519`，metacubex/ssh v0.1.1 `keys.go:61`、`certs.go:48`），遇到解析不了的密钥会拒绝整份配置。所以去掉这类主机密钥和主机密钥算法（保留其余）；节点另有密码时去掉 ML-DSA 私钥（OpenSSH 私钥的公钥部分明文存放，即使私钥加密也能读出类型）；什么都不剩时丢弃节点。都会报告。
 - sing-box 没有 fallback 和 load-balance 策略组，转成 urltest 并报告；没有 SSR，丢弃并报告。
-- 入站：`mixed-port` 等端口、`tun`，以及 mihomo 的 `listeners`（mixed、http、socks、redir、tproxy、tun、tunnel、shadowsocks、vmess）和 `tunnels`（转成带 `override_address` 的 direct 入站）。`authentication` 用于没有自己 `users` 的 HTTP / SOCKS / mixed 入站。监听器或隧道指定了 `proxy`（或监听器指定了子规则 `rule`）时，生成按入站匹配的路由规则，排在 DNS 劫持和其他所有规则之前，与 mihomo 一样先于规则列表处理；子规则没匹配上的流量走 DIRECT。例外是绑定了 `proxy` / `rule` 的 TUN 监听器：mihomo 在交给监听器的策略之前先应答它的 DNS（`listener/sing_tun/server.go`、`dns.go`），所以为这个入站生成的 `hijack-dns` 规则排在它的策略规则之前：`dns-hijack` 里的每个地址（`any` 表示任意地址的该端口），以及 TUN 每个地址的下一个地址的 53 端口。
+- 入站：`mixed-port` 等端口、`tun`，以及 mihomo 的 `listeners`（mixed、http、socks、redir、tproxy、tun、tunnel、shadowsocks、vmess、naive）和 `tunnels`（转成带 `override_address` 的 direct 入站）。`authentication` 用于没有自己 `users` 的 HTTP / SOCKS / mixed 入站。监听器或隧道指定了 `proxy`（或监听器指定了子规则 `rule`）时，生成按入站匹配的路由规则，排在 DNS 劫持和其他所有规则之前，与 mihomo 一样先于规则列表处理；子规则没匹配上的流量走 DIRECT。例外是绑定了 `proxy` / `rule` 的 TUN 监听器：mihomo 在交给监听器的策略之前先应答它的 DNS（`listener/sing_tun/server.go`、`dns.go`），所以为这个入站生成的 `hijack-dns` 规则排在它的策略规则之前：`dns-hijack` 里的每个地址（`any` 表示任意地址的该端口），以及 TUN 每个地址的下一个地址的 53 端口。
 - 其余 sing-box 没有对应项的顶层设置逐个报告；`external-ui` / `external-ui-url` 写进 Clash API。
 - Clash API 的 `default_mode` 用小写（`rule` / `global` / `direct`）。有选择组时开启 `cache_file`，重启后保留选择（对应 mihomo 默认开启的 `profile.store-selected`；设为 `false` 则不开启）；fake-ip 时同时 `store_fakeip`（`profile.store-fake-ip: false` 关闭）。
 - 裸节点列表（没有策略组和规则）会补一个 `PROXY` 选择组、最终规则；整份配置一个入站都没有时，再补一个本地 mixed 入站，保证输出能直接用；`--no-defaults` 关掉。
@@ -147,6 +152,7 @@ mihomo 能读全部三种代理集合，Stash 和 Clash 读 http / file，Loon�
 - Xray 没有策略组：`select` 取第一个成员；`url-test`、`fallback`、`load-balance` 转成负载均衡器（`leastPing` / `roundRobin` / `random`），由 observatory 测延迟。负载均衡器按标签前缀选成员，所以一个标签是另一个标签开头的节点会被改名。`relay` 转成逐跳的 `dialerProxy`。
 - 规则：`GEOSITE` / `GEOIP` 用 Xray 自带数据库的 `geosite:` / `geoip:`；MetaCubeX meta-rules-dat 和 SagerNet sing-geosite / sing-geoip 的规则集按分类名换成 `geosite:` / `geoip:`；其他规则集需要 `--provider NAME=FILE` 内联。用到 Xray-core 发布包自带的 geoip.dat 里没有的 GEOIP 代码时提示换用完整的 geoip.dat。
 - 端口、`tun`、`listeners`（mixed / http / socks / redir / tproxy / tun / tunnel / shadowsocks / vmess）、`tunnels` 转成入站（`xray/inbounds.rs`），语义与 sing-box 目标一致：`authentication` 用于没有自己 `users` 的 HTTP / SOCKS / mixed 入站；监听器或隧道的 `proxy`、监听器的 `rule`（子规则展开，其余走 DIRECT）转成按 `inboundTag` 匹配的路由规则，排在 DNS 劫持和其他规则之前；`IN-TYPE` 匹配该类型的全部入站；同名入站改名并报告；只有一个入站都没有时才补 127.0.0.1:7890 的 mixed 入站。其余顶层键逐个报告。
+- `ConvertOptions::xray_version`（`XrayVersion`：26.11.9 / 26.12.22，默认 26.11.9；`output/xray/version.rs`）：v26.12.22 弃用 `blackhole`，把它构建成带一条拦截 `firewall` 规则（不延迟、不记日志）的 `freedom`（`infra/conf/blackhole.go:22-28`），所以 26.12.22 的 `REJECT` 直接写成这样（`infra/conf/freedom.go:48-57`、`:343-347`）；之前的版本没有 `firewall`，仍写 `blackhole`。
 - `xray` 指这个目标；v2rayN、v2rayNG 用的分享链接仍是 `v2ray` / `v2rayn` / `base64`。
 
 ## 诊断（`diag.rs`）

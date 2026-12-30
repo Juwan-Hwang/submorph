@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::diag::{Diagnostic, Kind, Severity, proxy_loc};
 use crate::model::{Config, Protocol, SourceFormat};
-use crate::{ConvertOptions, Diagnostics, SingBoxVersion, Target};
+use crate::{ConvertOptions, Diagnostics, MihomoVersion, SingBoxVersion, Target, XrayVersion};
 use serde_json::{Map, Value, json};
 
 /// Crate version, shown in the UI.
@@ -64,6 +64,20 @@ pub fn parse_options(json: &str) -> Result<UiOptions, String> {
                     .ok_or("options.sing_box_version must be a string")?
                     .parse()
                     .map_err(|e| format!("options.sing_box_version: {e}"))?
+            }
+            "mihomo_version" => {
+                o.convert.mihomo_version = v
+                    .as_str()
+                    .ok_or("options.mihomo_version must be a string")?
+                    .parse()
+                    .map_err(|e| format!("options.mihomo_version: {e}"))?
+            }
+            "xray_version" => {
+                o.convert.xray_version = v
+                    .as_str()
+                    .ok_or("options.xray_version must be a string")?
+                    .parse()
+                    .map_err(|e| format!("options.xray_version: {e}"))?
             }
             "providers" => {
                 let p = v.as_object().ok_or("options.providers must be an object")?;
@@ -377,6 +391,30 @@ pub fn options_json() -> String {
             "help": {
                 "en": "The sing-box release your client runs. Node types it does not have are left out, since one unknown type makes sing-box reject the whole config: NaiveProxy needs 1.13, Snell 1.14.",
                 "zh": "客户端所用的 sing-box 版本。它不支持的节点类型会被略去，因为 sing-box 遇到一个不认识的类型就会拒绝整份配置：NaiveProxy 需要 1.13，Snell 需要 1.14。"
+            }
+        },
+        {
+            "key": "mihomo_version",
+            "type": "enum",
+            "default": MihomoVersion::default().as_str(),
+            "choices": MihomoVersion::ALL.map(MihomoVersion::as_str),
+            "targets": ["mihomo"],
+            "label": {"en": "mihomo version", "zh": "mihomo 版本"},
+            "help": {
+                "en": "The mihomo release your client runs (1.19.34 also covers 1.19.35). Proxy and listener types it does not have are left out, since one unknown type makes mihomo reject the whole config: NaiveProxy and Sudoku v2 need 1.19.36.",
+                "zh": "客户端所用的 mihomo 版本（1.19.34 也适用于 1.19.35）。它不支持的代理和监听类型会被略去，因为 mihomo 遇到一个不认识的类型就会拒绝整份配置：NaiveProxy 和 Sudoku v2 需要 1.19.36。"
+            }
+        },
+        {
+            "key": "xray_version",
+            "type": "enum",
+            "default": XrayVersion::default().as_str(),
+            "choices": XrayVersion::ALL.map(XrayVersion::as_str),
+            "targets": ["xray"],
+            "label": {"en": "Xray version", "zh": "Xray 版本"},
+            "help": {
+                "en": "The Xray-core release your client runs. From 26.12.22, REJECT is written as freedom with a blocking firewall rule instead of the deprecated blackhole outbound.",
+                "zh": "客户端所用的 Xray-core 版本。26.12.22 起，REJECT 写成带拦截 firewall 规则的 freedom，而不是已弃用的 blackhole 出站。"
             }
         },
         {

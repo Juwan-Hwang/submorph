@@ -466,8 +466,10 @@ fn parse_node(mut m: Map, d: &mut Diagnostics) -> Result<Proxy, String> {
             }
         }
         "direct" => Protocol::Direct,
-        // mihomo Alpha spells HTTP/3 `protocol: quic` and the headers as
-        // CRLF-separated lines; Stash (TestFlight) `quic: true` and a map
+        // mihomo (adapter/outbound/naive.go:39,43, v1.19.36) spells HTTP/3
+        // `protocol: quic` (or `https`, the default, and `http`:
+        // naiveproxy-go client.go:35) and the headers as CRLF-separated
+        // lines; Stash (TestFlight) `quic: true` and a map
         "naive" => {
             let proto = s(&mut m, "protocol").map(|p| p.to_ascii_lowercase());
             if proto.as_deref() == Some("http") {

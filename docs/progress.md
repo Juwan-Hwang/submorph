@@ -9,7 +9,7 @@
 | 部分 | 状态 |
 |---|---|
 | 输入 | Clash/Mihomo YAML 与 JSON、sing-box JSON（含旧版 geoip/geosite、旧 DNS 格式）、Surge/Surfboard、Loon、Quantumult X、分享链接、Base64。检测顺序见 `src/input/mod.rs` 的 `parse_inner`：Surge → Loon → QX → JSON → 链接 → YAML |
-| 输出 | mihomo、sing-box 1.12–1.14（`--sing-box-version`，默认 1.12）、Xray-core JSON（v26.11.9 格式）、Stash、原版 Clash / Clash Premium、Surge、Surfboard、Quantumult X、Loon、Shadowrocket、Egern、V2Ray Base64、纯 URI 链接 |
+| 输出 | mihomo 1.19.34 / 1.19.36（`--mihomo-version`，默认 1.19.34）、sing-box 1.12–1.14（`--sing-box-version`，默认 1.12）、Xray-core JSON 26.11.9 / 26.12.22（`--xray-version`，默认 26.11.9）、Stash、原版 Clash / Clash Premium、Surge、Surfboard、Quantumult X、Loon、Shadowrocket、Egern、V2Ray Base64、纯 URI 链接 |
 | 诊断 | 每个丢弃或近似的节点、字段、策略组、规则都有一条诊断（Unsupported / Approximated / FieldDropped / Repaired / Invalid） |
 | 测试 | `cargo test` 共 201 个，全过；clippy `-D warnings`、`fmt --check` 通过 |
 | 网页版 | `web/`：真实引擎编译为 WebAssembly（`crates/submorph-wasm`，契约在 `src/api.rs`），与命令行输出逐字节一致；体积、耗时见 [web.md](web.md) |
@@ -29,9 +29,10 @@
 ## CI（2026-12-18）
 
 - `ci.yml`（每次 push / PR）：fmt、clippy `-D warnings`（全目标全特性）、`cargo test`（默认和全特性）、`submorph-wasm` 的 wasm32 clippy 与构建、网页 `npm ci` + tsc + eslint + vitest（含 wasm/CLI 逐字节一致测试）、Dockerfile 构建（不推送）。
-- `kernels.yml`：`scripts/kernel-check.py` 把 `bench/samples` 里每个样例转成每个目标，再放进真实内核加载。sing-box：v1.12.0（最低支持）、最新稳定版、最新预发布版；Xray-core：v26.11.9（固定）、最新稳定版、最新预发布版（发布包自带 geoip.dat / geosite.dat）；mihomo：v1.19.34（固定）、最新稳定版、Prerelease-Alpha；Clash Premium 2023.08.17（GitHub 发布已随仓库删除，用作者在 Docker Hub 上的官方镜像，按 digest 固定，取出其中的二进制和 Country.mmdb）。映射：`sing-box` → sing-box `check`；`xray` → `xray run -test`；`mihomo`、`clash` → `mihomo -t`；`clash` 另加 Premium `-t`（规则 / 代理提供者的 URL 指到本机回环服务器）。Stash 输出不进 mihomo：Stash 有自己的键名（`user`、`up-speed`）、规则集不写 `type`，mihomo 会拒绝；它和 Surge、Surfboard、QX、Loon、V2Ray、URI 一样用 submorph 读回，要求有节点且没有 error 诊断。Shadowrocket、Egern 只做形状检查。
+- `kernels.yml`：`scripts/kernel-check.py` 把 `bench/samples` 里每个样例转成每个目标，再放进真实内核加载。sing-box：v1.12.0（最低支持）、最新稳定版、最新预发布版；Xray-core：v26.11.9（最低支持）、最新稳定版、最新预发布版（发布包自带 geoip.dat / geosite.dat）；mihomo：v1.19.34（最低支持）、最新稳定版、Prerelease-Alpha（每个内核都用为它的版本写出的输出）；Clash Premium 2023.08.17（GitHub 发布已随仓库删除，用作者在 Docker Hub 上的官方镜像，按 digest 固定，取出其中的二进制和 Country.mmdb）。映射：`sing-box` → sing-box `check`；`xray` → `xray run -test`；`mihomo`、`clash` → `mihomo -t`；`clash` 另加 Premium `-t`（规则 / 代理提供者的 URL 指到本机回环服务器）。Stash 输出不进 mihomo：Stash 有自己的键名（`user`、`up-speed`）、规则集不写 `type`，mihomo 会拒绝；它和 Surge、Surfboard、QX、Loon、V2Ray、URI 一样用 submorph 读回，要求有节点且没有 error 诊断。Shadowrocket、Egern 只做形状检查。
 - 触发：改动转换器的 push / PR、每周一次、每天一次（只有内核出了新版本才真正跑，已测版本记在 actions cache 里）、手动。预发布版 `continue-on-error`，只警告；稳定版在定时任务里失败时自动开（或追加评论到）标题为「Kernel compatibility: <内核> <版本> fails」的 issue。结果表写到 job summary。
-- 本地：`scripts/fetch-kernel.sh <sing-box|xray|mihomo|clash-premium> <tag> <dir>` 下载内核并打印路径，`SUBMORPH_KERNEL_SINGBOX` / `SUBMORPH_KERNEL_XRAY` / `SUBMORPH_KERNEL_MIHOMO` / `SUBMORPH_KERNEL_CLASH_PREMIUM` 指向内核后运行 `python3 scripts/kernel-check.py`（`--no-roundtrip` 只测内核）。2026-12-18 本地结果：sing-box 1.12.0、1.12.12、1.14.4、1.14.9、1.15.0-beta.1，mihomo v1.19.34、v1.19.35、alpha-148bb6b，Clash Premium 2023.08.17 全部通过。
+- 本地：`scripts/fetch-kernel.sh <sing-box|xray|mihomo|clash-premium> <tag> <dir>` 下载内核并打印路径，`SUBMORPH_KERNEL_SINGBOX` / `SUBMORPH_KERNEL_XRAY` / `SUBMORPH_KERNEL_MIHOMO` / `SUBMORPH_KERNEL_CLASH_PREMIUM` 指向内核后运行 `python3 scripts/kernel-check.py`（`--no-roundtrip` 只测内核）。2026-12-18 本地结果：sing-box 1.12.0、1.12.12、1.14.4、1.14.9、1.15.0-beta.1，mihomo v1.19.34、v1.19.35、alpha-148bb6b，Clash Premium 2023.08.17 全部通过。2026-12-31 本地结果：mihomo v1.19.34、v1.19.36，sing-box 1.12.0、1.14.12（1.15.0-beta.7 只警告，也通过），Xray-core v26.11.9、v26.12.22 全部通过（各自版本的输出）；`scripts/kernel-types.py` 对 mihomo v1.19.36、sing-box v1.14.12、Xray-core v26.12.22 没有新类型。
+- `kernels.yml` 的 `types` 任务：读取三个内核最新稳定版的源码（tag 的 tarball），用 `scripts/kernel-types.py` 列出代理和监听类型，与 `.github/kernel-types/{mihomo,sing-box,xray}.txt` 比较；有新类型时失败，定时运行时每个内核按标题去重开一个 issue（列表变化时更新）。
 - Dependabot：GitHub Actions、cargo、`web/` 的 npm，每周。
 
 ## 已知限制

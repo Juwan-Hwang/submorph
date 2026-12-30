@@ -7,6 +7,44 @@ change bumps the minor version).
 
 ## [Unreleased]
 
+### Added
+
+- `--mihomo-version` (`1.19.34`, the default and also for 1.19.35, or
+  `1.19.36`) and `--xray-version` (`26.11.9`, the default, or `26.12.22`),
+  like `--sing-box-version`: `mihomo_version=` / `xray_version=` on `/sub`,
+  `/convert` and short links, `mihomoVersion` / `xrayVersion` in the npm
+  package, and *mihomo version* / *Xray version* choices in the web app. A
+  full version takes the newest line at or below it; an unsupported one is
+  refused (400 on the server).
+- mihomo 1.19.36: NaiveProxy proxies are written for the `mihomo` target
+  (its `naive` takes `sni`, `ech-opts` and `ca`; the rest is reported), as
+  are Sudoku v2 proxies (`server-key`) and the NaiveProxy and Sudoku v2
+  (`users`) listeners. For 1.19.34 they are dropped, each with the version
+  to choose.
+- A mihomo NaiveProxy listener becomes a sing-box `naive` inbound.
+- The Kernels workflow reads the latest stable source of mihomo, sing-box
+  and Xray-core for the proxy and listener types each defines
+  (`scripts/kernel-types.py`, reviewed lists in `.github/kernel-types/`); a
+  new type fails the run and, when scheduled, opens one issue per kernel.
+  Every kernel is now checked at its oldest supported release, its latest
+  stable and its latest prerelease, each with output for its own release.
+
+### Changed
+
+- Xray-core 26.12.22: `REJECT` is written as `freedom` with one blocking
+  `firewall` rule, as 26.12.22 builds its deprecated `blackhole`; 26.11.9
+  still gets `blackhole`.
+- The default User-Agent for fetching is mihomo v1.19.36's,
+  `clash.meta/v1.19.36` (the `mihomo` client too).
+
+### Fixed
+
+- sing-box target: ML-DSA SSH host keys and host key algorithms
+  (`ssh-mldsa44-ed25519`, which mihomo 1.19.36 reads) are left out, an
+  ML-DSA private key is left out when the node has a password, and a node
+  left with nothing usable is dropped, since sing-box rejects the whole
+  config over a key it cannot parse.
+
 ## [0.1.2] - 2026-12-23
 
 ### Added

@@ -164,7 +164,7 @@ fn user_agent_is_configurable_and_defaults_to_mihomos() {
     ]);
     assert!(out.contains("hk.example.com"));
     let seen = seen.lock().unwrap();
-    assert!(seen.iter().any(|u| u == "clash.meta/v1.19.35"), "{seen:?}");
+    assert!(seen.iter().any(|u| u == "clash.meta/v1.19.36"), "{seen:?}");
     assert!(seen.iter().any(|u| u == "v2rayN/7"), "{seen:?}");
 }
 
@@ -244,7 +244,7 @@ fn a_later_client_refused_is_a_warning_and_the_first_one_an_error() {
     assert_eq!(
         *seen.lock().unwrap(),
         [
-            "clash.meta/v1.19.35",
+            "clash.meta/v1.19.36",
             "SFA (sing-box 1.14.10; language en_US)"
         ]
     );

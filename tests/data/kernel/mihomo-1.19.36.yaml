@@ -1,0 +1,21 @@
+# Proxy and listener types mihomo added in v1.19.36, for
+# scripts/kernel-check.py (not part of the benchmark): the mihomo target
+# writes NaiveProxy (proxy and listener) and Sudoku v2 for --mihomo-version
+# 1.19.36 and drops them, with a diagnostic, for 1.19.34. Sudoku v1 (since
+# 1.19.34) is kept as written; other targets drop what they
+# have no outbound for.
+listeners:
+  - {name: naive-in, type: naive, port: 10443, listen: 127.0.0.1, users: [{username: u, password: p}]}
+  - {name: mixed-in, type: mixed, port: 17890, listen: 127.0.0.1}
+proxies:
+  - {name: trojan, type: trojan, server: t.example.com, port: 443, password: pw, sni: t.example.com}
+  - {name: naive-h2, type: naive, server: n.example.com, port: 443, username: u, password: p, sni: cdn.example.com, extra-headers: "X-Pad: 1\r\nX-Client: submorph", insecure-concurrency: 2, idle-timeout: 300}
+  - {name: naive-quic-uot, type: naive, server: n.example.com, port: 8443, username: u, password: p, protocol: quic, udp: true, udp-over-tcp: true, udp-over-tcp-version: 2}
+  - {name: sudoku-v1, type: sudoku, server: s.example.com, port: 8080, key: a-sudoku-key, aead-method: chacha20-poly1305, padding-rate: 0.2, table-type: prefer_ascii}
+  - {name: sudoku-v2, type: sudoku, server: s.example.com, port: 8081, key: AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA, server-key: WGmv9FBUlzLLqu1eXfmzCm2jHLDldCutWtShp2jxpns, udp-mode: "on", conns: 2}
+  - {name: ssh, type: ssh, server: h.example.com, port: 22, username: root, password: pw, host-key-algorithms: [ssh-mldsa44-ed25519, ssh-ed25519]}
+proxy-groups:
+  - {name: Proxy, type: select, proxies: [trojan, naive-h2, naive-quic-uot, sudoku-v1, sudoku-v2, ssh]}
+rules:
+  - DOMAIN-SUFFIX,example.org,Proxy
+  - MATCH,Proxy

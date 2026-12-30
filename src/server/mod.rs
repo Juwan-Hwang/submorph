@@ -9,7 +9,8 @@
 //! - `GET /api/health` — server info for the UI (never needs the token).
 //! - `GET /sub?target=ID&url=URL[&url=URL...]` — fetch, merge, convert.
 //!   Optional: `strict=1`, `add_defaults=0`, `fetch_providers=0`,
-//!   `sing_box_version=` (`1.12` to `1.14`), `ua=`, `client=`, `filename=`,
+//!   `sing_box_version=` (`1.12` to `1.14`), `mihomo_version=` (`1.19.34`
+//!   or `1.19.36`), `xray_version=` (`26.11.9` or `26.12.22`), `ua=`, `client=`, `filename=`,
 //!   `token=`. Proxy providers the target cannot read are downloaded
 //!   (through the same guard) unless `fetch_providers=0`. Several `ua=` /
 //!   `client=` fetch each URL once per User-Agent and merge the answers
@@ -64,7 +65,7 @@ options:
   --short-links FILE   enable short links, stored encrypted in FILE
   --short-max N        most short links kept (default 100000)
   --user-agent UA      User-Agent for fetching subscriptions (default: mihomo's,
-                       clash.meta/v1.19.35); a /sub link can ask for others
+                       clash.meta/v1.19.36); a /sub link can ask for others
                        with ua= and client= (see `submorph --list-clients`)
   --timeout SECS       timeout per upstream request (default 20)
   --max-size SIZE      largest upstream response (default 16M)
@@ -785,11 +786,11 @@ fn sub(st: &State, query: &str) -> Resp {
             "strict" => strict = flag(v).unwrap_or(false),
             "add_defaults" => opts.add_defaults = flag(v).unwrap_or(true),
             "fetch_providers" => fetch_providers = flag(v).unwrap_or(true),
-            "sing_box_version" => match v.parse() {
-                Ok(sv) => opts.sing_box_version = sv,
-                Err(e) => return Resp::text(400, format!("sing_box_version: {e}")),
-            },
-            _ => {}
+            _ => {
+                if let Err(e) = set_kernel_version(&mut opts, k, v) {
+                    return Resp::text(400, e);
+                }
+            }
         }
     }
     let fetched = match fetch_query(st, &params) {
@@ -963,6 +964,19 @@ fn raw_fetch(st: &State, rq: &Req) -> Resp {
     r
 }
 
+/// Applies a `sing_box_version=`, `mihomo_version=` or `xray_version=`
+/// query parameter; any other key is left alone.
+fn set_kernel_version(opts: &mut ConvertOptions, k: &str, v: &str) -> Result<(), String> {
+    let err = |e: String| format!("{k}: {e}");
+    match k {
+        "sing_box_version" => opts.sing_box_version = v.parse().map_err(err)?,
+        "mihomo_version" => opts.mihomo_version = v.parse().map_err(err)?,
+        "xray_version" => opts.xray_version = v.parse().map_err(err)?,
+        _ => {}
+    }
+    Ok(())
+}
+
 /// `POST /convert?target=`: raw body in, config out.
 fn convert_raw(st: &State, rq: &Req) -> Resp {
     let params = rq.params();
@@ -974,10 +988,9 @@ fn convert_raw(st: &State, rq: &Req) -> Resp {
     if let Some(v) = get("add_defaults").and_then(flag) {
         opts.add_defaults = v;
     }
-    if let Some(v) = get("sing_box_version") {
-        match v.parse() {
-            Ok(sv) => opts.sing_box_version = sv,
-            Err(e) => return Resp::text(400, format!("sing_box_version: {e}")),
+    for (k, v) in &params {
+        if let Err(e) = set_kernel_version(&mut opts, k, v) {
+            return Resp::text(400, e);
         }
     }
     let strict = get("strict").and_then(flag).unwrap_or(false);
@@ -1062,6 +1075,8 @@ fn short_create(st: &State, v: &serde_json::Value) -> Resp {
                     | "add_defaults"
                     | "fetch_providers"
                     | "sing_box_version"
+                    | "mihomo_version"
+                    | "xray_version"
                     | "ua"
                     | "client"
                     | "filename"

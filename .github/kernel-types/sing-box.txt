@@ -1,0 +1,53 @@
+# sing-box proxy and listener types submorph has been reviewed against, read by
+# scripts/kernel-types.py from sing-box v1.14.12 (the Kernels workflow compares the latest
+# stable release with this list and opens an issue for any type not here).
+# A type here is known, whether or not submorph converts it: see the
+# README's protocol table for what each target writes.
+endpoint openconnect
+endpoint openvpn-client
+endpoint openvpn-server
+endpoint tailscale
+endpoint wireguard
+inbound anytls
+inbound cloudflared
+inbound direct
+inbound http
+inbound hysteria
+inbound hysteria2
+inbound mixed
+inbound naive
+inbound redirect
+inbound shadowsocks
+inbound shadowsocksr
+inbound shadowtls
+inbound snell
+inbound socks
+inbound tproxy
+inbound trojan
+inbound tuic
+inbound tun
+inbound vless
+inbound vmess
+outbound anytls
+outbound block
+outbound bridge
+outbound direct
+outbound dns
+outbound http
+outbound hysteria
+outbound hysteria2
+outbound naive
+outbound selector
+outbound shadowsocks
+outbound shadowsocksr
+outbound shadowtls
+outbound snell
+outbound socks
+outbound ssh
+outbound tor
+outbound trojan
+outbound tuic
+outbound urltest
+outbound vless
+outbound vmess
+outbound wireguard

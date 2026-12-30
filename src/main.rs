@@ -29,6 +29,15 @@ options:
                            as 1.14.10 also works). Node types added after it
                            are dropped and reported: NaiveProxy needs 1.13,
                            Snell 1.14
+      --mihomo-version V   mihomo release the mihomo target writes for:
+                           1.19.34 (default, and releases up to 1.19.35) or
+                           1.19.36 (and later 1.19.x). Proxy and listener
+                           types added after it are dropped and reported:
+                           NaiveProxy and Sudoku v2 need 1.19.36
+      --xray-version V     Xray-core release the xray target writes for:
+                           26.11.9 (default) or 26.12.22 (and later); 26.12.22
+                           gets freedom with a firewall rule for REJECT
+                           instead of the deprecated blackhole
       --no-defaults        do not add a group, final rule or port to bare node lists
       --no-fetch-providers do not load proxy providers; by default those the
                            target cannot read are downloaded (with their
@@ -121,6 +130,16 @@ fn run() -> Result<ExitCode, String> {
                 opts.sing_box_version = val(&a)?
                     .parse()
                     .map_err(|e| format!("--sing-box-version: {e}"))?
+            }
+            "--mihomo-version" => {
+                opts.mihomo_version = val(&a)?
+                    .parse()
+                    .map_err(|e| format!("--mihomo-version: {e}"))?
+            }
+            "--xray-version" => {
+                opts.xray_version = val(&a)?
+                    .parse()
+                    .map_err(|e| format!("--xray-version: {e}"))?
             }
             "--no-defaults" => opts.add_defaults = false,
             "--no-fetch-providers" => fetch_providers = false,

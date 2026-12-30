@@ -30,6 +30,12 @@ export type SourceFormat = 'clash' | 'sing-box' | 'surge' | 'quantumultx' | 'loo
 /** sing-box release lines submorph writes for. */
 export type SingBoxVersion = '1.12' | '1.13' | '1.14';
 
+/** mihomo release lines submorph writes for (1.19.34 also covers 1.19.35). */
+export type MihomoVersion = '1.19.34' | '1.19.36';
+
+/** Xray-core release lines submorph writes for. */
+export type XrayVersion = '26.11.9' | '26.12.22';
+
 export interface ConvertOptions {
   /**
    * Add a selector group, a final rule and a listening port when the input
@@ -49,6 +55,20 @@ export interface ConvertOptions {
    * @defaultValue '1.12'
    */
   singBoxVersion?: SingBoxVersion | (string & {});
+  /**
+   * The mihomo release the `mihomo` target writes for. Accepts a full
+   * version such as `1.19.35`, which takes the line below it; proxy and
+   * listener types added after it are dropped with a diagnostic.
+   * @defaultValue '1.19.34'
+   */
+  mihomoVersion?: MihomoVersion | (string & {});
+  /**
+   * The Xray-core release the `xray` target writes for. Accepts any release
+   * such as `v26.12.22`; settings a later release deprecated are written
+   * the old way for older ones.
+   * @defaultValue '26.11.9'
+   */
+  xrayVersion?: XrayVersion | (string & {});
   /**
    * Rule-provider contents by provider name (Clash rule lists in YAML
    * `payload:` or text form), written into the output.

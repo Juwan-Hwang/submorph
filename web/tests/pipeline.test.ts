@@ -250,6 +250,11 @@ describe('converter links', () => {
     const sb = parseConverterLink('https://sub.example.com/sub?target=sing-box&url=https%3A%2F%2Fa.example.com&sing_box_version=1.14.10')!;
     expect(sb.kind).toBe('submorph');
     expect(sb.options).toEqual({ sing_box_version: '1.14' });
+    const mh = parseConverterLink('https://sub.example.com/sub?target=mihomo&url=https%3A%2F%2Fa.example.com&mihomo_version=v1.19.35')!;
+    expect(mh.kind).toBe('submorph');
+    expect(mh.options).toEqual({ mihomo_version: '1.19.34' });
+    const xr = parseConverterLink('https://sub.example.com/sub?target=xray&url=https%3A%2F%2Fa.example.com&xray_version=26.12.30')!;
+    expect(xr.options).toEqual({ xray_version: '26.12.22' });
     expect(parseConverterLink('https://example.com/page?x=1')).toBeNull();
     expect(parseConverterLink('not a url')).toBeNull();
   });

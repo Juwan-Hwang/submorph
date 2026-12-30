@@ -106,6 +106,13 @@ export function splitSources(source: string): string[] {
     .filter(Boolean);
 }
 
+/** Kernel release options and the target each one is for. */
+export const KERNEL_VERSION_OPTIONS = [
+  ['sing_box_version', 'sing-box'],
+  ['mihomo_version', 'mihomo'],
+  ['xray_version', 'xray'],
+] as const;
+
 /**
  * `<base>/sub?target=<id>&url=<source>[&url=...]` plus options that differ
  * from the defaults, and the token when the server needs one.
@@ -118,8 +125,11 @@ export function subLink(base: string, target: TargetId, source: string, options:
   for (const s of sources) u.searchParams.append('url', s);
   if (options.strict === true) u.searchParams.set('strict', '1');
   if (options.add_defaults === false) u.searchParams.set('add_defaults', '0');
-  // Always sent for sing-box, so the link keeps meaning the same release if the server's default changes.
-  if (target === 'sing-box' && typeof options.sing_box_version === 'string') u.searchParams.set('sing_box_version', options.sing_box_version);
+  // Always sent for its kernel's target, so the link keeps meaning the same release if the server's default changes.
+  for (const [key, t] of KERNEL_VERSION_OPTIONS) {
+    const v = options[key];
+    if (target === t && typeof v === 'string') u.searchParams.set(key, v);
+  }
   for (const c of clients) u.searchParams.append('client', c);
   const name = fileName.trim().replace(/\.[a-z0-9]{1,5}$/i, '');
   if (name) u.searchParams.set('filename', name);

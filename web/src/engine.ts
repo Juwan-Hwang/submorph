@@ -215,6 +215,30 @@ export const DEFAULT_OPTION_SPECS: OptionSpec[] = [
     },
   },
   {
+    key: 'mihomo_version',
+    type: 'enum',
+    default: '1.19.34',
+    choices: ['1.19.34', '1.19.36'],
+    targets: ['mihomo'],
+    label: { en: 'mihomo version', zh: 'mihomo 版本' },
+    help: {
+      en: 'The mihomo release your client runs (1.19.34 also covers 1.19.35). Proxy and listener types it does not have are left out, since one unknown type makes mihomo reject the whole config: NaiveProxy and Sudoku v2 need 1.19.36.',
+      zh: '客户端所用的 mihomo 版本（1.19.34 也适用于 1.19.35）。它不支持的代理和监听类型会被略去，因为 mihomo 遇到一个不认识的类型就会拒绝整份配置：NaiveProxy 和 Sudoku v2 需要 1.19.36。',
+    },
+  },
+  {
+    key: 'xray_version',
+    type: 'enum',
+    default: '26.11.9',
+    choices: ['26.11.9', '26.12.22'],
+    targets: ['xray'],
+    label: { en: 'Xray version', zh: 'Xray 版本' },
+    help: {
+      en: 'The Xray-core release your client runs. From 26.12.22, REJECT is written as freedom with a blocking firewall rule instead of the deprecated blackhole outbound.',
+      zh: '客户端所用的 Xray-core 版本。26.12.22 起，REJECT 写成带拦截 firewall 规则的 freedom，而不是已弃用的 blackhole 出站。',
+    },
+  },
+  {
     key: 'providers',
     type: 'map',
     default: {},
