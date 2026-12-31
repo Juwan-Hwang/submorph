@@ -231,6 +231,7 @@ fn groups_left_with_only_direct_are_reported() {
 proxy-groups:
   - {name: Only, type: select, use: [sub]}
   - {name: WithDirect, type: select, proxies: [DIRECT], use: [sub]}
+  - {name: WithPassRule, type: select, proxies: [PASS-RULE], use: [sub]}
   - {name: Mixed, type: select, proxies: [Only], use: [sub]}
 rules:
   - MATCH,WithDirect
@@ -238,7 +239,7 @@ rules:
     for t in ["sing-box", "xray", "surge", "surfboard", "shadowrocket"] {
         let out = convert(y, t, &ConvertOptions::default()).unwrap();
         let d = &out.diagnostics;
-        for g in ["Only", "WithDirect"] {
+        for g in ["Only", "WithDirect", "WithPassRule"] {
             let x = d
                 .items
                 .iter()

@@ -316,6 +316,28 @@ fn stash_provider_without_type_gets_one() {
 }
 
 #[test]
+fn mihomo_pass_rule_survives_reference_checks_and_round_trip() {
+    let input =
+        "proxies: [{name: A, type: http, server: a.example.com, port: 80, dialer-proxy: PASS-RULE}]
+proxy-groups: [{name: G, type: select, proxies: [A, PASS, PASS-RULE]}]
+rules: ['DOMAIN,a.example.com,PASS-RULE', 'MATCH,G']";
+    let output = conv(input, "mihomo");
+    for text in [input, &output.output] {
+        let (cfg, report) = submorph::parse(text, &Default::default()).unwrap();
+        assert!(report.items.is_empty(), "{:?}", report.items);
+        assert_eq!(cfg.groups[0].members, ["A", "PASS", "PASS-RULE"]);
+        assert_eq!(cfg.rules[0].target, "PASS-RULE");
+        assert_eq!(cfg.proxies[0].dial.detour.as_deref(), Some("PASS-RULE"));
+    }
+    let bad = input.replace("PASS-RULE", "PASS-RULE-typo");
+    let (cfg, report) = submorph::parse(&bad, &Default::default()).unwrap();
+    assert!(report.has_errors());
+    assert_eq!(cfg.groups[0].members, ["A", "PASS"]);
+    assert_eq!(cfg.rules.len(), 1);
+    assert!(cfg.proxies[0].dial.detour.is_none());
+}
+
+#[test]
 fn reject_variants_survive_every_target() {
     let y = "proxies:\n  - {name: A, type: ss, server: 203.0.113.1, port: 8388, cipher: aes-256-gcm, password: p}\nproxy-groups:\n  - {name: G, type: select, proxies: [A, REJECT-TINYGIF]}\nrules:\n  - DOMAIN,a.example.com,REJECT-TINYGIF\n  - DOMAIN,b.example.com,REJECT-NO-DROP\n  - MATCH,G\n";
     for t in submorph::targets() {

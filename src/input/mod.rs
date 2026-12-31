@@ -409,7 +409,8 @@ fn parse_link_lines(lines: &[&str], d: &mut Diagnostics) -> Config {
     cfg
 }
 
-/// Policies every client knows without a definition.
+/// Policies accepted without a definition on input. Each output checks
+/// which policies its client supports.
 #[doc(hidden)]
 pub const BUILTIN_POLICIES: &[&str] = &[
     "DIRECT",
@@ -418,6 +419,7 @@ pub const BUILTIN_POLICIES: &[&str] = &[
     "REJECT-NO-DROP",
     "REJECT-TINYGIF",
     "PASS",
+    "PASS-RULE",
     "COMPATIBLE",
     "GLOBAL",
 ];

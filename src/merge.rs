@@ -35,16 +35,6 @@ use crate::names::Names;
 use crate::value::{Map, Value};
 use crate::variants::{self, Absorbed, Identity};
 
-/// Policies every client knows; never a node name.
-const BUILTINS: [&str; 6] = [
-    "DIRECT",
-    "REJECT",
-    "REJECT-DROP",
-    "PASS",
-    "COMPATIBLE",
-    "GLOBAL",
-];
-
 /// Merges `sources` into one config. Each source comes with its 1-based
 /// position among the inputs, which diagnostics name (`source #3`). Panics on
 /// an empty list.
@@ -68,7 +58,7 @@ pub fn merge(sources: Vec<(usize, Config)>, d: &mut Diagnostics) -> Config {
             .iter()
             .map(|p| p.name.as_str())
             .chain(base.groups.iter().map(|g| g.name.as_str()))
-            .chain(BUILTINS),
+            .chain(crate::input::BUILTIN_POLICIES.iter().copied()),
     );
     let mut providers = Names::new(base.proxy_providers.iter().map(|(n, _)| n.as_str()));
     let mut known = Known::default();
@@ -546,6 +536,22 @@ mod tests {
             .dial
             .detour
             .as_deref()
+    }
+
+    #[test]
+    fn later_nodes_cannot_shadow_builtin_policies() {
+        for policy in ["PASS-RULE", "REJECT-NO-DROP", "REJECT-TINYGIF"] {
+            let a = cfg(&format!(
+                "proxy-groups: [{{name: G, type: select, proxies: [{policy}]}}]\nrules: ['MATCH,{policy}']"
+            ));
+            let b = cfg(&format!(
+                "proxies: [{{name: {policy}, type: http, server: b.example.com, port: 80}}]"
+            ));
+            let m = merge(numbered(vec![a, b]), &mut Diagnostics::default());
+            assert_eq!(m.proxies[0].name, format!("{policy} 2"));
+            assert_eq!(m.groups[0].members, [policy]);
+            assert_eq!(m.rules[0].target, policy);
+        }
     }
 
     #[test]

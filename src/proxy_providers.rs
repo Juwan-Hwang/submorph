@@ -311,16 +311,10 @@ fn load(
 
 /// Built-in policies, which do not make a group usable on their own.
 fn is_builtin(name: &str) -> bool {
-    matches!(
-        name.to_ascii_uppercase().as_str(),
-        "DIRECT"
-            | "REJECT"
-            | "REJECT-DROP"
-            | "REJECT-TINYGIF"
-            | "REJECT-NO-DROP"
-            | "PASS"
-            | "COMPATIBLE"
-    )
+    // GLOBAL can itself be a selector with usable nodes.
+    crate::input::BUILTIN_POLICIES
+        .iter()
+        .any(|&policy| policy != "GLOBAL" && name.eq_ignore_ascii_case(policy))
 }
 
 /// Writes into the config the nodes of every provider whose kind `reads`

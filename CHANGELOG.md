@@ -7,6 +7,12 @@ change bumps the minor version).
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep mihomo `PASS-RULE` references in groups, rules and dialer chains.
+  Merging a later subscription no longer lets its nodes shadow `PASS-RULE`,
+  `REJECT-NO-DROP` or `REJECT-TINYGIF`.
+
 ## [0.1.3] - 2026-12-31
 
 ### Added
