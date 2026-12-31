@@ -2915,7 +2915,7 @@ impl<'a> Renderer<'a> {
                         Kind::Unsupported,
                         &loc,
                         None,
-                        format!("final policy {:?} does not exist or was dropped", r.target),
+                        format!("final policy {}", super::missing_policy(&r.target)),
                     ),
                 }
                 break;
@@ -2958,7 +2958,7 @@ impl<'a> Renderer<'a> {
                     let why = if up == "PASS" {
                         format!("{} has no PASS policy", self.f.client())
                     } else {
-                        format!("policy {target:?} does not exist or was dropped")
+                        format!("policy {}", super::missing_policy(&target))
                     };
                     self.d.error(
                         Kind::Unsupported,

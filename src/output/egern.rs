@@ -194,8 +194,8 @@ impl<'a> Renderer<'a> {
                         rule_loc(fr.index, &fr.raw),
                         None,
                         format!(
-                            "target {:?} does not exist or was dropped; default DIRECT used instead",
-                            fr.target
+                            "target {}; default DIRECT used instead",
+                            super::missing_policy(&fr.target)
                         ),
                     ),
                 }
@@ -1387,10 +1387,7 @@ impl<'a> Renderer<'a> {
                 Kind::Unsupported,
                 &loc,
                 None,
-                format!(
-                    "target {:?} does not exist or was dropped; rule dropped",
-                    fr.target
-                ),
+                format!("target {}; rule dropped", super::missing_policy(&fr.target)),
             );
             return Vec::new();
         };

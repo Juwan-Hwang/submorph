@@ -1786,7 +1786,7 @@ impl<'a> Renderer<'a> {
                 Kind::Unsupported,
                 loc,
                 None,
-                format!("target {target:?} does not exist or was dropped"),
+                format!("target {}", super::missing_policy(target)),
             );
             return;
         };

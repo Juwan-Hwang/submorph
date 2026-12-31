@@ -2292,8 +2292,8 @@ impl<'a> Renderer<'a> {
                         &loc,
                         None,
                         format!(
-                            "target {:?} does not exist or was dropped; FINAL,DIRECT used",
-                            r.target
+                            "target {}; FINAL,DIRECT used",
+                            super::missing_policy(&r.target)
                         ),
                     ),
                 }
@@ -2351,7 +2351,7 @@ impl<'a> Renderer<'a> {
                         Kind::Unsupported,
                         &loc,
                         None,
-                        format!("rule dropped: target {target:?} does not exist or was dropped"),
+                        format!("rule dropped: target {}", super::missing_policy(&target)),
                     );
                     continue;
                 };

@@ -12,6 +12,9 @@ change bumps the minor version).
 - Keep mihomo `PASS-RULE` references in groups, rules and dialer chains.
   Merging a later subscription no longer lets its nodes shadow `PASS-RULE`,
   `REJECT-NO-DROP` or `REJECT-TINYGIF`.
+  Every other target, which has no `PASS-RULE`, removes it from groups and
+  dialer chains and drops rules naming it, saying it exists only in mihomo
+  rather than that it does not exist.
 
 ## [0.1.3] - 2026-12-31
 

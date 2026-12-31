@@ -245,7 +245,7 @@ impl<'a> Ctx<'a> {
         if self.ok_proxies.contains(name) || self.ok_groups.contains(name) {
             return Ok(self.names[name].clone());
         }
-        Err(format!("{name:?} does not exist or was dropped"))
+        Err(super::missing_policy(name))
     }
 }
 

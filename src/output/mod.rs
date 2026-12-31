@@ -33,6 +33,63 @@ use crate::ConvertOptions;
 use crate::diag::{Diagnostics, Kind};
 use crate::model::*;
 
+/// What mihomo's `PASS-RULE` does, for diagnostics where a client lacks it.
+const PASS_RULE_ONLY: &str =
+    "PASS-RULE exists only in mihomo (it skips to the next rule inside a SUB-RULE)";
+
+fn is_pass_rule(name: &str) -> bool {
+    name.eq_ignore_ascii_case("PASS-RULE")
+}
+
+/// Why a rule's policy `name` cannot be written: `PASS-RULE` on a client
+/// without it, otherwise a name that does not exist or was dropped.
+pub(crate) fn missing_policy(name: &str) -> String {
+    if is_pass_rule(name) {
+        PASS_RULE_ONLY.into()
+    } else {
+        format!("{name:?} does not exist or was dropped")
+    }
+}
+
+/// Whether a group member or a dialer chain names `PASS-RULE`.
+fn names_pass_rule(cfg: &Config) -> bool {
+    cfg.groups
+        .iter()
+        .any(|g| g.members.iter().any(|m| is_pass_rule(m)))
+        || cfg
+            .proxies
+            .iter()
+            .any(|p| p.dial.detour.as_deref().is_some_and(is_pass_rule))
+}
+
+/// Removes `PASS-RULE` from group members and dialer chains, for clients
+/// without it. Rules naming it are left to each target, which drops them
+/// with [`missing_policy`] so rule numbers stay those of the input.
+fn strip_pass_rule(cfg: &mut Config, d: &mut Diagnostics) {
+    for g in &mut cfg.groups {
+        if g.members.iter().any(|m| is_pass_rule(m)) {
+            g.members.retain(|m| !is_pass_rule(m));
+            d.warn(
+                Kind::FieldDropped,
+                crate::diag::group_loc(&g.name),
+                Some("proxies"),
+                format!("member removed: {PASS_RULE_ONLY}"),
+            );
+        }
+    }
+    for p in &mut cfg.proxies {
+        if p.dial.detour.as_deref().is_some_and(is_pass_rule) {
+            p.dial.detour = None;
+            d.warn(
+                Kind::FieldDropped,
+                crate::diag::proxy_loc(&p.name),
+                Some("dialer-proxy"),
+                format!("removed: {PASS_RULE_ONLY}; the node connects directly"),
+            );
+        }
+    }
+}
+
 /// The numbers of a release version written `1.19.36`, `v26.12.22` or
 /// `1.19.37-rc1` (a pre-release suffix after `-` is ignored), when it has
 /// exactly `N` of them.
@@ -76,6 +133,12 @@ pub trait Target {
     fn keeps_variants(&self) -> bool {
         false
     }
+    /// Whether the client has mihomo's `PASS-RULE` policy. Where it does not,
+    /// group members and dialer chains naming it are removed before
+    /// [`Target::emit`], and rules naming it are dropped there.
+    fn has_pass_rule(&self) -> bool {
+        false
+    }
     /// Writes the config in this target's format, pushing a diagnostic for
     /// anything not carried over. Called by [`Target::render`], which first
     /// writes in the nodes of proxy providers the client cannot read and
@@ -86,6 +149,11 @@ pub trait Target {
         let cfg =
             crate::proxy_providers::inline(cfg, &|kind| self.reads_proxy_providers(kind), opts, d);
         let cfg = crate::variants::resolve(&cfg, self.native_formats(), self.keeps_variants(), d);
+        if !self.has_pass_rule() && names_pass_rule(&cfg) {
+            let mut cfg = cfg.into_owned();
+            strip_pass_rule(&mut cfg, d);
+            return self.emit(&cfg, opts, d);
+        }
         self.emit(&cfg, opts, d)
     }
 }
@@ -105,6 +173,9 @@ impl Target for Mihomo {
         CLASH
     }
     fn keeps_variants(&self) -> bool {
+        true
+    }
+    fn has_pass_rule(&self) -> bool {
         true
     }
     fn reads_proxy_providers(&self, kind: &str) -> bool {

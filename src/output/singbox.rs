@@ -289,7 +289,7 @@ fn to_json(cfg: &Config, opts: &ConvertOptions, d: &mut Diagnostics) -> J {
                     Kind::Unsupported,
                     loc,
                     None,
-                    format!("target {:?} does not exist", r.target),
+                    format!("target {}", super::missing_policy(&r.target)),
                 ),
             }
             break;
@@ -513,7 +513,7 @@ impl RuleCtx<'_, '_, '_> {
                     Kind::Unsupported,
                     loc,
                     None,
-                    format!("target {target:?} does not exist or was dropped"),
+                    format!("target {}", super::missing_policy(&target)),
                 );
                 continue;
             };

@@ -1771,8 +1771,8 @@ fn rules(cfg: &mut Config, f: Flavor, d: &mut Diagnostics) {
                         &loc,
                         None,
                         format!(
-                            "rule dropped: its policy {:?} does not exist or was dropped",
-                            r.target
+                            "rule dropped: its policy {}",
+                            super::missing_policy(&r.target)
                         ),
                     );
                     continue;

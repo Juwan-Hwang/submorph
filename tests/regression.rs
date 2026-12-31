@@ -338,6 +338,49 @@ rules: ['DOMAIN,a.example.com,PASS-RULE', 'MATCH,G']";
 }
 
 #[test]
+fn pass_rule_is_removed_with_its_reason_where_the_client_lacks_it() {
+    let input = "proxies:
+  - {name: A, type: ss, server: 203.0.113.1, port: 8388, cipher: aes-256-gcm, password: p}
+  - {name: B, type: ss, server: 203.0.113.2, port: 8388, cipher: aes-256-gcm, password: p, dialer-proxy: PASS-RULE}
+proxy-groups:
+  - {name: G, type: select, proxies: [A, B, PASS-RULE]}
+rules:
+  - DOMAIN,a.example.com,PASS-RULE
+  - MATCH,G
+";
+    for t in [
+        "sing-box",
+        "xray",
+        "clash",
+        "stash",
+        "surge",
+        "surfboard",
+        "quantumultx",
+        "loon",
+        "shadowrocket",
+        "egern",
+    ] {
+        let out = conv(input, t);
+        assert!(!out.output.contains("PASS-RULE"), "{t}: {}", out.output);
+        let items = &out.diagnostics.items;
+        let why = |loc: &str| {
+            items
+                .iter()
+                .any(|i| i.location.starts_with(loc) && i.message.contains("exists only in mihomo"))
+        };
+        assert!(why("group \"G\""), "{t}: {items:?}");
+        assert!(why("proxy \"B\""), "{t}: {items:?}");
+        assert!(why("rule #1 "), "{t}: {items:?}");
+        assert!(
+            !items
+                .iter()
+                .any(|i| i.message.contains("\"PASS-RULE\" does not exist")),
+            "{t}: {items:?}"
+        );
+    }
+}
+
+#[test]
 fn reject_variants_survive_every_target() {
     let y = "proxies:\n  - {name: A, type: ss, server: 203.0.113.1, port: 8388, cipher: aes-256-gcm, password: p}\nproxy-groups:\n  - {name: G, type: select, proxies: [A, REJECT-TINYGIF]}\nrules:\n  - DOMAIN,a.example.com,REJECT-TINYGIF\n  - DOMAIN,b.example.com,REJECT-NO-DROP\n  - MATCH,G\n";
     for t in submorph::targets() {
